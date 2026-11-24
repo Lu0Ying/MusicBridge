@@ -1,9 +1,9 @@
 # `/clips` 接口契约（冻结版 · Phase 1.2）
 
-> 状态：**契约已冻结，尚未实现**（本文件是唯一事实来源）
+> 状态：**已冻结并实现**（实现提交 `480267c`，2026-11-07；本文件是唯一事实来源）
 > 冻结日期：2026-11-07
 > 适用范围：Phase 1.2 文件导入与片段管理
-> 实现批次：契约检查通过后再落地，遵循本文件全部强制约束
+> 实现落点：`V4__clip.sql`、`ClipController`、`ClipService`、`AudioFormat`、`AudioMetadataProbe` / `JaudiotaggerAudioMetadataProbe`、`ClipCleanupScheduler`、`THIRD-PARTY-NOTICES.md`
 
 ## 一、已冻结参数
 
@@ -45,12 +45,16 @@
 
 | format | 扩展名 | 允许的 part Content-Type | 魔数/容器特征（实现校验口径） |
 | --- | --- | --- | --- |
-| MP3 | `.mp3` | `audio/mpeg` | `ID3` 头，或同步帧 `0xFF` + 帧头合法（MPEG 1/2/2.5 Layer I–III） |
-| M4A | `.m4a` | `audio/mp4`、`audio/x-m4a` | ISO BMFF：首 4 字节 size 后紧跟 `ftyp`，major brand `M4A ` / `mp42` / `isom` |
-| WAV | `.wav` | `audio/wav`、`audio/x-wav`、`audio/wave` | `RIFF` + size + `WAVE`，且含 `fmt ` 子块 |
-| FLAC | `.flac` | `audio/flac`、`audio/x-flac` | 首 4 字节 `fLaC`，随后 STREAMINFO 块 |
-| OGG | `.ogg` | `audio/ogg`、`application/ogg` | `OggS` 捕获模式，且首个逻辑流为 Vorbis（`\x01vorbis`）或 Opus（`OpusHead`） |
+| MP3 | `.mp3` | `audio/mpeg` | `ID3` 头，或同步帧 `0xFF` + 帧头合法（版本位非 `01`、层位非 `00`） |
+| M4A | `.m4a` | `audio/mp4`、`audio/x-m4a` | ISO BMFF：第 4–7 字节为 `ftyp`，major brand 为 `M4A ` / `M4B ` / `mp42` / `isom` / `iso2` |
+| WAV | `.wav` | `audio/wav`、`audio/x-wav`、`audio/wave` | 前 12 字节 `RIFF` + `WAVE`；`fmt ` 子块与时长由探测环节校验 |
+| FLAC | `.flac` | `audio/flac`、`audio/x-flac` | 首 4 字节 `fLaC`；`STREAMINFO` 有效性由探测环节校验 |
+| OGG | `.ogg` | `audio/ogg`、`application/ogg` | 首 4 字节 `OggS`；当前仅验证 Vorbis 容器，Opus 未覆盖（见 3.3 已知限制） |
 
+- MIME 归一化：大小写不敏感，忽略 `;` 之后的参数（如 `;charset=`）。
+- part Content-Type 为空或为 `application/octet-stream` 时视为**客户端未声明**，跳过 MIME 判定，仍以扩展名与魔数为准；其余值必须命中上表白名单。
+- 上表魔数是**最小容器特征**，不代表结构完整性校验；完整时长解析由 3.3 的探测组件负责。
+- 待确认（本批不扩大白名单）：常见非标准别名 `audio/mp3`、`audio/m4a`、`audio/x-mpeg` 不在白名单内，显式声明时会被 415；是否放行需兼容性决策。
 - 仅凭扩展名或 MIME 不足以通过：三者不一致 → 415；文件内容不是对应音频容器 → 415。
 - 独立 AAC（`ADTS` 同步字 `0xFFF` 且无 MP3 帧头特征）→ 415。
 
@@ -69,6 +73,7 @@
 - 许可证：LGPL（POM `licenses/license/name` 为 LGPL，链接 GNU LGPL v2.1）；声明见 `musicbridge-backend/THIRD-PARTY-NOTICES.md`。
 - 封装边界：业务层只依赖 `AudioMetadataProbe` 接口，jaudiotagger API 仅出现在 `JaudiotaggerAudioMetadataProbe`；不支持标签写入。
 - 覆盖 MP3（含 Xing/VBR）、M4A、WAV、FLAC、OGG；探测失败或结果 ≤ 0/超上限一律拒绝，不使用客户端时长兜底。
+- **已知限制**：OGG 仅用 Vorbis 样本验证；Opus 封装（`OpusHead`）未经测试，可能被探测环节拒绝。若需正式支持 Opus，须补真实样本与测试后再更新契约。
 
 历史方案对比（决策记录）：
 
@@ -222,18 +227,19 @@ curl -X POST http://127.0.0.1:18080/api/v1/clips \
 - 幂等：重复调用返回 `false`，不报错；文件不存在视为成功。
 - 用途：授权撤销清理、运维脚本、后续可能的 HTTP 删除端点；本阶段不挂 HTTP。
 
-## 十、OpenAPI 声明
+## 十、OpenAPI 声明（已实现）
 
 实现批次交付的 OpenAPI 应包含：
 
-- `POST /api/v1/clips`：`multipart/form-data`，`file`（`type: string, format: binary`）、`consentId`（`uuid`）、`format`（enum）、`durationMs`（integer，可空）、`fileName`（string，可空）；响应 `ClipResponse`；错误响应 400/401/403/404/413/415。
+- `POST /api/v1/clips`：`multipart/form-data`，`file`（`type: string, format: binary`）、`consentId`（`uuid`）、`format`（enum）、`durationMs`（可空）、`fileName`（string，可空）；响应 `ClipResponse`；错误响应 400/401/403/404/413/415。
 - `GET /api/v1/clips/{clipId}`：路径参数 `uuid`；响应 `ClipResponse`；错误 400/401/404。
 - `ClipResponse` 与 `ClipStatus` schema 中字段描述与第四节一致；不包含内部路径与 `userId`。
 
-本轮以**注解草案 + 静态 YAML 片段**形式声明契约，不实现控制器：
+实现状态：
 
-- 注解草案：`ClipsApi`（`@Tag` / `@Operation` / `@ApiResponses`）、`ClipResponse`（`@Schema`）、`ClipStatus`。
-- 草案类未标注 `@RestController`，因此 `/v3/api-docs` **暂不包含** `/clips`；实现批次由 `ClipsController` 实现 `ClipsApi` 后自动纳入文档。
+- `ClipsApi` 已由 `ClipController` 实现（`@RestController`），两个端点均已进入 `/v3/api-docs`。
+- **已知偏差**：`durationMs` 在生成的 schema 中为 `string`。原因是 multipart 的纯文本 part 无法直接绑定为 `Long`（绑定失败会被容器判为 415），控制器改为接收字符串并按整数解析，非整数返回 400 `VALIDATION_FAILED`。语义约束（500–300000、偏差 ≤ 2000 ms）不变；若后续需要严格 `integer` schema，需补自定义 `Converter` 后再调整。
+- **已知偏差**：`consentId`、`format` 在生成 schema 中同为无 `format`/`enum` 的 `string`（multipart part 绑定不携带注解元数据）；运行期仍按 UUID 校验与五格式枚举校验。静态片段中的 `uuid`/`enum` 仅表达契约语义。
 
 静态片段（供审查，最终以实现生成的文档为准）：
 
@@ -279,7 +285,7 @@ paths:
         "404": { description: 片段不存在/不属于当前用户/已过期 }
 ```
 
-## 十一、实现批次配置项（约定，不在本轮落地）
+## 十一、配置项（已落地）
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -288,6 +294,7 @@ paths:
 | `musicbridge.clips.min-duration-ms` | `500` | 过短拒收 |
 | `musicbridge.clips.duration-tolerance-ms` | `2000` | 客户端提示值与实测值的最大偏差 |
 | `musicbridge.clips.cleanup-cron` | `0 0 3 * * *` | 每日清理 |
+| `musicbridge.clips.cleanup-batch-size` | `200` | 单批清理条数上限 |
 | `spring.servlet.multipart.max-file-size` | `25MB` | 容器层粗筛，业务层仍需按实际字节复核 |
 | `spring.servlet.multipart.max-request-size` | `26MB` | 允许少量表单开销 |
 

@@ -87,8 +87,9 @@
 
 - [ ] **A-01** OpenAPI 可访问：`GET /v3/api-docs` 返回 200 且 JSON 可解析；证据：curl 输出/截图。
 - [ ] **A-02** DTO 与实现一致：Work/Recording/Release/ReleaseTrack 字段名与报告 8.4 一致；证据：OpenAPI schema + DTO 源码。
-- [ ] **A-03** `/clips` 仅接受 `multipart`，拒绝客户端本地路径；≤12 秒、≤5 MB、16–48 kHz、WAV/MP3/M4A/FLAC；证据：接口测试。
-- [ ] **A-04** `/recognitions` 只引用 `clipId` 或指纹，不接收音频二进制，不承担片段生命周期；证据：接口测试。
+- [ ] **A-03** `/clips` 仅接受 `multipart`，拒绝客户端本地路径；按 Phase 1.2 最终冻结契约校验：文件实际字节 ≤ 25 MB、实测时长 ≤ 5 分钟、格式仅 `MP3`/`M4A`/`WAV`/`FLAC`/`OGG`、扩展名/MIME/魔数三者一致、服务端实测时长为权威值；证据：接口测试 + 本地实例真实 `multipart` 请求。
+  - **与识曲 10–12 秒的关系**：10–12 秒是识曲侧（AudD 标准接口）对**提交识别音频长度**的建议，属于 Phase 1.3 `/recognitions` 的输入策略；`/clips` 的 5 分钟是**上传与存储上限**。两者不冲突——客户端可先上传 ≤ 5 分钟片段，再从中截取 10–12 秒提交识曲。
+- [ ] **A-04** `/recognitions` 只引用 `clipId` 或指纹，不接收音频二进制，不承担片段生命周期；证据：接口测试。**当前无实现，待 Phase 1.3，不得以 Mock 或推断判定通过。**
 - [ ] **A-05** 归属校验：跨用户 `clipId`/`consentId` 返回 404，scope 不匹配返回 403；证据：双用户测试。
 - [x] **A-06** 输入校验：`RAW_AUDIO` 必填 `clipId`+有效 `consentId`；`AUDIO_FINGERPRINT` 必填 `fingerprint`+`audioDuration`，不要求 `consentId`；不匹配返回 400 `INVALID_INPUT`；证据：接口测试。
 - [x] **A-07** 授权撤销后：停止新上传、取消未开始任务、清理本地临时片段；证据：撤销流程测试。
@@ -120,6 +121,7 @@
 - 2026-11-06（第四批补齐）：完成 E-04 缓存 TTL 外置配置与校验、D-06 歌词 `plain_text`/`lyric_line` 跨表一致性、D-10 `external_ref` 实体存在性与孤儿清理、A-07 撤销后按用户清理本地临时片段、A-06 现有端点输入校验与统一错误响应；`mvnw clean test` 76 项全过（含 MySQL 集成）；通过 57/61，剩余 A-02/A-03/A-04/A-05 归属 Phase 1。
 - 2026-11-06（Phase 1.2 首批）：后端默认端口统一为 `127.0.0.1:18080`（原 8080），`server.address` 默认固定回环地址；新增免认证、仅本机可访问的 `GET /health`。A-01 历史证据中的 8080 仅为当时验证记录，后续以 18080 为准。
 - 2026-11-06（Phase 1.2 第二批）：新增 `GET /ready` 业务就绪探测（MySQL 轻量查询，2 秒上限，失败或超时 503），与 `/health`（进程存活）职责区分，同属免认证、仅本机可访问；`ReadinessApiTest` 5 项覆盖就绪 200、连接失败/无效/超时 503、非回环 403 及响应无敏感信息。
+- 2026-11-24（Phase 1.2 收口）：按最终冻结契约重写 A-03 口径（25 MB 实际字节、5 分钟实测时长、五格式、扩展名/MIME/魔数三者一致、实测时长权威），并写明与识曲 10–12 秒的关系；据实测更新 A-02/A-03/A-05，A-04 明确标注待 Phase 1.3；累计通过 59/61。
 
 ## 核对表
 
@@ -147,9 +149,9 @@
 | M-03 | 按输入类型路由 | 通过 | `skipsProviderThatDoesNotSupportInputType`、`rawAudioFailureDoesNotFallBackToFingerprintOnlyProvider` 通过 | — |
 | M-04 | 同输入类型才可切换 | 通过 | `selectCandidates` 在启用/优先级之前按能力与输入类型过滤；跨类型 Provider 不进入候选（`skipsProviderThatDoesNotSupportInputType`） | — |
 | M-05 | RAW_AUDIO 不降级到指纹 Provider | 通过 | `rawAudioFailureDoesNotFallBackToFingerprintOnlyProvider`：raw-primary 失败后 fingerprint-only 调用数为 0 | — |
-| M-06 | 契约测试离线通过 | 通过 | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）→ `Tests run: 76, Failures: 0, Errors: 0, Skipped: 0`，`BUILD SUCCESS`（2026-11-06 10:52），含 13 项 MySQL 数据完整性集成测试与 5 项迁移测试；报告在 `target/surefire-reports` | — |
-| D-01 | Flyway 空库与重复执行 | 通过 | `MySqlMigrationTest`：`clean` 后 `Successfully applied 3 migrations ... now at version v3`；再次 migrate `migrationsExecuted=0`，`work`/`recording` 数据保留 | Flyway 11.7.2 对 MySQL 8.4 提示“支持未测试”（官方最高 8.1）；实测迁移、约束、升级均成功（见 D-15/D-16） |
-| D-02 | 12 张核心表存在 | 通过 | `SHOW TABLES` 输出 18 张表，含 12 张核心表与 `user_session`、`field_provenance`、`playlist`、`playlist_item`、`release_track` 等；`release` 在 SQL 中使用反引号 | 新增 V3 `user_session` |
+| M-06 | 契约测试离线通过 | 通过 | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）→ `Tests run: 76, Failures: 0, Errors: 0, Skipped: 0`，`BUILD SUCCESS`（2026-11-06 10:52），含 13 项 MySQL 数据完整性集成测试与 5 项迁移测试；报告在 `target/surefire-reports`。2026-11-24 复跑：`Tests run: 122, Failures: 0, Errors: 0, Skipped: 0`，迁移至 v4 | — |
+| D-01 | Flyway 空库与重复执行 | 通过 | `MySqlMigrationTest`：`clean` 后 `Successfully applied 3 migrations ... now at version v3`（2026-11-06）；2026-11-24 复跑为 `Successfully applied 4 migrations ... now at version v4`，再次 migrate `migrationsExecuted=0`，`work`/`recording` 数据保留 | Flyway 11.7.2 对 MySQL 8.4 提示“支持未测试”（官方最高 8.1）；实测迁移、约束、升级均成功（见 D-15/D-16） |
+| D-02 | 12 张核心表存在 | 通过 | `SHOW TABLES` 输出 19 张表，含 12 张核心表与 `user_session`、`field_provenance`、`playlist`、`playlist_item`、`release_track`、`clip` 等；`release` 在 SQL 中使用反引号 | 新增 V3 `user_session`、V4 `clip` |
 | D-03 | `work` 约束 | 通过 | `work_source_chk` 拒绝非 LOCAL 且无 `source_record_id` 的插入（`enforcesRemainingCoreConstraints`）；`mb_work_id` UNIQUE 且可空 | — |
 | D-04 | `recording` 约束 | 通过 | `work_id`/`source_record_id` NOT NULL、`version_type` 默认 ORIGINAL、`mb_recording_id` UNIQUE；`recording_version_chk` 拒绝 `INVALID`（`enforcesCoreConstraints`） | — |
 | D-05 | `release_track` 约束 | 通过 | `release_id`/`recording_id` NOT NULL；`uq_release_track_position (release_id, disc_number, track_number)` | — |
@@ -165,12 +167,12 @@
 | D-15 | 数据库升级保留数据 | 通过 | 新增 `upgradeFromV2PreservesExistingData`：Flyway `target("2")` 建基线并写入 work/recording/external_ref/upload_consent/user_library/music_event/provider_call_log 数据 → 升级到 v3 → 7 张表行数逐表相等、`work.title` 仍为“晴天”、`external_ref` 值未变、`user_session` 新增且为 0 行；`MySqlMigrationTest` 5 项通过 | — |
 | D-16 | MySQL ≥8.0.16 且 CHECK 生效 | 通过 | `SELECT VERSION()`=8.4.7；work_source_chk、lyric_line_time_chk、recording_relation_no_self、music_event_type_chk 均拒绝非法值 | — |
 | D-17 | 唯一约束与 NULL | 通过 | `mb_work_id` 多行 NULL 允许、重复非空被拒；`dedupe_key` 多行 NULL 允许 | 其余 UNIQUE 列按 MySQL NULL 语义 |
-| D-18 | 字符集/引擎/排序规则 | 通过 | information_schema：18 表 `InnoDB` + `utf8mb4_0900_ai_ci`；`work.id`/`provider_call_log.trace_id`/`user_session.token_hash`=`ascii_bin`；`external_ref.id_value`/`local_media.file_path`=`utf8mb4_0900_as_cs` | — |
+| D-18 | 字符集/引擎/排序规则 | 通过 | information_schema：19 表 `InnoDB` + `utf8mb4_0900_ai_ci`；`work.id`/`provider_call_log.trace_id`/`user_session.token_hash`/`clip.id`=`ascii_bin`；`external_ref.id_value`/`local_media.file_path`=`utf8mb4_0900_as_cs` | V4 新增 `clip` |
 | A-01 | OpenAPI 可访问 | 通过 | `GET /v3/api-docs` → HTTP 200（09:24 于 18080；10:18 于 8080 再次验证）；`openapi=3.1.0`，`title=MusicBridge Backend API` | — |
-| A-02 | DTO 与 OpenAPI 一致 | 不通过 | Work/Recording/Release/ReleaseTrack DTO 源码存在；当前 OpenAPI 只暴露 3 个 admin 端点，四层 DTO 未进入 schema | 缺业务 REST 端点 |
-| A-03 | `/clips` 接口 | 不通过 | 未实现 `/clips` multipart 接口与媒体校验 | 不在本批范围 |
-| A-04 | `/recognitions` 接口 | 不通过 | 未实现 `/recognitions` 接口 | 不在本批范围 |
-| A-05 | 归属校验 | 不通过 | `crossUserConsentAccessIsIsolated`：跨用户读取/撤销 consent 返回 404、列表为空 —— consentId 部分通过；`clipId` 与 scope 不匹配返回 403 未实现（无 `/clips`） | 部分通过 |
+| A-02 | DTO 与 OpenAPI 一致 | 不通过 | 2026-11-24 实测 `/v3/api-docs`（18080）：15 条路径、12 个 schema，含 `ClipResponse`/`ConsentDTO` 等，但**无** `Work`/`Recording`/`Release`/`ReleaseTrack` schema；源码中四层 DTO 存在但未挂任何 REST 端点 | 缺四层实体业务 REST 端点，非文档问题 |
+| A-03 | `/clips` 接口 | 通过 | 2026-11-24 本地实例真实 multipart：WAV 1 s → `201`，响应 `durationMs=1000`（服务端实测，客户端提示 1000）；WAV 内容声明 MP3 → `415 UNSUPPORTED_MEDIA_TYPE`；26,214,401 字节（25 MB + 1）→ `413 PAYLOAD_TOO_LARGE`；提示 4001 ms（偏差 3001 ms）→ `400 VALIDATION_FAILED`；无令牌 → `401`；撤销授权后上传 → `403 FORBIDDEN`；`fileName=C:\Users\evil\sample.wav` 落库/响应被清洗为 `sample.wav`，路径不参与落盘。另 `ClipServiceTest` 19 项覆盖五格式、时长边界（400 ms 拒、300000 ms 过、301000 ms 拒）、偏差 2000 ms 过/3001 ms 拒 | 识曲 10–12 秒属 Phase 1.3 输入策略，与 5 分钟存储上限不冲突 |
+| A-04 | `/recognitions` 接口 | 不通过 | 无 `/recognitions` 实现，`/v3/api-docs` 无对应路径 | **待 Phase 1.3**，不以 Mock/推断代填 |
+| A-05 | 归属校验 | 通过 | 2026-11-24 本地实例：本人 `GET /clips/{id}` → `200`；另一身份（测试库插入独立会话）读同一 `clipId` → `404 NOT_FOUND`；跨用户读 `consentId` → `404`；scope 非 `RAW_AUDIO`（测试库直接插入 `ANALYSIS` 授权行，因 HTTP 创建入口只允许 `RAW_AUDIO`）上传 → `403 FORBIDDEN`；撤销授权上传 → `403`。单测 `ClipServiceTest` 另覆盖跨用户/过期 GET 404 与 retentionDays=0 → 403 | 第二个身份通过测试库会话行构造，未改动鉴权代码 |
 | A-06 | 输入校验 | 通过 | `ApiExceptionHandler` 统一 400：`MethodArgumentNotValidException`/`ConstraintViolationException`/`InvalidRequestException` → `VALIDATION_FAILED`，解析失败 → `INVALID_REQUEST`；`LoginRequest` 用户名/密码非空且 ≤64/≤256；`ConsentCreateRequest` scope 仅 `RAW_AUDIO`、purpose 非空且 ≤200、retentionDays 0–365、expiresAt 必须晚于当前；consentId 路径参数 UUID 正则；`ValidationApiTest` 9 项通过（空值、超长、畸形 JSON、非法 scope、非法 retention、过去 expiresAt、非法 UUID、边界 200 字符/365 天） | `/clips`、`/recognitions` 的字段规则随 A-03/A-04 在 Phase 1 落地 |
 | A-07 | 授权撤销流程 | 通过 | `revokedConsentCannotBeUsedForUpload`：撤销后 `verify` 返回 403、`active=false`、`revokedAt` 有值；新增 `TempFragmentService`（`<root>/sha256(userId)/<consentId>/<file>` 两级隔离，SHA-256 用户目录防跨用户误删，非法文件名/路径穿越拒绝）与 `FragmentCleaner`，`ConsentService.revoke` 撤销成功后清理该授权目录，在途上传登记为 active 并跳过、结束后二次清理可删除，清理异常只记日志不回滚撤销；`TempFragmentCleanupTest` 6 项通过（用户隔离、在途跳过与二次清理、未知授权空操作、路径穿越拒绝、撤销仅清理本人、清理失败不回滚） | Phase 0 无识别任务队列，“取消未开始任务”不适用 |
 | A-08 | 身份认证 | 通过 | `SecurityApiTest` 9 项通过：错误密码 401；登录后 `GET /api/v1/auth/me` 返回服务端 `local-user`（伪造 `?userId=attacker` 不生效）；缺失/无效令牌 401；`logout` 后原令牌 401；令牌仅存 SHA-256 哈希（`V3__security_session.sql`）；`localPassword` 只读环境变量 | — |
@@ -187,4 +189,4 @@
 | N-03 | 不含音频采集 | 通过 | 代码中无系统回环、麦克风、静音检测实现 | — |
 | N-04 | 不含真实 Provider 接入 | 通过 | 仅 Mock Provider 与配置占位；无真实第三方调用 | — |
 
-> 本表证据采集时间：2026-11-06 10:52（Asia/Shanghai）。通过 57 项，不通过 4 项；剩余 A-02/A-03/A-04/A-05 均依赖 Phase 1 业务端点，已在表中标注，未以“代码存在”替代可复现证据。
+> A-02–A-05 证据补充采集时间：2026-11-24（Asia/Shanghai），本地实例 `127.0.0.1:18080` + 独立取证库 `musicbridge_phase12`。累计通过 59 项、不通过 2 项（A-02 缺四层实体 REST 端点；A-04 待 Phase 1.3）；不以“代码存在”替代可复现证据。

@@ -1,13 +1,13 @@
 # MusicBridge 项目进度记录
 
-> 更新日期：2026-11-24
-> 当前阶段：Phase 1.2 已完成并收口（文档与验收对齐），下一阶段 Phase 1.3 识曲闭环
+> 更新日期：2026-12-01
+> 当前阶段：Phase 1.2 已最终收口（文档、验收、配置一致），下一阶段 Phase 1.3 识曲闭环
 
 ## 一、Phase 0 冻结状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| 验收结果 | **59 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；剩余 A-02（缺四层实体 REST 端点）、A-04（`/recognitions` 待 Phase 1.3） |
+| 验收结果 | **59 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；剩余 A-02、A-04 均待 Phase 1.3（前者随四层实体端点、后者随 `/recognitions` 补齐） |
 | 自动化测试 | **122 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 122, Failures: 0, Errors: 0, Skipped: 0 |
 | Git 基线 | **`480267c`** | 提交说明：实现 `/clips` 上传与音频时长探测（本批文档收口提交在其之后） |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
@@ -23,12 +23,12 @@
 
 ### 已知遗留与非缺陷说明
 
-1. **未完成验收项（4 项）**：A-02、A-03、A-04、A-05，全部依赖 Phase 1 业务端点，已在验收清单中标注归属，不计入 Phase 0 缺陷。
+1. **未完成验收项（2 项）**：A-02（四层实体 DTO 已存在但无 REST 端点引用，OpenAPI 不生成）、A-04（`/recognitions` 未实现），均待 Phase 1.3；A-03、A-05 已在 Phase 1.2 按实测证据通过。
 2. **Flyway 兼容性告警**：Flyway 11.7.2 对 MySQL 8.4.7 提示
    `Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested.`
    决策为保持 11.7.2、不升级、不通过降低日志级别掩盖告警；迁移、约束与升级前后数据对比均已实测通过，保留后续回归事项（升级 Flyway 时复跑完整迁移与集成测试）。
 3. **`TempFragmentService` 已接入上传端点**：Phase 0 时它只是预留能力；Phase 1.2 已在 `ClipService` 中接入（`beginUpload`/`completeUpload`、撤销与过期清理），不再属于遗留项。
-4. **jaudiotagger 日志打印绝对路径**：上传探测时第三方库以 INFO 打印片段文件的绝对路径，与“日志不含绝对路径”的既有约束冲突。建议将 `logging.level.org.jaudiotagger` 设为 `WARN`；本批只记录，未改配置。
+4. **jaudiotagger 日志打印绝对路径（已解决）**：第三方库曾以 INFO 打印片段文件绝对路径；已在 `application.yml` 设 `logging.level.org.jaudiotagger: WARN`。实测上传一条 WAV 片段后，日志无任何 `org.jaudiotagger` 行、无片段绝对路径（探测失败仍以 WARN/ERROR 报出）。
 
 ## 二、Phase 1 推进顺序与边界
 
@@ -54,7 +54,7 @@
 - 授权与临时文件生命周期衔接：上传前校验有效授权，撤销后停止新上传并清理片段
 - **接入 `TempFragmentService`**：把已有清理能力挂到真实上传端点，覆盖在途上传与用户隔离——已接入
 - 边界：不接真实识别 Provider；不做分片断点续传；不做云端存储
-- 收口状态：契约与实现对齐；A-03/A-05 已按实测证据通过，A-02 仍缺四层实体 REST 端点，A-04 待 Phase 1.3
+- 收口状态：契约与实现对齐；A-03/A-05 已按实测证据通过；A-02、A-04 均待 Phase 1.3（随四层实体端点与 `/recognitions` 一并补齐）
 
 ### Phase 1.3 识曲闭环
 
@@ -79,7 +79,7 @@
 - **健康检查**：`GET /health` 为进程级存活探测，`GET /ready` 为业务就绪探测（新增于 Phase 1.2 第二批）。两者均免认证（白名单与 `/v3/api-docs` 同一机制），仅回环来源可访问，非回环返回 403。`/health` 响应仅 `{"status":"UP","timestamp":"..."}`；`/ready` 以轻量查询检查 MySQL 可用性，探测上限 2 秒，成功 `200 {"status":"UP"}`、不可用或超时 `503 {"status":"DOWN"}`，响应不含连接串、主机名、异常堆栈或驱动版本。桌面端先查 `/health` 再查 `/ready`；`/v3/api-docs` 职责不变。
 - **认证**：复用 Phase 0 的 `POST /api/v1/auth/login`（Bearer 令牌，默认 7 天有效），桌面端由主进程持令牌并用 Electron `safeStorage` 持久化，Renderer 不接触长期令牌；接口契约提案详见 Phase 1.2 首批交付汇报。
 - **`/clips` 实现**：已冻结并实现（V4 `clip` 表、`POST /api/v1/clips`、`GET /api/v1/clips/{clipId}`、`ClipService`、`ClipCleanupScheduler`，实现提交 `480267c`）。时长探测采用方案 B `net.jthink:jaudiotagger:3.0.1`（LGPL，封装在 `AudioMetadataProbe`，业务层不直接依赖；声明见 `musicbridge-backend/THIRD-PARTY-NOTICES.md`）。服务端实测时长为权威值，客户端 `durationMs` 偏差 > 2 秒返回 400；已知限制：该库读取容器/元数据时长，不等于完整解码验证，OGG 仅验证 Vorbis。全文见 [`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)。
-- **Phase 1.2 收尾待确认（MIME 别名）**：契约与 `AudioFormat` 的五格式白名单逐条一致；实现额外接受“空 Content-Type”与 `application/octet-stream`（视为客户端未声明，跳过 MIME 判定），契约已记录该归一化规则。`audio/mp3`、`audio/m4a`、`audio/x-mpeg` 等非标准别名仍会被 415，是否放行待兼容性决策，本批不擅自扩大白名单。
+- **MIME 别名边界（已决）**：契约与 `AudioFormat` 的五格式白名单逐条一致；实现额外接受“空 Content-Type”与 `application/octet-stream`（视为客户端未声明，跳过 MIME 判定），契约已记录该归一化规则。`audio/mp3`、`audio/m4a`、`audio/x-mpeg` 等非标准别名**刻意不放行**（415），属兼容性边界而非遗漏，已写入 `CLIPS_CONTRACT.md`。
 
 ## 三、验证与提交约定
 

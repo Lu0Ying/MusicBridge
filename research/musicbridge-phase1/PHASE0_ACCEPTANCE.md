@@ -86,7 +86,7 @@
 ## E 接口层
 
 - [ ] **A-01** OpenAPI 可访问：`GET /v3/api-docs` 返回 200 且 JSON 可解析；证据：curl 输出/截图。
-- [ ] **A-02** DTO 与实现一致：Work/Recording/Release/ReleaseTrack 字段名与报告 8.4 一致；证据：OpenAPI schema + DTO 源码。
+- [ ] **A-02** DTO 与实现一致：Work/Recording/Release/ReleaseTrack 字段名与报告 8.4 一致；证据：OpenAPI schema + DTO 源码。**当前四层实体 DTO 已存在但无 REST 端点引用，OpenAPI 不生成对应 schema，故待 Phase 1.3，随 Track 入库与识曲结果确认端点一并补齐；不为打勾新增无实际用途的只读端点，不得以 Mock 或推断判定通过。**
 - [ ] **A-03** `/clips` 仅接受 `multipart`，拒绝客户端本地路径；按 Phase 1.2 最终冻结契约校验：文件实际字节 ≤ 25 MB、实测时长 ≤ 5 分钟、格式仅 `MP3`/`M4A`/`WAV`/`FLAC`/`OGG`、扩展名/MIME/魔数三者一致、服务端实测时长为权威值；证据：接口测试 + 本地实例真实 `multipart` 请求。
   - **与识曲 10–12 秒的关系**：10–12 秒是识曲侧（AudD 标准接口）对**提交识别音频长度**的建议，属于 Phase 1.3 `/recognitions` 的输入策略；`/clips` 的 5 分钟是**上传与存储上限**。两者不冲突——客户端可先上传 ≤ 5 分钟片段，再从中截取 10–12 秒提交识曲。
 - [ ] **A-04** `/recognitions` 只引用 `clipId` 或指纹，不接收音频二进制，不承担片段生命周期；证据：接口测试。**当前无实现，待 Phase 1.3，不得以 Mock 或推断判定通过。**
@@ -122,6 +122,7 @@
 - 2026-11-06（Phase 1.2 首批）：后端默认端口统一为 `127.0.0.1:18080`（原 8080），`server.address` 默认固定回环地址；新增免认证、仅本机可访问的 `GET /health`。A-01 历史证据中的 8080 仅为当时验证记录，后续以 18080 为准。
 - 2026-11-06（Phase 1.2 第二批）：新增 `GET /ready` 业务就绪探测（MySQL 轻量查询，2 秒上限，失败或超时 503），与 `/health`（进程存活）职责区分，同属免认证、仅本机可访问；`ReadinessApiTest` 5 项覆盖就绪 200、连接失败/无效/超时 503、非回环 403 及响应无敏感信息。
 - 2026-11-24（Phase 1.2 收口）：按最终冻结契约重写 A-03 口径（25 MB 实际字节、5 分钟实测时长、五格式、扩展名/MIME/魔数三者一致、实测时长权威），并写明与识曲 10–12 秒的关系；据实测更新 A-02/A-03/A-05，A-04 明确标注待 Phase 1.3；累计通过 59/61。
+- 2026-12-01（Phase 1.2 最终收口）：A-02 与 A-04 统一标注「待 Phase 1.3」并写明原因（四层 DTO 已存在但无 REST 端点引用，OpenAPI 不生成；随 Track 入库与识曲结果确认端点补齐）；底部统计改为已通过 59 项、剩余 2 项均归属 Phase 1.3。
 
 ## 核对表
 
@@ -169,7 +170,7 @@
 | D-17 | 唯一约束与 NULL | 通过 | `mb_work_id` 多行 NULL 允许、重复非空被拒；`dedupe_key` 多行 NULL 允许 | 其余 UNIQUE 列按 MySQL NULL 语义 |
 | D-18 | 字符集/引擎/排序规则 | 通过 | information_schema：19 表 `InnoDB` + `utf8mb4_0900_ai_ci`；`work.id`/`provider_call_log.trace_id`/`user_session.token_hash`/`clip.id`=`ascii_bin`；`external_ref.id_value`/`local_media.file_path`=`utf8mb4_0900_as_cs` | V4 新增 `clip` |
 | A-01 | OpenAPI 可访问 | 通过 | `GET /v3/api-docs` → HTTP 200（09:24 于 18080；10:18 于 8080 再次验证）；`openapi=3.1.0`，`title=MusicBridge Backend API` | — |
-| A-02 | DTO 与 OpenAPI 一致 | 不通过 | 2026-11-24 实测 `/v3/api-docs`（18080）：15 条路径、12 个 schema，含 `ClipResponse`/`ConsentDTO` 等，但**无** `Work`/`Recording`/`Release`/`ReleaseTrack` schema；源码中四层 DTO 存在但未挂任何 REST 端点 | 缺四层实体业务 REST 端点，非文档问题 |
+| A-02 | DTO 与 OpenAPI 一致 | 不通过 | 2026-11-24 实测 `/v3/api-docs`（18080）：15 条路径、12 个 schema，含 `ClipResponse`/`ConsentDTO` 等，但**无** `Work`/`Recording`/`Release`/`ReleaseTrack` schema；源码中四层 DTO 存在但未挂任何 REST 端点 | **待 Phase 1.3**：随 Track 入库与识曲结果确认端点补齐，不新增无用途只读端点 |
 | A-03 | `/clips` 接口 | 通过 | 2026-11-24 本地实例真实 multipart：WAV 1 s → `201`，响应 `durationMs=1000`（服务端实测，客户端提示 1000）；WAV 内容声明 MP3 → `415 UNSUPPORTED_MEDIA_TYPE`；26,214,401 字节（25 MB + 1）→ `413 PAYLOAD_TOO_LARGE`；提示 4001 ms（偏差 3001 ms）→ `400 VALIDATION_FAILED`；无令牌 → `401`；撤销授权后上传 → `403 FORBIDDEN`；`fileName=C:\Users\evil\sample.wav` 落库/响应被清洗为 `sample.wav`，路径不参与落盘。另 `ClipServiceTest` 19 项覆盖五格式、时长边界（400 ms 拒、300000 ms 过、301000 ms 拒）、偏差 2000 ms 过/3001 ms 拒 | 识曲 10–12 秒属 Phase 1.3 输入策略，与 5 分钟存储上限不冲突 |
 | A-04 | `/recognitions` 接口 | 不通过 | 无 `/recognitions` 实现，`/v3/api-docs` 无对应路径 | **待 Phase 1.3**，不以 Mock/推断代填 |
 | A-05 | 归属校验 | 通过 | 2026-11-24 本地实例：本人 `GET /clips/{id}` → `200`；另一身份（测试库插入独立会话）读同一 `clipId` → `404 NOT_FOUND`；跨用户读 `consentId` → `404`；scope 非 `RAW_AUDIO`（测试库直接插入 `ANALYSIS` 授权行，因 HTTP 创建入口只允许 `RAW_AUDIO`）上传 → `403 FORBIDDEN`；撤销授权上传 → `403`。单测 `ClipServiceTest` 另覆盖跨用户/过期 GET 404 与 retentionDays=0 → 403 | 第二个身份通过测试库会话行构造，未改动鉴权代码 |
@@ -189,4 +190,4 @@
 | N-03 | 不含音频采集 | 通过 | 代码中无系统回环、麦克风、静音检测实现 | — |
 | N-04 | 不含真实 Provider 接入 | 通过 | 仅 Mock Provider 与配置占位；无真实第三方调用 | — |
 
-> A-02–A-05 证据补充采集时间：2026-11-24（Asia/Shanghai），本地实例 `127.0.0.1:18080` + 独立取证库 `musicbridge_phase12`。累计通过 59 项、不通过 2 项（A-02 缺四层实体 REST 端点；A-04 待 Phase 1.3）；不以“代码存在”替代可复现证据。
+> A-02–A-05 证据补充采集时间：2026-11-24（Asia/Shanghai），本地实例 `127.0.0.1:18080` + 独立取证库 `musicbridge_phase12`。累计通过 59 项，剩余 2 项（A-02、A-04）均归属 Phase 1.3；不以“代码存在”替代可复现证据。

@@ -37,6 +37,10 @@ logging:
   pattern:
     # traceId 由 TraceFilter 写入 MDC，日志与调用日志共用同一链路标识
     level: "%5p [trace=%X{traceId:-none}]"
+  level:
+    # jaudiotagger 的 INFO 日志会打印片段文件绝对路径，与“日志不含绝对路径”约束冲突；
+    # 探测失败时会以 WARN/ERROR 报出，保留即可定位问题
+    org.jaudiotagger: WARN
 
 musicbridge:
   clips:

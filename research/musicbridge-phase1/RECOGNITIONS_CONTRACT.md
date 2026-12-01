@@ -55,7 +55,9 @@
 2. 字段与 `inputType` 组合校验 → 400 `INVALID_INPUT` / `VALIDATION_FAILED`。
 3. `clipId` 归属与可用性 → 404 `NOT_FOUND`（跨用户、不存在、已过期、已清理不可区分）。
 4. `consentId` 归属与一致性 → 404 / 403（见 2.1）。
-5. 能力预检：`ProviderRegistry.enabledCandidates(RECOGNITION)` 中至少有一个 Provider 的 `supports(inputType)` 为真；否则 **400 `INVALID_INPUT`**（"当前配置不支持该输入类型"）。这是刻意口径：能力缺失属于输入与能力不匹配，不创建任务、不进入队列。
+5. 能力预检：`ProviderRegistry.enabledCandidates(RECOGNITION)` 中至少有一个 Provider 的 `supports(inputType)` 为真；否则 **503 `PROVIDER_UNAVAILABLE`**（"当前配置无可用识曲 Provider"），不创建任务、不进入队列。
+   - 边界：**仅当确实不存在任何符合当前 `inputType`、能力要求与配置条件（启用、未停用/冷却、熔断非 OPEN、静态配置完整）的可用 Provider 时**才返回 503。
+   - 已选中 Provider 后在异步执行中调用失败，一律记为任务级错误码（`PROVIDER_*`/`BUDGET_EXCEEDED`/`TIMEOUT` 等），**不得**混成提交阶段的 503。
 6. 队列准入：单用户进行中任务数与队列容量（见第六节），超限 → 429。
 
 校验全部通过后落库（`PENDING`）并入队，返回 202。
@@ -274,7 +276,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 - 过滤链：`capability=RECOGNITION` → `supports(inputType)` → `enabled` → 运行时停用/冷却 → 熔断 `OPEN` → `checkConfig().ready()`。
 - 排序：`priority` 升序（数字越小越优先），成本只作为配置准入，不在运行期动态排序。
-- 预检：没有任何可用 Provider 支持该 `inputType` → 400 `INVALID_INPUT`（不创建任务）。
+- 预检：没有任何符合 `inputType`、能力与配置条件的可用 Provider → 503 `PROVIDER_UNAVAILABLE`（不创建任务）；提交阶段不得因 Provider 调用失败返回 503，该失败属于任务级错误。
 
 ### 7.2 降级边界
 
@@ -380,7 +382,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 | HTTP | code | 触发条件 | 可重试 |
 | --- | --- | --- | --- |
-| 400 | `INVALID_INPUT` | `inputType` 缺失/非法；按类型必填字段缺失或携带禁止字段；指纹格式/长度非法；`audioDurationSeconds` 越界；**没有任何可用 Provider 支持该输入类型** | 否（修正请求后） |
+| 400 | `INVALID_INPUT` | 请求本身不合法：`inputType` 缺失/非法；按类型必填字段缺失或携带禁止字段；指纹格式/长度非法；`audioDurationSeconds` 越界 | 否（修正请求后） |
 | 400 | `VALIDATION_FAILED` | JSON 无法解析、字段类型错误、`recognitionId`/`candidateId` 非 UUID | 否 |
 | 401 | `UNAUTHENTICATED` | 缺失/无效 Bearer 令牌 | 否 |
 | 403 | `FORBIDDEN` | `consentId` 撤销/过期/scope 不符；`consentId` 与 `clip.consent_id` 不一致 | 否 |
@@ -388,6 +390,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 | 409 | `CONFLICT` | 确认时任务不是 `SUCCEEDED` | 否 |
 | 429 | `QUEUE_FULL` | 识别队列已满 | 是（`Retry-After: 2`） |
 | 429 | `TOO_MANY_ACTIVE_TASKS` | 单用户 `PENDING`+`RUNNING` 超上限 | 是（等待现有任务结束） |
+| 503 | `PROVIDER_UNAVAILABLE` | 提交阶段不存在符合当前 `inputType`、能力与配置条件的可用 Provider；**不创建任务** | 是（稍后重试） |
 | 503 | `SERVICE_UNAVAILABLE` | 识别子系统未就绪/停机中 | 是 |
 
 ### 11.2 任务级错误（`error.code`，出现在轮询响应中）
@@ -422,13 +425,13 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 1. **配置断言**：非 `local`/`test` profile 下若任一 `mock-*` 的 `enabled=true`，应用启动失败。现有守卫只识别 `prod`（`ProviderRegistry#guardAgainstMockInProduction`），`remote` profile 不触发，需在实现批次改为"仅 local/test 允许启用"。
 2. **契约测试**：单测覆盖 `remote`/默认 profile + `mock-recognition.enabled=true` → 启动抛异常；`local` profile 下不抛。
-3. **运行期**：以 `remote` profile 启动，`GET /api/v1/admin/providers` 中 `mock-recognition.enabled=false`；`POST /api/v1/recognitions` 返回 400 `INVALID_INPUT`（无可用能力），不会产生 Mock 候选。
+3. **运行期**：以 `remote` profile 启动，`GET /api/v1/admin/providers` 中 `mock-recognition.enabled=false`；`POST /api/v1/recognitions` 返回 503 `PROVIDER_UNAVAILABLE`（无可用能力），不会产生 Mock 候选。
 4. **调用日志核查**：非 local/test 环境执行 `SELECT COUNT(*) FROM provider_call_log WHERE provider LIKE 'mock-%'` 必须为 0（证据保留 SQL 与结果）。
 5. **响应核查**：生产环境的识别响应 `providerId` 不得出现 `mock-*`；契约测试环境允许，但调用日志需能按 `provider` 前缀区分。
 
 ## 十三、已知限制
 
-1. **真实 Provider 未接入**：`audd`/`acoustid`/`acrcloud` 只有配置占位，无 adapter 实现；`remote` 环境下两种 `inputType` 都会因"无可用能力"返回 400 `INVALID_INPUT`。本阶段只能以 Mock 验证契约与状态机。
+1. **真实 Provider 未接入**：`audd`/`acoustid`/`acrcloud` 只有配置占位，无 adapter 实现；`remote` 环境下两种 `inputType` 都会因"无可用能力"返回 503 `PROVIDER_UNAVAILABLE`。本阶段只能以 Mock 验证契约与状态机。
 2. **单实例进程内队列**：不支持多实例；重启时 `RUNNING` 任务判定为 `INTERRUPTED_RESTART`，不自动重放。
 3. **无用户取消端点**：`CANCELLED` 仅由片段/授权失效或停机触发。
 4. **无推送**：只有轮询；桌面端需自行控制轮询节奏。
@@ -456,7 +459,9 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 11. **空结果 Provider 哨兵**：`RecognitionResult.providerId` 在无结果/缓存回退时为 `"none"`。建议响应层映射为 `null`，不对外暴露内部哨兵。
 12. **`music_event` 已有三事件 CHECK 但无事件服务**：V1 表结构已就绪，本阶段只需实现 `RECOGNIZED` 写入，不需要新迁移；`recording_id` 可空满足"识别成功但未确认"。
 
-## 十五、待用户确认问题
+## 十五、待用户确认问题（2026-12-01 已全部确认）
+
+> 确认结论：第 1–10 条均按本契约执行；其中第 7 条修订为提交阶段无可用 Provider 返回 503 `PROVIDER_UNAVAILABLE`。其余 9 条按原建议冻结。
 
 1. **确认端点归属**：建议放在本阶段后段（与 A-02 同批），不放 Phase 1.4；理由是 A-02 的验收结论依赖该端点。是否认可？
 2. **指纹路径是否需要授权记录**：建议沿用报告"不需要 `consentId`"，仅要求桌面端展示隐私提示、服务端只存哈希；是否需要在后续阶段为 `AUDIO_FINGERPRINT` 增加独立 scope？
@@ -464,7 +469,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 4. **结果保留期 24 h**：与现有 `CacheCategory.RECOGNITION` 一致；是否按 7 天（报告给出 24 h–7 天区间）？
 5. **幂等口径**：`SUCCEEDED` 24 h 内复用、`NO_MATCH` 10 min 内复用、`FAILED` 立即可重提；是否认可？
 6. **队列参数**：worker=2、队列=100、单用户活跃=2、总时限 60 s；是否按此实现？
-7. **能力缺失返回 400**：`remote` 环境无真实 Provider 时返回 `INVALID_INPUT` 而非 `503`；是否接受（会让识曲端点在生产配置下"明确不可用"而不是"服务故障"）？
+7. **能力缺失返回 503（已修订）**：`remote` 环境无真实 Provider 时返回 **503 `PROVIDER_UNAVAILABLE`**，不是 400；仅"确实不存在任何符合条件的可用 Provider"才在提交阶段返回 503，已选中 Provider 后的调用失败只记任务级错误。`INVALID_INPUT` 仅保留给请求本身不合法。
 8. **任务级错误码命名**：`PROVIDER_UNAVAILABLE` / `PROVIDER_RATE_LIMITED` / `PROVIDER_QUOTA_EXCEEDED` / `PROVIDER_AUTH_INVALID` / `PROVIDER_PERMISSION_DENIED` / `PROVIDER_CONFIG_ERROR` / `BUDGET_EXCEEDED` / `TIMEOUT` / `INTERRUPTED_RESTART`；是否按此冻结？
 9. **Mock 守卫改造**：把"仅 local/test 允许启用 mock-*"与 Mock 优先级调整放进实现批次，是否需要单独的验收项？
 10. **确认端点的四层实体写入**：候选项创建 `Work` 占位 + `Recording` 时，`source_provider=LOCAL`、`source_record_id` 使用候选外部 ID 还是空？建议为空并写 `external_ref`，避免把第三方 ID 当本地主键。

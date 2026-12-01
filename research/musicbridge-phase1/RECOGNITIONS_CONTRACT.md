@@ -1,11 +1,11 @@
 # `/recognitions` 接口契约（冻结版 · Phase 1.3）
 
-> 状态：**已冻结，尚未实现**（本文件是唯一事实来源；实现批次不得偏离本契约）
+> 状态：**批次一已实现（`b4181be`：提交/查询/异步执行/`RECOGNIZED` 事件）；批次二（确认端点、四层实体写入、音乐库只读端点）进行中**
 > 冻结日期：2026-12-01
 > 适用范围：Phase 1.3 识曲闭环（识别任务提交、轮询查询、结果确认入库）
 > 基线：`MusicBridge-第一阶段调研报告.md` §8.2、§8.3、§8.5、§8.7、§8.10；现有 `RecognitionProvider` / `RecognitionRequest` / `RecognitionCandidate` / `RecognitionResult` / `ProviderManager` / `ProviderErrorCode`
 > 体例参照：[`CLIPS_CONTRACT.md`](CLIPS_CONTRACT.md)
-> 本批只冻结契约，**不实现**控制器、表迁移、Worker 与真实 Provider 接入。
+> 实现批次：批次一（`b4181be`）完成 V5 迁移、任务端点、异步 Worker、`RECOGNIZED` 事件与 Mock 隔离/预算配置收口；批次二完成确认端点、四层实体写入口与 `GET /api/v1/library/recordings` 只读端点。真实 Provider 接入与 `provider_call_log` 持久化仍单列，不在本阶段范围。
 
 ## 一、范围与端点总览
 
@@ -294,7 +294,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 ### 7.4 缓存
 
-- 结果缓存 24 h，按 `(inputType, clipId|指纹哈希)` 键，不长期存原始音频；`NO_MATCH` 负缓存 20 min（10–30 min 区间）。
+- 结果缓存 24 h，按 `(inputType, clipId|指纹哈希)` 键，不长期存原始音频；`NO_MATCH` 负缓存 10 min（与 2.3 幂等窗口一致，不设第二个取值）。
 - 缓存条目不含用户标识与指纹原文；跨用户命中只返回公共候选元数据，不泄露"谁识别过"。
 
 ## 八、授权与隔离
@@ -317,7 +317,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 - 任务、片段、授权一律按 `userId` 隔离；跨用户统一 404，不泄露存在性。
 - `recognitionId` 由服务端生成，客户端不能指定。
 
-## 九、数据模型（规划，不在本批执行迁移）
+## 九、数据模型（已由 V5 迁移落地）
 
 ### 9.1 `recognition_task`
 

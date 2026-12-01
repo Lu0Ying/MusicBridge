@@ -1,7 +1,7 @@
 # MusicBridge 项目进度记录
 
 > 更新日期：2026-12-01
-> 当前阶段：Phase 1.2 已最终收口（文档、验收、配置一致），下一阶段 Phase 1.3 识曲闭环
+> 当前阶段：Phase 1.3 `/recognitions` 契约已冻结，尚未实现（本批只出契约与文档）
 
 ## 一、Phase 0 冻结状态
 
@@ -60,12 +60,14 @@
 
 目标：完成“提交识别 → 结果展示 → 用户确认入库”的闭环。
 
-- `/recognitions` 端点（提交识别、查询任务状态）
+- **契约状态：已冻结，尚未实现**。全文见 [`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)（冻结日期 2026-12-01）。
+- 契约冻结范围：`POST /api/v1/recognitions`（异步创建）、`GET /api/v1/recognitions/{recognitionId}`（轮询）、`POST /api/v1/recognitions/{recognitionId}/confirm`（确认入库，本阶段后段与 A-02 同批实现）。
+- 实现批次一：任务端点（状态机、进程内队列、幂等、预算、Mock 契约验证）。
+- 实现批次二：四层实体写入口 + 确认入库 + `CONFIRMED`/`ADDED_TO_LIBRARY` 事件（与 A-02 一并收口）。
 - Mock Provider 契约验证（与 Phase 0 的契约测试对齐）
 - 结果展示（候选曲目、匹配信息、错误与重试提示）
-- 用户确认入库（确认动作、幂等处理）
-- 状态区分：`RECOGNIZED`（已识别）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）
-- 边界：不接真实 Provider；不做多 Provider 真实降级验证；不做系统音频采集
+- 状态区分：`RECOGNIZED`（已识别，本阶段写入）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）
+- 边界：不接真实 Provider；不做多 Provider 真实降级验证；不做系统音频采集；不提供用户取消端点
 
 ### 阶段外（Phase 4 及以后）
 
@@ -91,5 +93,6 @@
 
 - 验收清单：[`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)
 - `/clips` 契约：[`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)
+- `/recognitions` 契约：[`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)
 - 调研报告：[`research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md`](research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md)
 - 后端工程：[`musicbridge-backend/`](musicbridge-backend/)

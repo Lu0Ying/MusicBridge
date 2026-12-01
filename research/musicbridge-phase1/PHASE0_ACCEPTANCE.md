@@ -89,7 +89,7 @@
 - [ ] **A-02** DTO 与实现一致：Work/Recording/Release/ReleaseTrack 字段名与报告 8.4 一致；证据：OpenAPI schema + DTO 源码。**当前四层实体 DTO 已存在但无 REST 端点引用，OpenAPI 不生成对应 schema，故待 Phase 1.3，随 Track 入库与识曲结果确认端点一并补齐；不为打勾新增无实际用途的只读端点，不得以 Mock 或推断判定通过。**
 - [ ] **A-03** `/clips` 仅接受 `multipart`，拒绝客户端本地路径；按 Phase 1.2 最终冻结契约校验：文件实际字节 ≤ 25 MB、实测时长 ≤ 5 分钟、格式仅 `MP3`/`M4A`/`WAV`/`FLAC`/`OGG`、扩展名/MIME/魔数三者一致、服务端实测时长为权威值；证据：接口测试 + 本地实例真实 `multipart` 请求。
   - **与识曲 10–12 秒的关系**：10–12 秒是识曲侧（AudD 标准接口）对**提交识别音频长度**的建议，属于 Phase 1.3 `/recognitions` 的输入策略；`/clips` 的 5 分钟是**上传与存储上限**。两者不冲突——客户端可先上传 ≤ 5 分钟片段，再从中截取 10–12 秒提交识曲。
-- [ ] **A-04** `/recognitions` 只引用 `clipId` 或指纹，不接收音频二进制，不承担片段生命周期；证据：接口测试。**当前无实现，待 Phase 1.3，不得以 Mock 或推断判定通过。**
+- [ ] **A-04** `/recognitions` 只引用 `clipId` 或指纹，不接收音频二进制，不承担片段生命周期；证据：接口测试。**当前无实现，待 Phase 1.3，不得以 Mock 或推断判定通过。** 契约已于 2026-12-01 冻结（[`RECOGNITIONS_CONTRACT.md`](RECOGNITIONS_CONTRACT.md)），但契约冻结不等同于接口通过，本项仍以实测接口证据为准。
 - [ ] **A-05** 归属校验：跨用户 `clipId`/`consentId` 返回 404，scope 不匹配返回 403；证据：双用户测试。
 - [x] **A-06** 输入校验：`RAW_AUDIO` 必填 `clipId`+有效 `consentId`；`AUDIO_FINGERPRINT` 必填 `fingerprint`+`audioDuration`，不要求 `consentId`；不匹配返回 400 `INVALID_INPUT`；证据：接口测试。
 - [x] **A-07** 授权撤销后：停止新上传、取消未开始任务、清理本地临时片段；证据：撤销流程测试。
@@ -123,6 +123,7 @@
 - 2026-11-06（Phase 1.2 第二批）：新增 `GET /ready` 业务就绪探测（MySQL 轻量查询，2 秒上限，失败或超时 503），与 `/health`（进程存活）职责区分，同属免认证、仅本机可访问；`ReadinessApiTest` 5 项覆盖就绪 200、连接失败/无效/超时 503、非回环 403 及响应无敏感信息。
 - 2026-11-24（Phase 1.2 收口）：按最终冻结契约重写 A-03 口径（25 MB 实际字节、5 分钟实测时长、五格式、扩展名/MIME/魔数三者一致、实测时长权威），并写明与识曲 10–12 秒的关系；据实测更新 A-02/A-03/A-05，A-04 明确标注待 Phase 1.3；累计通过 59/61。
 - 2026-12-01（Phase 1.2 最终收口）：A-02 与 A-04 统一标注「待 Phase 1.3」并写明原因（四层 DTO 已存在但无 REST 端点引用，OpenAPI 不生成；随 Track 入库与识曲结果确认端点补齐）；底部统计改为已通过 59 项、剩余 2 项均归属 Phase 1.3。
+- 2026-12-01（Phase 1.3 契约冻结）：新增 [`RECOGNITIONS_CONTRACT.md`](RECOGNITIONS_CONTRACT.md)，冻结 `/recognitions` 端点、状态机、异步策略、选路与预算、授权隔离、数据模型、事件、错误码与 Mock 边界。A-04 因仍无实现保持不通过，契约冻结不作为验收证据。
 
 ## 核对表
 

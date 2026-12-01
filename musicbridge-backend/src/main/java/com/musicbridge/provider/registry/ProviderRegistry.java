@@ -26,12 +26,18 @@ public class ProviderRegistry {
     public ProviderRegistry(List<MusicProvider> providers, ProviderProperties properties, Environment environment) {
         this.properties = properties;
         providers.forEach(this::add);
-        guardAgainstMockInProduction(environment);
+        guardMockProviders(environment);
     }
 
-    private void guardAgainstMockInProduction(Environment environment) {
-        boolean production = List.of(environment.getActiveProfiles()).contains("prod");
-        if (!production) {
+    /**
+     * Mock Provider 只允许在 local/test profile 启用；其他 profile（含 prod/remote 与未显式指定 profile）
+     * 一旦启用 mock-* 直接启动失败，确保 Mock 无法进入生产选路。
+     */
+    private void guardMockProviders(Environment environment) {
+        List<String> profiles = List.of(environment.getActiveProfiles());
+        boolean localOrTest = !profiles.isEmpty()
+                && profiles.stream().allMatch(profile -> "local".equals(profile) || "test".equals(profile));
+        if (localOrTest) {
             return;
         }
         List<String> enabledMocks = properties.getEntries().entrySet().stream()
@@ -39,7 +45,8 @@ public class ProviderRegistry {
                 .map(Map.Entry::getKey)
                 .toList();
         if (!enabledMocks.isEmpty()) {
-            throw new IllegalStateException("生产配置不允许启用 Mock Provider: " + enabledMocks);
+            throw new IllegalStateException("仅 local/test profile 允许启用 Mock Provider，当前 profiles="
+                    + profiles + " 违规启用: " + enabledMocks);
         }
     }
 

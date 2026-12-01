@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MockProviderContractTest {
 
-    private final RequestContext ctx = RequestContext.create("test-user");
+    private final RequestContext ctx = RequestContext.withBudget("test-user", 5, 2);
 
     @Test
     void recognitionSupportsBothInputTypes() {

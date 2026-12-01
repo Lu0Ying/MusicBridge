@@ -9,10 +9,6 @@ import java.util.Objects;
  */
 public final class RequestContext {
 
-    /** 报告 8.5：单次识别任务外部调用上限 5 次、切换上限 2 次 */
-    public static final int DEFAULT_MAX_EXTERNAL_CALLS = 5;
-    public static final int DEFAULT_MAX_SWITCHES = 2;
-
     private final String traceId;
     private final String userId;
     private final CallBudget budget;
@@ -23,11 +19,6 @@ public final class RequestContext {
         this.userId = userId;
         this.budget = Objects.requireNonNull(budget, "budget");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
-    }
-
-    public static RequestContext create(String userId) {
-        return new RequestContext(TraceContext.currentOrNew(), userId,
-                new CallBudget(DEFAULT_MAX_EXTERNAL_CALLS, DEFAULT_MAX_SWITCHES), Instant.now());
     }
 
     public static RequestContext withBudget(String userId, int maxCalls, int maxSwitches) {

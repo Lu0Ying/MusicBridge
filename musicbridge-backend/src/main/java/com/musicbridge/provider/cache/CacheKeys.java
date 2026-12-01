@@ -17,10 +17,15 @@ public final class CacheKeys {
         if (raw == null || raw.isBlank()) {
             return "none";
         }
+        return sha256(raw).substring(0, Math.min(hexLength, 64));
+    }
+
+    /** 完整 SHA-256 十六进制摘要，用于持久化去重键 */
+    public static String sha256(String raw) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash).substring(0, Math.min(hexLength, hash.length * 2));
+            return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("JDK 缺少 SHA-256", e);
         }

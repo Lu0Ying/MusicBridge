@@ -128,6 +128,23 @@ public class ProviderManager {
         return execute(task, ctx);
     }
 
+    /**
+     * 提交阶段能力预检：判断是否存在符合 inputType、能力与配置条件
+     * （启用、未停用/冷却、熔断非 OPEN、静态配置完整）的可用识曲 Provider。
+     * <p>只做选路判断，不发起外部调用；返回 false 时提交端点返回 503。</p>
+     */
+    public boolean hasAvailableRecognitionProvider(RecognitionInputType inputType) {
+        ProviderTask<RecognitionResult> probe = new ProviderTask<>(
+                "recognition-preflight", ProviderCapability.RECOGNITION, inputType.name(),
+                provider -> provider instanceof RecognitionProvider recognitionProvider
+                        && recognitionProvider.supports(inputType),
+                (provider, context) -> null,
+                value -> false,
+                () -> null,
+                null, null, 1);
+        return !selectCandidates(probe, clock.instant()).isEmpty();
+    }
+
     public MetadataRecord lookupMetadata(MetadataQuery query, RequestContext ctx) {
         String cacheKey = "metadata:" + CacheKeys.sha256Prefix(metadataKeySource(query), 16);
         ProviderTask<MetadataRecord> task = new ProviderTask<>(

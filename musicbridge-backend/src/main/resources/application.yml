@@ -51,6 +51,16 @@ musicbridge:
     duration-tolerance-ms: 2000
     cleanup-cron: "0 0 3 * * *"
     cleanup-batch-size: 200
+  recognition:
+    # 与 /recognitions 冻结契约第六节一致
+    worker-concurrency: 2
+    queue-capacity: 100
+    max-active-per-user: 2
+    task-timeout-ms: 60000
+    result-retention: 24h
+    no-match-reuse-window: 10m
+    cleanup-cron: "0 30 3 * * *"
+    cleanup-batch-size: 200
   cache:
     # 缓存 TTL 矩阵（外置配置，未配置项回落到 CacheCategory 默认值）
     max-retention: 200d
@@ -91,27 +101,27 @@ musicbridge:
       quota-cooldown-ms: 3600000
     entries:
       mock-recognition:
-        priority: 30
+        priority: 999
         requests-per-second: 100
         burst-capacity: 100
         cost-per-unit: 0
       mock-metadata:
-        priority: 30
+        priority: 999
         requests-per-second: 100
         burst-capacity: 100
         cost-per-unit: 0
       mock-lyrics:
-        priority: 30
+        priority: 999
         requests-per-second: 100
         burst-capacity: 100
         cost-per-unit: 0
       mock-translation:
-        priority: 30
+        priority: 999
         requests-per-second: 100
         burst-capacity: 100
         cost-per-unit: 0
       mock-transliteration:
-        priority: 30
+        priority: 999
         requests-per-second: 100
         burst-capacity: 100
         cost-per-unit: 0

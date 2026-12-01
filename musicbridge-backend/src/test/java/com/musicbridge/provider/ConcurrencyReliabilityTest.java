@@ -86,7 +86,7 @@ class ConcurrencyReliabilityTest {
         for (int i = 0; i < THREADS; i++) {
             futures.add(pool.submit(() -> {
                 barrier.await(5, TimeUnit.SECONDS);
-                return manager.lookupMetadata(query, RequestContext.create("user-1"));
+                return manager.lookupMetadata(query, RequestContext.withBudget("user-1", 5, 2));
             }));
         }
 
@@ -122,7 +122,7 @@ class ConcurrencyReliabilityTest {
             futures.add(pool.submit(() -> {
                 barrier.await(5, TimeUnit.SECONDS);
                 try {
-                    return manager.execute(task, RequestContext.create("user-1"));
+                    return manager.execute(task, RequestContext.withBudget("user-1", 5, 2));
                 } catch (ProviderException e) {
                     return e;
                 }

@@ -32,7 +32,8 @@ class MySqlMigrationTest {
             "work", "recording", "release", "release_track", "music_resource", "lyrics",
             "lyric_line", "external_ref", "upload_consent", "field_provenance",
             "recording_relation", "local_media", "user_library", "playlist",
-            "playlist_item", "music_event", "provider_call_log", "user_session", "clip");
+            "playlist_item", "music_event", "provider_call_log", "user_session", "clip",
+            "recognition_task", "recognition_candidate");
 
     @Test
     void migratesEmptySchemaAndKeepsDataOnRerun() throws Exception {
@@ -241,6 +242,54 @@ class MySqlMigrationTest {
                     "INSERT INTO music_event (id, user_id, event_type, occurred_at, dedupe_key) "
                             + "VALUES (?, 'user-1', 'CONFIRMED', NOW(3), NULL)",
                     "event-null-b");
+
+            // recognition_status_chk
+            SQLException badTaskStatus = assertThrows(SQLException.class,
+                    () -> insert(connection,
+                            "INSERT INTO recognition_task "
+                                    + "(id, user_id, input_type, dedupe_key, active_marker, status, "
+                                    + "requested_at, expires_at) "
+                                    + "VALUES (?, 'user-1', 'RAW_AUDIO', 'dk-bad', 1, 'BAD', NOW(3), NOW(3))",
+                            "task-bad"));
+            assertTrue(messageContains(badTaskStatus, "recognition_status_chk"), badTaskStatus.getMessage());
+
+            // 活跃标记唯一：同一用户同一去重键只能有一个 PENDING/RUNNING
+            insert(connection,
+                    "INSERT INTO recognition_task "
+                            + "(id, user_id, input_type, dedupe_key, active_marker, status, requested_at, expires_at) "
+                            + "VALUES (?, 'user-1', 'RAW_AUDIO', 'dk-1', 1, 'PENDING', NOW(3), NOW(3))",
+                    "task-active-1");
+            SQLException duplicateActive = assertThrows(SQLException.class,
+                    () -> insert(connection,
+                            "INSERT INTO recognition_task "
+                                    + "(id, user_id, input_type, dedupe_key, active_marker, status, "
+                                    + "requested_at, expires_at) "
+                                    + "VALUES (?, 'user-1', 'RAW_AUDIO', 'dk-1', 1, 'RUNNING', NOW(3), NOW(3))",
+                            "task-active-2"));
+            assertTrue(messageContains(duplicateActive, "Duplicate"), duplicateActive.getMessage());
+
+            // 终态 active_marker 为 NULL，同一去重键允许多行历史
+            insert(connection,
+                    "INSERT INTO recognition_task "
+                            + "(id, user_id, input_type, dedupe_key, active_marker, status, requested_at, expires_at) "
+                            + "VALUES (?, 'user-1', 'RAW_AUDIO', 'dk-1', NULL, 'SUCCEEDED', NOW(3), NOW(3))",
+                    "task-done-1");
+            insert(connection,
+                    "INSERT INTO recognition_task "
+                            + "(id, user_id, input_type, dedupe_key, active_marker, status, requested_at, expires_at) "
+                            + "VALUES (?, 'user-1', 'RAW_AUDIO', 'dk-1', NULL, 'FAILED', NOW(3), NOW(3))",
+                    "task-done-2");
+
+            // 候选 confidence 必须在 [0,1]
+            SQLException badConfidence = assertThrows(SQLException.class,
+                    () -> insert(connection,
+                            "INSERT INTO recognition_candidate "
+                                    + "(id, task_id, seq, title, artists, confidence, external_ids, created_at) "
+                                    + "VALUES (?, 'task-done-1', 0, '晴天', JSON_ARRAY(), 1.5, "
+                                    + "JSON_OBJECT(), NOW(3))",
+                            "cand-bad"));
+            assertTrue(messageContains(badConfidence, "recognition_confidence_chk"),
+                    badConfidence.getMessage());
         }
     }
 

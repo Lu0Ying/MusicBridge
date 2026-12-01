@@ -2,10 +2,12 @@ package com.musicbridge.web;
 
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
+import com.musicbridge.recognition.RecognitionApiException;
 import com.musicbridge.security.AccessForbiddenException;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.UnauthenticatedException;
 import jakarta.validation.ConstraintViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -117,6 +119,16 @@ public class ApiExceptionHandler {
     @ExceptionHandler(InvalidRequestException.class)
     public ResponseEntity<ApiError> handleInvalidRequest(InvalidRequestException exception) {
         return invalid(exception.getMessage());
+    }
+
+    /** 识曲同步阶段业务异常：状态码与错误码在异常中已归一化（503/429/400） */
+    @ExceptionHandler(RecognitionApiException.class)
+    public ResponseEntity<ApiError> handleRecognitionApi(RecognitionApiException exception) {
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(exception.status());
+        if (exception.retryAfter()) {
+            builder.header(HttpHeaders.RETRY_AFTER, "2");
+        }
+        return builder.body(new ApiError(exception.code(), exception.getMessage(), null));
     }
 
     /** 请求体不是合法 JSON、字段类型不匹配等解析失败 */

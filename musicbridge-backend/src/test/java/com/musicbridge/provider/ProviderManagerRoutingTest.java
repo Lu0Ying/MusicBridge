@@ -75,7 +75,7 @@ class ProviderManagerRoutingTest {
     private final ProviderCallExecutor callExecutor = new ProviderCallExecutor();
     private final InMemoryProviderCallLogRecorder recorder = new InMemoryProviderCallLogRecorder();
     private final ProviderRuntimeState runtimeState = new ProviderRuntimeState();
-    private final RequestContext ctx = RequestContext.create("test-user");
+    private final RequestContext ctx = RequestContext.withBudget("test-user", 5, 2);
     private ProviderManager manager;
     private ProviderProperties properties;
     private CircuitBreakerRegistry circuitRegistry;
@@ -431,7 +431,10 @@ class ProviderManagerRoutingTest {
     }
 
     private ProviderManager buildManager(List<MusicProvider> providers) {
-        ProviderRegistry registry = new ProviderRegistry(providers, properties, new MockEnvironment());
+        // Mock Provider 只允许在 test/local profile 启用，单元测试显式声明 test
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("test");
+        ProviderRegistry registry = new ProviderRegistry(providers, properties, environment);
         if (circuitRegistry == null) {
             circuitRegistry = new CircuitBreakerRegistry(properties, clock);
         }

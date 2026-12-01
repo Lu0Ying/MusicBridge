@@ -83,11 +83,11 @@ class TraceObservabilityTest {
     @Test
     void requestContextReusesCurrentTraceId() {
         TraceContext.start("trace-request-1");
-        RequestContext ctx = RequestContext.create("user-1");
+        RequestContext ctx = RequestContext.withBudget("user-1", 5, 2);
         assertEquals("trace-request-1", ctx.traceId());
 
         TraceContext.clear();
-        RequestContext standalone = RequestContext.create("user-1");
+        RequestContext standalone = RequestContext.withBudget("user-1", 5, 2);
         assertNotNull(standalone.traceId(), "无请求链路时仍应生成 traceId");
         assertFalse(standalone.traceId().isBlank());
     }

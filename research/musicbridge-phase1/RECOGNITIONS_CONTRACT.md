@@ -491,3 +491,59 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 - [ ] Mock 生产隔离的五条验收方式已确认。
 - [ ] 已知限制与第十四节冲突清单已确认。
 - [ ] 第十五节 10 个问题已逐条给出结论。
+
+## 十七、音乐库只读端点（批次二冻结，2026-12-01）
+
+> 决策：确认入库解决写路径，桌面端还需要读取曲库；本端点作为真实读取能力实现，不用于"凑 OpenAPI schema"。范围严格限定为只读最小集，**不新增搜索、筛选、排序表达式、删除、编辑等任何契约外接口**。
+
+### 17.1 端点
+
+```http
+GET /api/v1/library/recordings?page=0&size=20
+Authorization: Bearer <token>
+```
+
+- `userId` 只取自认证上下文，**任何请求参数都不得指定用户**。
+- 仅返回该用户 `user_library` 中的 `Recording`；按 `user_library.added_at DESC, id DESC` 稳定排序。
+- `page`：从 0 开始，缺省 0；`size`：缺省 20，允许 1–100；越界或非整数返回 400 `VALIDATION_FAILED`。
+- 空曲库返回 `200` + 空 `items`，不是 404。
+
+### 17.2 响应（四层结构）
+
+```json
+{
+  "items": [
+    {
+      "addedAt": "2026-12-01T12:00:00Z",
+      "favorite": false,
+      "source": "RECOGNITION",
+      "recording": { "recordingId": "…", "title": "…", "artists": ["…"], "durationMs": 216000, "versionType": "ORIGINAL", "externalIds": {"MBID": "…"} },
+      "work": { "workId": "…", "title": "…", "language": null, "localPlaceholder": true },
+      "releaseTrack": null,
+      "release": null
+    }
+  ],
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1
+}
+```
+
+- `recording`、`work` 必填；`releaseTrack`、`release` 允许为 `null`。
+- 关联按数据实际存在返回：`recording → release_track → release` 任一环缺失时对应字段为 `null`，**不得为凑齐四层伪造关联**。
+- 同一 Recording 关联多条 `release_track` 时，按 `disc_number, track_number, id` 升序取第一条并返回其所属 `release`；契约保证结果确定，不返回多条。
+- `externalIds` 来自 `external_ref`（`entity_type='RECORDING'`），键为 `id_type`；无记录时为空对象。
+
+### 17.3 OpenAPI
+
+- 生成 `Work`、`Recording`、`ReleaseTrack`、`Release` 四个独立 schema，关联关系通过 `$ref` 体现：`LibraryRecordingItem.recording → Recording`、`.work → Work`、`.releaseTrack → ReleaseTrack`、`.release → Release`。
+- 不得把四层字段拍平进单一 schema 替代关联。
+
+### 17.4 A-02 验收（五条全要）
+
+1. `/v3/api-docs` 实际包含四层 schema 且关联关系正确；
+2. 有数据时接口返回完整四层关联结构；
+3. 空曲库返回空分页结果；
+4. 两个用户之间数据严格隔离（跨用户不可见，userId 只来自认证上下文）；
+5. 自动化测试 + 真实 MySQL 集成测试通过。

@@ -65,6 +65,8 @@
 - 实现批次一（**已完成**）：任务端点（六状态机、进程内队列 worker=2/队列 100/单用户活跃 2、幂等三口径、60 s 总时限、每日清理与 24 h 保留）、`RECOGNIZED` 事件、V5 迁移（`recognition_task`/`recognition_candidate`）、Mock 隔离守卫（仅 local/test 允许启用 mock-*，优先级 999）与预算改读 `musicbridge.providers.policy.*`。
 - 已知限制：指纹原文只在进程内暂存，进程重启后 `PENDING` 指纹任务置 `CANCELLED`，**不支持跨重启恢复**；`remote` 无真实 Provider 时提交返回 `503 PROVIDER_UNAVAILABLE`。
 - 实现批次二（**已完成**）：`POST /api/v1/recognitions/{recognitionId}/confirm`（`SUCCEEDED` 校验、候选归属、跨用户 404、非成功态 409、幂等重复确认）、四层实体写入口（Work 占位 + Recording + `external_ref` + `user_library`）、`CONFIRMED`/`ADDED_TO_LIBRARY` 事件；只读端点 `GET /api/v1/library/recordings`（userId 只取自认证上下文、分页上限 100、按入库时间倒序、四层关联、缺失层为 `null` 不伪造，不加搜索/筛选/排序表达式/删除/编辑）。A-02 五条实测通过。
+- 演示/联调环境（**已建立**）：独立库 `musicbridge_phase15`、端口 `18085`，与历史库 `musicbridge` 物理隔离且初始曲库为空；启动与环境重置方式见 [`research/musicbridge-phase1/DEMO_ENV.md`](research/musicbridge-phase1/DEMO_ENV.md)。历史 `local-user` 数据（含 `44c57fd8-edf0-4f0f-913c-f80abe1f144f`）原样保留，未做任何写操作。
+- 确认幂等实测：同一候选连续确认 3 次均返回 200、`recordingId` 与 `confirmedAt` 一致；`recording`/`user_library` 各 1 行，`CONFIRMED`/`ADDED_TO_LIBRARY` 事件各 1 条。
 - Mock Provider 契约验证（与 Phase 0 的契约测试对齐）
 - 结果展示（候选曲目、匹配信息、错误与重试提示）
 - 状态区分：`RECOGNIZED`（已识别，本阶段写入）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）
@@ -95,5 +97,6 @@
 - 验收清单：[`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)
 - `/clips` 契约：[`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)
 - `/recognitions` 契约：[`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)
+- 演示/联调环境：[`research/musicbridge-phase1/DEMO_ENV.md`](research/musicbridge-phase1/DEMO_ENV.md)
 - 调研报告：[`research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md`](research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md)
 - 后端工程：[`musicbridge-backend/`](musicbridge-backend/)

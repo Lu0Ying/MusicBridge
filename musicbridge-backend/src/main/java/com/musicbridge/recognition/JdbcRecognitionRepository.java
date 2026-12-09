@@ -126,6 +126,19 @@ public class JdbcRecognitionRepository implements RecognitionRepository {
     }
 
     @Override
+    public Optional<RecognitionCandidateRecord> findCandidateForUpdate(String candidateId, String taskId) {
+        return jdbcTemplate.query("SELECT " + CANDIDATE_COLUMNS
+                        + " FROM recognition_candidate WHERE id = ? AND task_id = ? FOR UPDATE",
+                CANDIDATE_ROW_MAPPER, candidateId, taskId).stream().findFirst();
+    }
+
+    @Override
+    public void linkCandidateRecording(String candidateId, String recordingId) {
+        jdbcTemplate.update("UPDATE recognition_candidate SET recording_id = ? "
+                + "WHERE id = ? AND recording_id IS NULL", recordingId, candidateId);
+    }
+
+    @Override
     public List<RecognitionTaskRecord> findPending() {
         return jdbcTemplate.query("SELECT " + TASK_COLUMNS
                         + " FROM recognition_task WHERE status = 'PENDING' ORDER BY requested_at ASC",

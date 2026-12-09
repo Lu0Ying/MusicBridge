@@ -10,9 +10,11 @@ import org.springframework.stereotype.Component;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -22,6 +24,7 @@ import java.util.UUID;
 public class MusicEventWriter {
 
     private static final Logger log = LoggerFactory.getLogger(MusicEventWriter.class);
+    private static final String LIBRARY_SOURCE = "RECOGNITION";
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -59,6 +62,60 @@ public class MusicEventWriter {
                     Timestamp.from(clock.instant()), task.traceId(), "RECOGNIZED:" + task.id());
         } catch (DataAccessException e) {
             log.warn("RECOGNIZED 事件写入失败 recognitionId={}", task.id(), e);
+        }
+    }
+
+    /**
+     * 确认候选时写 CONFIRMED；dedupe_key 保证重复确认不重复写。
+     *
+     * @return 该确认事件首次写入时间（重复调用返回原时间）
+     */
+    public Instant writeConfirmed(String userId, RecognitionTaskRecord task, String candidateId,
+                                  String recordingId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("recognitionId", task.id());
+        payload.put("candidateId", candidateId);
+        payload.put("recordingId", recordingId);
+        String dedupeKey = "CONFIRMED:" + candidateId;
+        Instant occurredAt = clock.instant();
+        insertEvent(userId, "CONFIRMED", recordingId, payload, task.traceId(), dedupeKey, occurredAt);
+        return findOccurredAt(dedupeKey).orElse(occurredAt);
+    }
+
+    /** 可选入库事件；dedupe_key 以"用户 + Recording"为幂等键。 */
+    public void writeAddedToLibrary(String userId, RecognitionTaskRecord task, String candidateId,
+                                    String recordingId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("recognitionId", task.id());
+        payload.put("candidateId", candidateId);
+        payload.put("recordingId", recordingId);
+        payload.put("source", LIBRARY_SOURCE);
+        insertEvent(userId, "ADDED_TO_LIBRARY", recordingId, payload, task.traceId(),
+                "ADDED_TO_LIBRARY:" + userId + ":" + recordingId, clock.instant());
+    }
+
+    private void insertEvent(String userId, String eventType, String recordingId, Map<String, Object> payload,
+                             String traceId, String dedupeKey, Instant occurredAt) {
+        try {
+            jdbcTemplate.update("INSERT INTO music_event "
+                            + "(id, user_id, event_type, recording_id, payload, occurred_at, source, trace_id, dedupe_key) "
+                            + "VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, 'RECOGNITION', ?, ?) "
+                            + "ON DUPLICATE KEY UPDATE id = id",
+                    UUID.randomUUID().toString(), userId, eventType, recordingId, writeJson(payload),
+                    Timestamp.from(occurredAt), traceId, dedupeKey);
+        } catch (DataAccessException e) {
+            log.warn("{} 事件写入失败 dedupeKey={}", eventType, dedupeKey, e);
+        }
+    }
+
+    private Optional<Instant> findOccurredAt(String dedupeKey) {
+        try {
+            return jdbcTemplate.query("SELECT occurred_at FROM music_event WHERE dedupe_key = ?",
+                            (rs, rowNum) -> rs.getTimestamp("occurred_at").toInstant(), dedupeKey)
+                    .stream().findFirst();
+        } catch (DataAccessException e) {
+            log.warn("事件时间读取失败 dedupeKey={}", dedupeKey, e);
+            return Optional.empty();
         }
     }
 

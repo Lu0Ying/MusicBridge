@@ -1,15 +1,15 @@
 # MusicBridge 项目进度记录
 
-> 更新日期：2026-12-01
-> 当前阶段：Phase 1.3 批次一已实现（提交/查询/异步执行/`RECOGNIZED` 事件）；确认端点与 A-02 留待下一批
+> 更新日期：2026-12-09
+> 当前阶段：Phase 1.3 批次二已实现（确认端点、四层实体写入口、音乐库只读端点）；Phase 0 验收 61/61 通过
 
 ## 一、Phase 0 冻结状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| 验收结果 | **60 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-04 已于 Phase 1.3 批次一实测通过，仅剩 A-02 随确认端点与四层实体写入口补齐 |
-| 自动化测试 | **171 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 171, Failures: 0, Errors: 0, Skipped: 0 |
-| Git 基线 | **`480267c`** | 提交说明：实现 `/clips` 上传与音频时长探测（本批文档收口提交在其之后） |
+| 验收结果 | **61 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-02 已于 Phase 1.3 批次二按五条实测通过 |
+| 自动化测试 | **203 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 203, Failures: 0, Errors: 0, Skipped: 0 |
+| Git 基线 | **`4b7c42e`** | 上一批契约文档冻结（音乐库只读端点最小契约）；本批实现与文档提交见最新 `git log` |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
 | 远端 | `git@github.com:Lu0Ying/MusicBridge.git` | 已推送，`origin/master` 与本地 `master` 一致（0 领先 / 0 落后） |
 | 数据库 | **MySQL 8.4.7** | 测试库 `musicbridge_test`；迁移脚本 `musicbridge-backend/src/main/resources/db/migration` |
@@ -18,12 +18,12 @@
 ### 冻结口径
 
 - Phase 0 范围内不再新增业务端点与业务逻辑；如需变更，先重新打开验收清单并说明理由。
-- Phase 0 交付的是工程骨架与质量基线，不包含 `/clips`、`/recognitions` 等 Phase 1 业务端点；其中 `/clips` 已在 Phase 1.2 实现（见二·补充），`/recognitions` 仍在 Phase 1.3。
+- Phase 0 交付的是工程骨架与质量基线，不包含 `/clips`、`/recognitions` 等 Phase 1 业务端点；其中 `/clips` 已在 Phase 1.2 实现（见二·补充），`/recognitions` 及其确认端点已在 Phase 1.3 批次一/二实现。
 - 密码与密钥只走环境变量或未跟踪的本地配置，仓库内不保存真实凭据。
 
 ### 已知遗留与非缺陷说明
 
-1. **未完成验收项（1 项）**：A-02（四层实体 DTO 已存在但无 REST 端点引用，OpenAPI 不生成），随 Phase 1.3 下一批的确认端点与四层实体写入口补齐；A-03、A-04、A-05 已按实测证据通过。
+1. **未完成验收项：无**：A-02 已于 Phase 1.3 批次二按五条实测通过，Phase 0 验收 61/61。`provider_call_log` 持久化（S-05 的调用记录落表）仍为独立遗留项，与本阶段识曲闭环解耦，留待后续单独处理。
 2. **Flyway 兼容性告警**：Flyway 11.7.2 对 MySQL 8.4.7 提示
    `Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested.`
    决策为保持 11.7.2、不升级、不通过降低日志级别掩盖告警；迁移、约束与升级前后数据对比均已实测通过，保留后续回归事项（升级 Flyway 时复跑完整迁移与集成测试）。
@@ -60,11 +60,11 @@
 
 目标：完成“提交识别 → 结果展示 → 用户确认入库”的闭环。
 
-- **契约状态：已冻结，尚未实现**。全文见 [`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)（冻结日期 2026-12-01）。
+- **契约状态：已冻结并实现**。全文见 [`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)（冻结日期 2026-12-01，批次二实现后状态已更新）。
 - 契约冻结范围：`POST /api/v1/recognitions`（异步创建）、`GET /api/v1/recognitions/{recognitionId}`（轮询）、`POST /api/v1/recognitions/{recognitionId}/confirm`（确认入库，本阶段后段与 A-02 同批实现）。
 - 实现批次一（**已完成**）：任务端点（六状态机、进程内队列 worker=2/队列 100/单用户活跃 2、幂等三口径、60 s 总时限、每日清理与 24 h 保留）、`RECOGNIZED` 事件、V5 迁移（`recognition_task`/`recognition_candidate`）、Mock 隔离守卫（仅 local/test 允许启用 mock-*，优先级 999）与预算改读 `musicbridge.providers.policy.*`。
 - 已知限制：指纹原文只在进程内暂存，进程重启后 `PENDING` 指纹任务置 `CANCELLED`，**不支持跨重启恢复**；`remote` 无真实 Provider 时提交返回 `503 PROVIDER_UNAVAILABLE`。
-- 实现批次二（待做）：四层实体写入口 + 确认入库 + `CONFIRMED`/`ADDED_TO_LIBRARY` 事件（与 A-02 一并收口）。
+- 实现批次二（**已完成**）：`POST /api/v1/recognitions/{recognitionId}/confirm`（`SUCCEEDED` 校验、候选归属、跨用户 404、非成功态 409、幂等重复确认）、四层实体写入口（Work 占位 + Recording + `external_ref` + `user_library`）、`CONFIRMED`/`ADDED_TO_LIBRARY` 事件；只读端点 `GET /api/v1/library/recordings`（userId 只取自认证上下文、分页上限 100、按入库时间倒序、四层关联、缺失层为 `null` 不伪造，不加搜索/筛选/排序表达式/删除/编辑）。A-02 五条实测通过。
 - Mock Provider 契约验证（与 Phase 0 的契约测试对齐）
 - 结果展示（候选曲目、匹配信息、错误与重试提示）
 - 状态区分：`RECOGNIZED`（已识别，本阶段写入）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）

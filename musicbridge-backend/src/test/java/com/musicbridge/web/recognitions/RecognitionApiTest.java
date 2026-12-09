@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.musicbridge.recognition.RecognitionApiException;
 import com.musicbridge.recognition.RecognitionCandidateRecord;
+import com.musicbridge.recognition.RecognitionConfirmResult;
+import com.musicbridge.recognition.RecognitionConfirmService;
 import com.musicbridge.recognition.RecognitionSubmitResult;
 import com.musicbridge.recognition.RecognitionTaskRecord;
 import com.musicbridge.recognition.RecognitionTaskService;
@@ -55,8 +57,11 @@ class RecognitionApiTest {
     private static final String TASK_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     private static final String CLIP_ID = "3f1c9b7a-1111-2222-3333-444455556666";
     private static final String CONSENT_ID = "8d2a5c1e-1111-2222-3333-444455556666";
+    private static final String CANDIDATE_ID = "11111111-1111-4111-8111-111111111111";
+    private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
 
     private RecognitionTaskService service;
+    private RecognitionConfirmService confirmService;
     private MockMvc mockMvc;
     private String token;
 
@@ -73,7 +78,8 @@ class RecognitionApiTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         token = sessionService.login("local", "test-password").token();
         service = mock(RecognitionTaskService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new RecognitionController(service))
+        confirmService = mock(RecognitionConfirmService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(new RecognitionController(service, confirmService))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper),
                         new StringHttpMessageConverter(StandardCharsets.UTF_8))
@@ -213,6 +219,70 @@ class RecognitionApiTest {
 
         mockMvc.perform(get("/api/v1/recognitions/not-a-uuid")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void confirmRequiresAuthentication() throws Exception {
+        mockMvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"" + CANDIDATE_ID + "\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void confirmReturns200WithResult() throws Exception {
+        when(confirmService.confirm(eq("local-user"), eq(TASK_ID), any()))
+                .thenReturn(new RecognitionConfirmResult(TASK_ID, CANDIDATE_ID, RECORDING_ID, true, NOW));
+
+        mockMvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"" + CANDIDATE_ID + "\",\"addToLibrary\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recognitionId").value(TASK_ID))
+                .andExpect(jsonPath("$.candidateId").value(CANDIDATE_ID))
+                .andExpect(jsonPath("$.recordingId").value(RECORDING_ID))
+                .andExpect(jsonPath("$.addedToLibrary").value(true))
+                .andExpect(jsonPath("$.confirmedAt").exists());
+    }
+
+    @Test
+    void confirmCrossUserReturns404() throws Exception {
+        when(confirmService.confirm(eq("local-user"), eq(TASK_ID), any()))
+                .thenThrow(new ResourceNotFoundException("识别任务不存在"));
+
+        mockMvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"" + CANDIDATE_ID + "\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void confirmNonSucceededReturns409() throws Exception {
+        when(confirmService.confirm(eq("local-user"), eq(TASK_ID), any()))
+                .thenThrow(RecognitionApiException.conflict("任务不是 SUCCEEDED，无法确认候选"));
+
+        mockMvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"" + CANDIDATE_ID + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    void confirmMalformedCandidateIdReturns400() throws Exception {
+        when(confirmService.confirm(eq("local-user"), eq(TASK_ID), any()))
+                .thenThrow(RecognitionApiException.validationFailed("candidateId 格式非法"));
+
+        mockMvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"bad\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }

@@ -101,6 +101,25 @@ class InMemoryRecognitionRepository implements RecognitionRepository {
     }
 
     @Override
+    public synchronized Optional<RecognitionCandidateRecord> findCandidateForUpdate(String candidateId,
+                                                                                    String taskId) {
+        return candidates.getOrDefault(taskId, List.of()).stream()
+                .filter(candidate -> candidate.id().equals(candidateId))
+                .findFirst();
+    }
+
+    @Override
+    public synchronized void linkCandidateRecording(String candidateId, String recordingId) {
+        candidates.values().forEach(list -> list.replaceAll(candidate ->
+                candidate.id().equals(candidateId) && candidate.recordingId() == null
+                        ? new RecognitionCandidateRecord(candidate.id(), candidate.taskId(), candidate.seq(),
+                        candidate.title(), candidate.artists(), candidate.album(), candidate.durationMs(),
+                        candidate.candidateReleaseHint(), candidate.confidence(), candidate.externalIds(),
+                        recordingId, candidate.createdAt())
+                        : candidate));
+    }
+
+    @Override
     public synchronized List<RecognitionTaskRecord> findPending() {
         return tasks.values().stream()
                 .filter(task -> task.status() == RecognitionTaskStatus.PENDING)

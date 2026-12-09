@@ -36,6 +36,12 @@ public interface RecognitionRepository {
 
     List<RecognitionCandidateRecord> findCandidates(String taskId);
 
+    /** 确认时锁定候选行，避免并发重复创建 Recording */
+    Optional<RecognitionCandidateRecord> findCandidateForUpdate(String candidateId, String taskId);
+
+    /** 候选关联到 Recording；仅在尚未关联时更新，重复调用保持原值 */
+    void linkCandidateRecording(String candidateId, String recordingId);
+
     List<RecognitionTaskRecord> findPending();
 
     /** 进程重启：所有 RUNNING 任务置 FAILED，避免重复外发与重复计费 */

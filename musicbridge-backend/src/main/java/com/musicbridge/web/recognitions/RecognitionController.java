@@ -1,5 +1,8 @@
 package com.musicbridge.web.recognitions;
 
+import com.musicbridge.recognition.RecognitionConfirmCommand;
+import com.musicbridge.recognition.RecognitionConfirmResult;
+import com.musicbridge.recognition.RecognitionConfirmService;
 import com.musicbridge.recognition.RecognitionSubmitCommand;
 import com.musicbridge.recognition.RecognitionSubmitResult;
 import com.musicbridge.recognition.RecognitionTaskService;
@@ -23,8 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 
 /**
- * 识曲任务端点：提交（202）、轮询查询（200）。
- * <p>确认端点属于下一小批（与 A-02 四层实体端点同批），本批不提供。</p>
+ * 识曲任务端点：提交（202）、轮询查询（200）、确认候选（200）。
  */
 @RestController
 @RequestMapping(path = "/api/v1/recognitions", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -34,9 +36,11 @@ public class RecognitionController {
     private static final long POLL_AFTER_MS = 1000L;
 
     private final RecognitionTaskService service;
+    private final RecognitionConfirmService confirmService;
 
-    public RecognitionController(RecognitionTaskService service) {
+    public RecognitionController(RecognitionTaskService service, RecognitionConfirmService confirmService) {
         this.service = service;
+        this.confirmService = confirmService;
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -76,5 +80,15 @@ public class RecognitionController {
             return ResponseEntity.ok().header(HttpHeaders.RETRY_AFTER, "1").body(body);
         }
         return ResponseEntity.ok(body);
+    }
+
+    @PostMapping(path = "/{recognitionId}/confirm", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "确认候选并可选入库", description = "任务必须 SUCCEEDED；重复调用幂等")
+    public RecognitionConfirmResponse confirm(
+            @RequestAttribute(AuthContext.REQUEST_ATTRIBUTE) AuthContext authContext,
+            @PathVariable String recognitionId,
+            @RequestBody RecognitionConfirmCommand request) {
+        RecognitionConfirmResult result = confirmService.confirm(authContext.userId(), recognitionId, request);
+        return RecognitionConfirmResponse.from(result);
     }
 }

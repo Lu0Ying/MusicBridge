@@ -47,6 +47,10 @@ public class RecognitionApiException extends RuntimeException {
                 "识别子系统正在停机", true);
     }
 
+    public static RecognitionApiException conflict(String message) {
+        return new RecognitionApiException(HttpStatus.CONFLICT, "CONFLICT", message, false);
+    }
+
     public HttpStatus status() {
         return status;
     }

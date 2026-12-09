@@ -1,6 +1,6 @@
 # `/recognitions` 接口契约（冻结版 · Phase 1.3）
 
-> 状态：**批次一已实现（`b4181be`：提交/查询/异步执行/`RECOGNIZED` 事件）；批次二（确认端点、四层实体写入、音乐库只读端点）进行中**
+> 状态：**已实现（批次一 `b4181be`：提交/查询/异步执行/`RECOGNIZED` 事件；批次二：确认端点、四层实体写入、音乐库只读端点；A-02 五条已实测通过）**
 > 冻结日期：2026-12-01
 > 适用范围：Phase 1.3 识曲闭环（识别任务提交、轮询查询、结果确认入库）
 > 基线：`MusicBridge-第一阶段调研报告.md` §8.2、§8.3、§8.5、§8.7、§8.10；现有 `RecognitionProvider` / `RecognitionRequest` / `RecognitionCandidate` / `RecognitionResult` / `ProviderManager` / `ProviderErrorCode`
@@ -13,7 +13,7 @@
 | --- | --- | --- | --- | --- | --- |
 | POST | `/api/v1/recognitions` | Bearer | 202（新建）/ 200（幂等复用） | 本阶段首批 | 创建异步识别任务，只引用 `clipId` 或指纹，不接收音频二进制 |
 | GET | `/api/v1/recognitions/{recognitionId}` | Bearer | 200 | 本阶段首批 | 轮询任务状态与候选结果 |
-| POST | `/api/v1/recognitions/{recognitionId}/confirm` | Bearer | 200 | 本阶段后段（与 A-02 四层实体端点同批） | 用户确认某候选，转入 Recording / 音乐库；本批只冻结语义，不实现 |
+| POST | `/api/v1/recognitions/{recognitionId}/confirm` | Bearer | 200 | 本阶段后段（与 A-02 四层实体端点同批，已实现） | 用户确认某候选，转入 Recording / 音乐库 |
 
 设计取舍：确认端点**放在本阶段后段**，不放 Phase 1.4。理由：
 
@@ -439,7 +439,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 6. **`confidence` 口径不一**：不同 Provider 的分数不可直接比较，仅存储与展示，不设自动入库阈值。
 7. **结果保留 24 h**：与识别缓存一致；超期 404，客户端应重新识别。
 8. **不自动跨输入类型降级**：指纹未命中后改用原始音频必须由用户/客户端决定。
-9. **确认入库依赖 A-02**：四层实体写入口未实现前，确认端点不交付；本阶段首批只交付任务端点。
+9. **确认入库依赖 A-02**：四层实体写入口与确认端点已在批次二同批交付，A-02 因此按五条实测通过；本项不再是未交付理由。
 10. **OGG/Opus 继承 `/clips` 限制**：识曲片段同样受上传侧格式约束。
 11. **指纹原文只在进程内暂存**：`AUDIO_FINGERPRINT` 原文（或除指纹哈希外的任何形式）不入库，提交后仅存在进程内 `taskId → fingerprint` 映射中。进程重启后该映射丢失，恢复流程把仍为 `PENDING` 的指纹任务置 `CANCELLED`（`INTERRUPTED_RESTART`）。因此**指纹任务不支持跨重启恢复**，客户端必须重新提交；不得对外宣称指纹任务可恢复。
 

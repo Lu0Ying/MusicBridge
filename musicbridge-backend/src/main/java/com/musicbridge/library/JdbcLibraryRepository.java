@@ -1,0 +1,126 @@
+package com.musicbridge.library;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 曲库只读 JDBC 实现。
+ * <p>同一 Recording 命中多条 release_track 时，按 disc/track/id 升序取第一条，保证结果确定；
+ * Release/ReleaseTrack 关联缺失时为 null，不伪造四层关联。</p>
+ */
+@Repository
+public class JdbcLibraryRepository implements LibraryRepository {
+
+    private static final String PAGE_SQL = "SELECT ul.added_at AS added_at, ul.favorite AS favorite, "
+            + "ul.source AS source, r.id AS recording_id, r.title AS recording_title, "
+            + "r.artist_credits AS artist_credits, r.duration_ms AS recording_duration_ms, "
+            + "r.version_type AS version_type, w.id AS work_id, w.title AS work_title, "
+            + "w.language AS work_language, w.is_local_placeholder AS work_local_placeholder, "
+            + "rt.id AS release_track_id, rt.disc_number AS disc_number, rt.track_number AS track_number, "
+            + "rt.position AS track_position, rt.duration_ms AS track_duration_ms, "
+            + "rel.id AS release_id, rel.title AS release_title, rel.release_date AS release_date, "
+            + "rel.country AS release_country, rel.status AS release_status, rel.medium_format AS medium_format "
+            + "FROM user_library ul "
+            + "JOIN recording r ON r.id = ul.recording_id "
+            + "JOIN work w ON w.id = r.work_id "
+            + "LEFT JOIN release_track rt ON rt.id = ("
+            + "  SELECT rt2.id FROM release_track rt2 WHERE rt2.recording_id = r.id "
+            + "  ORDER BY rt2.disc_number ASC, rt2.track_number ASC, rt2.id ASC LIMIT 1) "
+            + "LEFT JOIN `release` rel ON rel.id = rt.release_id "
+            + "WHERE ul.user_id = ? ORDER BY ul.added_at DESC, ul.id DESC LIMIT ? OFFSET ?";
+
+    private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
+
+    public JdbcLibraryRepository(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public List<LibraryRecordingRow> findPage(String userId, int offset, int limit) {
+        return jdbcTemplate.query(PAGE_SQL, ROW_MAPPER, userId, limit, offset);
+    }
+
+    @Override
+    public long count(String userId) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM user_library WHERE user_id = ?", Long.class, userId);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public Map<String, Map<String, String>> findExternalIds(Collection<String> recordingIds) {
+        if (recordingIds == null || recordingIds.isEmpty()) {
+            return Map.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(recordingIds.size(), "?"));
+        Map<String, Map<String, String>> result = new LinkedHashMap<>();
+        jdbcTemplate.query("SELECT entity_id, id_type, id_value FROM external_ref "
+                        + "WHERE entity_type = 'RECORDING' AND entity_id IN (" + placeholders + ")",
+                rs -> {
+                    result.computeIfAbsent(rs.getString("entity_id"), key -> new LinkedHashMap<>())
+                            .put(rs.getString("id_type"), rs.getString("id_value"));
+                },
+                recordingIds.toArray());
+        return result;
+    }
+
+    private final RowMapper<LibraryRecordingRow> ROW_MAPPER = (rs, rowNum) -> new LibraryRecordingRow(
+            toInstant(rs.getTimestamp("added_at")),
+            rs.getBoolean("favorite"),
+            rs.getString("source"),
+            rs.getString("recording_id"),
+            rs.getString("recording_title"),
+            readStringList(rs.getString("artist_credits")),
+            rs.getObject("recording_duration_ms", Integer.class),
+            rs.getString("version_type"),
+            rs.getString("work_id"),
+            rs.getString("work_title"),
+            rs.getString("work_language"),
+            rs.getBoolean("work_local_placeholder"),
+            rs.getString("release_track_id"),
+            rs.getObject("disc_number", Integer.class),
+            rs.getObject("track_number", Integer.class),
+            rs.getObject("track_position", Integer.class),
+            rs.getObject("track_duration_ms", Integer.class),
+            rs.getString("release_id"),
+            rs.getString("release_title"),
+            toLocalDate(rs.getDate("release_date")),
+            rs.getString("release_country"),
+            rs.getString("release_status"),
+            rs.getString("medium_format"));
+
+    private List<String> readStringList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {
+            });
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Recording artists 解析失败", e);
+        }
+    }
+
+    private static Instant toInstant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    private static LocalDate toLocalDate(Date date) {
+        return date == null ? null : date.toLocalDate();
+    }
+}

@@ -1,0 +1,224 @@
+package com.musicbridge.recognition;
+
+import com.musicbridge.catalog.CatalogRecordingRecord;
+import com.musicbridge.catalog.CatalogRepository;
+import com.musicbridge.catalog.CatalogWorkRecord;
+import com.musicbridge.catalog.ExternalRefRecord;
+import com.musicbridge.provider.recognition.RecognitionInputType;
+import com.musicbridge.security.ResourceNotFoundException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 确认服务：状态/归属校验、四层写入、外部 ID 复用、入库与事件幂等。
+ */
+class RecognitionConfirmServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
+    private static final String TASK_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    private static final String CANDIDATE_ID = "11111111-1111-4111-8111-111111111111";
+    private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
+
+    private RecognitionRepository recognitionRepository;
+    private CatalogRepository catalogRepository;
+    private MusicEventWriter eventWriter;
+    private RecognitionConfirmService service;
+
+    @BeforeEach
+    void setUp() {
+        recognitionRepository = mock(RecognitionRepository.class);
+        catalogRepository = mock(CatalogRepository.class);
+        eventWriter = mock(MusicEventWriter.class);
+        service = new RecognitionConfirmService(recognitionRepository, catalogRepository, eventWriter,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void createsPlaceholderWorkRecordingAndExternalRefs() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(null, Map.of("MBID", "mb-1", "ISRC", "isrc-1"));
+        when(catalogRepository.findRecordingIdByExternalId(anyString(), anyString())).thenReturn(Optional.empty());
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), anyString())).thenReturn(NOW);
+
+        RecognitionConfirmResult result = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, null));
+
+        assertNotNull(result.recordingId());
+        assertFalse(result.addedToLibrary());
+        assertEquals(NOW, result.confirmedAt());
+
+        ArgumentCaptor<CatalogWorkRecord> workCaptor = ArgumentCaptor.forClass(CatalogWorkRecord.class);
+        verify(catalogRepository).insertWork(workCaptor.capture());
+        CatalogWorkRecord work = workCaptor.getValue();
+        assertTrue(work.localPlaceholder());
+        assertEquals("LOCAL", work.sourceProvider());
+        assertEquals("晴天", work.title());
+
+        ArgumentCaptor<CatalogRecordingRecord> recordingCaptor =
+                ArgumentCaptor.forClass(CatalogRecordingRecord.class);
+        verify(catalogRepository).insertRecording(recordingCaptor.capture());
+        CatalogRecordingRecord recording = recordingCaptor.getValue();
+        assertEquals(work.id(), recording.workId());
+        assertEquals(CANDIDATE_ID, recording.sourceRecordId());
+        assertEquals("ORIGINAL", recording.versionType());
+        assertEquals(List.of("周杰伦"), recording.artists());
+
+        ArgumentCaptor<ExternalRefRecord> refCaptor = ArgumentCaptor.forClass(ExternalRefRecord.class);
+        verify(catalogRepository, times(2)).insertExternalRef(refCaptor.capture());
+        ExternalRefRecord mbid = refCaptor.getAllValues().stream()
+                .filter(ref -> "MBID".equals(ref.idType())).findFirst().orElseThrow();
+        assertTrue(mbid.primary());
+        assertEquals("RECORDING", mbid.entityType());
+        assertEquals(recording.id(), mbid.entityId());
+        ExternalRefRecord isrc = refCaptor.getAllValues().stream()
+                .filter(ref -> "ISRC".equals(ref.idType())).findFirst().orElseThrow();
+        assertFalse(isrc.primary());
+
+        verify(recognitionRepository).linkCandidateRecording(CANDIDATE_ID, recording.id());
+        verify(catalogRepository, never()).addToUserLibrary(any(), any(), any(), any());
+        verify(eventWriter, never()).writeAddedToLibrary(any(), any(), any(), any());
+    }
+
+    @Test
+    void addToLibraryWritesLibraryRowAndEvent() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(RECORDING_ID, Map.of());
+        when(catalogRepository.isInUserLibrary("user-1", RECORDING_ID)).thenReturn(true);
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), eq(RECORDING_ID))).thenReturn(NOW);
+
+        RecognitionConfirmResult result = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, true));
+
+        assertEquals(RECORDING_ID, result.recordingId());
+        assertTrue(result.addedToLibrary());
+        verify(catalogRepository).addToUserLibrary("user-1", RECORDING_ID, NOW, "RECOGNITION");
+        verify(eventWriter).writeAddedToLibrary(eq("user-1"), any(), eq(CANDIDATE_ID), eq(RECORDING_ID));
+        verify(catalogRepository, never()).insertWork(any());
+        verify(catalogRepository, never()).insertRecording(any());
+    }
+
+    @Test
+    void reusesExistingRecordingMatchedByMbid() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(null, Map.of("MBID", "mb-1"));
+        when(catalogRepository.findRecordingIdByExternalId("MBID", "mb-1"))
+                .thenReturn(Optional.of(RECORDING_ID));
+        when(catalogRepository.isInUserLibrary("user-1", RECORDING_ID)).thenReturn(false);
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), eq(RECORDING_ID))).thenReturn(NOW);
+
+        RecognitionConfirmResult result = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false));
+
+        assertEquals(RECORDING_ID, result.recordingId());
+        verify(catalogRepository, never()).insertWork(any());
+        verify(catalogRepository, never()).insertRecording(any());
+        verify(recognitionRepository).linkCandidateRecording(CANDIDATE_ID, RECORDING_ID);
+    }
+
+    @Test
+    void alreadyLinkedCandidateReturnsSameRecordingWithoutCreating() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(RECORDING_ID, Map.of("MBID", "mb-1"));
+        when(catalogRepository.isInUserLibrary("user-1", RECORDING_ID)).thenReturn(false);
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), eq(RECORDING_ID))).thenReturn(NOW);
+
+        RecognitionConfirmResult first = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false));
+        RecognitionConfirmResult second = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false));
+
+        assertEquals(RECORDING_ID, first.recordingId());
+        assertEquals(first.recordingId(), second.recordingId());
+        verify(catalogRepository, never()).insertWork(any());
+        verify(catalogRepository, never()).insertRecording(any());
+        verify(catalogRepository, never()).findRecordingIdByExternalId(anyString(), anyString());
+        verify(recognitionRepository, never()).linkCandidateRecording(anyString(), anyString());
+    }
+
+    @Test
+    void otherUsersTaskReturns404() {
+        when(recognitionRepository.findByIdAndUserId(TASK_ID, "user-1")).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+    }
+
+    @Test
+    void expiredTaskReturns404() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.minusSeconds(1));
+
+        assertThrows(ResourceNotFoundException.class, () -> service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+    }
+
+    @Test
+    void nonSucceededTaskReturns409() {
+        givenTask(RecognitionTaskStatus.PENDING, NOW.plusSeconds(86_400));
+
+        RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", TASK_ID,
+                        new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+
+        assertEquals(409, error.status().value());
+        assertEquals("CONFLICT", error.code());
+    }
+
+    @Test
+    void candidateFromAnotherTaskReturns404() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        when(recognitionRepository.findCandidateForUpdate(CANDIDATE_ID, TASK_ID)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+    }
+
+    @Test
+    void malformedIdsReturn400() {
+        RecognitionApiException badTask = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", "not-a-uuid",
+                        new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+        assertEquals("VALIDATION_FAILED", badTask.code());
+
+        RecognitionApiException badCandidate = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", TASK_ID,
+                        new RecognitionConfirmCommand("bad", false)));
+        assertEquals("VALIDATION_FAILED", badCandidate.code());
+    }
+
+    private void givenTask(RecognitionTaskStatus status, Instant expiresAt) {
+        when(recognitionRepository.findByIdAndUserId(TASK_ID, "user-1"))
+                .thenReturn(Optional.of(new RecognitionTaskRecord(TASK_ID, "user-1",
+                        RecognitionInputType.AUDIO_FINGERPRINT, null, null, "f".repeat(64), "dedupe", null,
+                        status, "mock-recognition", 1, null, null, 1, 0, "trace", NOW, NOW, NOW, expiresAt)));
+    }
+
+    private void givenCandidate(String recordingId, Map<String, String> externalIds) {
+        when(recognitionRepository.findCandidateForUpdate(CANDIDATE_ID, TASK_ID))
+                .thenReturn(Optional.of(new RecognitionCandidateRecord(CANDIDATE_ID, TASK_ID, 0,
+                        "晴天", List.of("周杰伦"), "叶惠美", 269_000, null, new BigDecimal("0.920"),
+                        externalIds, recordingId, NOW)));
+    }
+}

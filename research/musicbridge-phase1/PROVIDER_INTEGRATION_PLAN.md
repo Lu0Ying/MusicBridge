@@ -162,7 +162,7 @@ Provider 归一化错误码见 `ProviderErrorCode`（8 类）【现状】；任�
 | `...audd.cost-per-unit` | `0.005` | ≥0 | 美元/次（一次 12 秒）；对应 Indie 档 $5/1,000 |
 | `...audd.api-key` | `${AUDD_API_KEY:}` | — | 只从环境变量注入 |
 | `...acrcloud.enabled` | `false` | `true/false` | 备选开关 |
-| `...acrcloud.priority` | `90` | 整数 | **注意：90 < 100，两者同时启用时 ACRCloud 会先于 AudD**；若坚持 AudD 主选，应改为 110 或更大 |
+| `...acrcloud.priority` | `110` | 整数 | Phase 1.7 已从 90 调整为 110，确保两者同时启用时 AudD 先于 ACRCloud |
 | `...acrcloud.timeout-ms` | 未配置 → 15000 | 1000–60000 | 接入时显式配置 |
 | `...acrcloud.cost-per-unit` | `0` | ≥0 | 价格未核实；填 0 会显示为“已知 0”，接入前必须确认后填写 |
 | `...acrcloud.api-key` | `${ACRCLOUD_ACCESS_KEY:}` | — | 只从环境变量注入 |
@@ -256,7 +256,7 @@ Provider 归一化错误码见 `ProviderErrorCode`（8 类）【现状】；任�
 | 限流阈值 | 当前 `5 rps` 为配置假设，未经官方核实 | 【现状】+【待实测】 | 按账号实际额度调整，保留 429 退避 |
 | 法务与条款 | 上传音频涉及用户授权、隐私与第三方条款；歌词/元数据再分发边界需评审 | 【风险】 | 上线前完成授权提示、隐私说明与条款评审 |
 | Mock 误用 | Mock 可能被误当作真实识别证据 | 【现状】 | remote 禁用 mock-*，验收证据必须来自真实 Provider |
-| 成本字段模型 | `ProviderSetting.costPerUnit` 默认 0，无法表达“未知” | 【现状】 | 接入批次决定是否支持留空；本批不改代码 |
+| 成本字段模型 | `ProviderSetting.costPerUnit` 缺省为 `null`（Phase 1.7 已改），落库 `estimated_cost=NULL`；显式 `0` 才表示免费 | 【现状】 | 接入前为各 Provider 显式填写单价 |
 
 ## 6. 明确不做
 

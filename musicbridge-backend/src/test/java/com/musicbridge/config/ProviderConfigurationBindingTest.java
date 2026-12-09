@@ -1,0 +1,118 @@
+package com.musicbridge.config;
+
+import com.musicbridge.common.RequestContext;
+import com.musicbridge.provider.MusicProvider;
+import com.musicbridge.provider.ProviderCapability;
+import com.musicbridge.provider.health.ProviderConfigStatus;
+import com.musicbridge.provider.health.ProviderHealth;
+import com.musicbridge.provider.recognition.DefaultRecognitionCapabilities;
+import com.musicbridge.provider.recognition.RecognitionCapabilities;
+import com.musicbridge.provider.recognition.RecognitionInputType;
+import com.musicbridge.provider.recognition.RecognitionProvider;
+import com.musicbridge.provider.recognition.RecognitionRequest;
+import com.musicbridge.provider.recognition.RecognitionResult;
+import com.musicbridge.provider.registry.ProviderRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.mock.env.MockEnvironment;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 仓库内 application.yml 的真实绑定结果：优先级与成本语义必须有行为证据。
+ */
+class ProviderConfigurationBindingTest {
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withInitializer(new ConfigDataApplicationContextInitializer())
+            .withPropertyValues("spring.profiles.active=test")
+            .withUserConfiguration(PropertiesConfig.class);
+
+    @Test
+    void shippedConfigKeepsAuddAheadOfAcrcloudWhenBothEnabled() {
+        runner.run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertEquals(100, properties.settingFor("audd").getPriority());
+            assertEquals(110, properties.settingFor("acrcloud").getPriority(),
+                    "ACRCloud 作为备选必须排在 AudD 之后，否则同开时会抢先");
+            assertTrue(properties.settingFor("audd").getPriority()
+                    < properties.settingFor("acrcloud").getPriority());
+            assertFalse(properties.settingFor("audd").isEnabled(), "真实 Provider 默认关闭");
+            assertFalse(properties.settingFor("acrcloud").isEnabled(), "真实 Provider 默认关闭");
+
+            // 行为证据：用真实绑定值构造注册表，确认两者同开时 AudD 先被选中
+            properties.settingFor("audd").setEnabled(true);
+            properties.settingFor("acrcloud").setEnabled(true);
+            ProviderRegistry registry = new ProviderRegistry(
+                    List.of(fake("audd"), fake("acrcloud")), properties, new MockEnvironment());
+
+            List<String> order = registry.enabledCandidates(ProviderCapability.RECOGNITION).stream()
+                    .map(MusicProvider::id).toList();
+            assertEquals(List.of("audd", "acrcloud"), order);
+        });
+    }
+
+    @Test
+    void shippedConfigExpressesKnownCostAndDefaultsToUnknown() {
+        runner.run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertEquals(0, new BigDecimal("0.005").compareTo(properties.settingFor("audd").getCostPerUnit()),
+                    "AudD 单价沿用调研结论 $5/1,000");
+            assertNull(new ProviderProperties.ProviderSetting().getCostPerUnit(),
+                    "未显式配置单价必须表示未知，而不是 0");
+            assertEquals(0, BigDecimal.ZERO.compareTo(properties.settingFor("acrcloud").getCostPerUnit()),
+                    "ACRCloud 价格未核实；当前显式 0 仅表示占位，接入前必须复核");
+        });
+    }
+
+    private static RecognitionProvider fake(String id) {
+        return new RecognitionProvider() {
+            @Override
+            public String id() {
+                return id;
+            }
+
+            @Override
+            public ProviderCapability capability() {
+                return ProviderCapability.RECOGNITION;
+            }
+
+            @Override
+            public RecognitionCapabilities capabilities() {
+                return new DefaultRecognitionCapabilities(Set.of(RecognitionInputType.RAW_AUDIO), false, false, false);
+            }
+
+            @Override
+            public RecognitionResult recognize(RecognitionRequest request, RequestContext ctx) {
+                return new RecognitionResult(List.of(), id, java.time.Instant.now());
+            }
+
+            @Override
+            public ProviderConfigStatus checkConfig() {
+                return ProviderConfigStatus.ok();
+            }
+
+            @Override
+            public ProviderHealth probeHealth() {
+                return ProviderHealth.unknown("test");
+            }
+        };
+    }
+
+    @Configuration
+    @EnableConfigurationProperties(ProviderProperties.class)
+    static class PropertiesConfig {
+    }
+}

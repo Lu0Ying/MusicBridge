@@ -142,7 +142,8 @@ musicbridge:
         api-key: ${ACOUSTID_API_KEY:}
       acrcloud:
         enabled: false
-        priority: 90
+        # 备选 Provider：数值必须大于 AudD(100)，避免两者同时启用时 ACRCloud 抢先
+        priority: 110
         requests-per-second: 5
         burst-capacity: 5
         cost-per-unit: 0

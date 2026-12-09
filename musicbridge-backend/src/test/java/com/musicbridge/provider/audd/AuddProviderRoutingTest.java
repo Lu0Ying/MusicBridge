@@ -1,0 +1,327 @@
+package com.musicbridge.provider.audd;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.musicbridge.common.RequestContext;
+import com.musicbridge.config.CacheProperties;
+import com.musicbridge.config.ProviderProperties;
+import com.musicbridge.provider.MusicProvider;
+import com.musicbridge.provider.ProviderCapability;
+import com.musicbridge.provider.cache.CacheTtlPolicy;
+import com.musicbridge.provider.cache.CaffeineProviderQueryCache;
+import com.musicbridge.provider.cache.SingleFlight;
+import com.musicbridge.provider.circuit.CircuitBreakerRegistry;
+import com.musicbridge.provider.error.ProviderErrorCode;
+import com.musicbridge.provider.error.ProviderException;
+import com.musicbridge.provider.health.ProviderConfigStatus;
+import com.musicbridge.provider.health.ProviderHealth;
+import com.musicbridge.provider.manager.ProviderCallExecutor;
+import com.musicbridge.provider.manager.ProviderManager;
+import com.musicbridge.provider.manager.ProviderRuntimeState;
+import com.musicbridge.provider.manager.Sleeper;
+import com.musicbridge.provider.mock.MockRecognitionProvider;
+import com.musicbridge.provider.observability.DefaultCostEstimator;
+import com.musicbridge.provider.observability.InMemoryProviderCallLogRecorder;
+import com.musicbridge.provider.observability.JdbcProviderCallLogRecorder;
+import com.musicbridge.provider.observability.ProviderCallLog;
+import com.musicbridge.provider.observability.ProviderCallOutcome;
+import com.musicbridge.provider.observability.ProviderCallLogRecorder;
+import com.musicbridge.provider.observability.ProviderUsageStats;
+import com.musicbridge.provider.ratelimit.RateLimiterRegistry;
+import com.musicbridge.provider.recognition.DefaultRecognitionCapabilities;
+import com.musicbridge.provider.recognition.RecognitionCandidate;
+import com.musicbridge.provider.recognition.RecognitionCapabilities;
+import com.musicbridge.provider.recognition.RecognitionInputType;
+import com.musicbridge.provider.recognition.RecognitionProvider;
+import com.musicbridge.provider.recognition.RecognitionRequest;
+import com.musicbridge.provider.recognition.RecognitionResult;
+import com.musicbridge.provider.registry.ProviderRegistry;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.env.MockEnvironment;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * AudD 在 ProviderManager 中的选路、降级、成本与日志行为。
+ * <p>全部使用假 HTTP 客户端，不访问真实 AudD，不使用真实密钥。</p>
+ */
+class AuddProviderRoutingTest {
+
+    private static final String FAKE_TOKEN = "test-token-not-real";
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-09T00:00:00Z"), ZoneOffset.UTC);
+
+    private final ProviderCallExecutor callExecutor = new ProviderCallExecutor();
+    private final InMemoryProviderCallLogRecorder recorder = new InMemoryProviderCallLogRecorder();
+    private final ProviderRuntimeState runtimeState = new ProviderRuntimeState();
+    private final AtomicInteger uploads = new AtomicInteger();
+    private ProviderProperties properties;
+    private ProviderManager manager;
+
+    @AfterEach
+    void tearDown() {
+        callExecutor.shutdown();
+    }
+
+    @Test
+    void rawAudioRoutesToAuddAndWritesCallLog() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        manager = buildManager(List.of(auddProvider(), new MockRecognitionProvider()));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-route-1"), taskContext("task-1"));
+
+        assertEquals(AuddRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(1, uploads.get());
+        ProviderCallLog log = realCallLog(AuddRecognitionProvider.PROVIDER_ID);
+        assertEquals(ProviderCallOutcome.SUCCESS, log.outcome());
+        assertEquals("task-1", log.taskId());
+    }
+
+    @Test
+    void fingerprintIsNeverRoutedToAudd() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        manager = buildManager(List.of(auddProvider(), new MockRecognitionProvider()));
+
+        RecognitionResult result = manager.recognize(fingerprintRequest(), taskContext("task-2"));
+
+        assertEquals(MockRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(0, uploads.get(), "AUDIO_FINGERPRINT 不得路由到只支持 RAW_AUDIO 的 AudD");
+    }
+
+    @Test
+    void missingApiKeyDisablesAuddAndFallsBackToMock() {
+        properties = new ProviderProperties();
+        enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0).setApiKey("");
+        enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        manager = buildManager(List.of(auddProvider(), new MockRecognitionProvider()));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-no-key"), taskContext("task-3"));
+
+        assertEquals(MockRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(0, uploads.get(), "未配置 Token 不得发起真实调用");
+        assertTrue(runtimeState.isDisabled(AuddRecognitionProvider.PROVIDER_ID),
+                "静态配置不完整时必须停用 AudD，而不是带病调用");
+    }
+
+    @Test
+    void unknownCostIsRecordedAsNull() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        audd.setCostPerUnit(null);
+        manager = buildManager(List.of(auddProvider()));
+
+        manager.recognize(rawRequest("clip-cost-null"), taskContext("task-4"));
+
+        ProviderCallLog log = realCallLog(AuddRecognitionProvider.PROVIDER_ID);
+        assertNull(log.estimatedCost(), "成本未知必须写 NULL，禁止用 0 伪装免费");
+    }
+
+    @Test
+    void timeoutFallsBackToNextProviderAndLogsTimeout() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        audd.setTimeoutMs(50);
+        enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        AuddRecognitionProvider slowAudd = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new AuddApiResponse(200, "{\"status\":\"success\",\"result\":null}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(slowAudd, new MockRecognitionProvider()));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-timeout"), taskContext("task-5"));
+
+        assertEquals(MockRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(ProviderCallOutcome.TIMEOUT, realCallLog(AuddRecognitionProvider.PROVIDER_ID).outcome());
+    }
+
+    @Test
+    void providerCallLogFailureDoesNotBreakRecognition() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        JdbcProviderCallLogRecorder failing = new JdbcProviderCallLogRecorder(new JdbcTemplate() {
+            @Override
+            public int update(String sql, Object... args) {
+                throw new org.springframework.dao.DataAccessResourceFailureException("log db unavailable");
+            }
+        });
+        manager = buildManager(List.of(auddProvider()), failing);
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-log-fail"), taskContext("task-6"));
+
+        assertEquals(AuddRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertTrue(result.hasMatch(), "调用日志写失败必须降级为告警，不影响识曲任务");
+    }
+
+    @Test
+    void lowerPriorityNumberIsSelectedFirstSoAcrcloud90WouldBeatAudd100() {
+        properties = new ProviderProperties();
+        enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0).setApiKey(FAKE_TOKEN);
+        enable("acrcloud", 90, 0);
+        ScriptedRecognitionProvider audd = new ScriptedRecognitionProvider(AuddRecognitionProvider.PROVIDER_ID);
+        ScriptedRecognitionProvider acrcloud = new ScriptedRecognitionProvider("acrcloud");
+        manager = buildManager(List.of(audd, acrcloud));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-priority"), taskContext("task-7"));
+
+        assertEquals("acrcloud", result.providerId(),
+                "优先级数值越小越先选；此前 acrcloud=90 会抢在 audd=100 之前");
+        assertEquals(0, audd.calls.get());
+        assertEquals(1, acrcloud.calls.get());
+    }
+
+    @Test
+    void auddWithPriority100BeatsAcrcloudAfterConfigFix() {
+        properties = new ProviderProperties();
+        enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0).setApiKey(FAKE_TOKEN);
+        enable("acrcloud", 110, 0);
+        ScriptedRecognitionProvider audd = new ScriptedRecognitionProvider(AuddRecognitionProvider.PROVIDER_ID);
+        ScriptedRecognitionProvider acrcloud = new ScriptedRecognitionProvider("acrcloud");
+        manager = buildManager(List.of(audd, acrcloud));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-priority-fixed"), taskContext("task-8"));
+
+        assertEquals(AuddRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(0, acrcloud.calls.get());
+    }
+
+    // ---------------------------------------------------------------- 测试辅助
+
+    private AuddRecognitionProvider auddProvider() {
+        return new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200, """
+                            {"status":"success","result":{"artist":"周杰伦","title":"晴天","album":"叶惠美"}}
+                            """, null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1, 2, 3}, "clip.mp3",
+                        "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+    }
+
+    private ProviderCallLog realCallLog(String providerId) {
+        return recorder.recent(20).stream()
+                .filter(log -> !log.cacheHit() && providerId.equals(log.provider()))
+                .findFirst().orElseThrow();
+    }
+
+    private ProviderProperties.ProviderSetting enable(String providerId, int priority, int maxRetries) {
+        ProviderProperties.ProviderSetting setting = new ProviderProperties.ProviderSetting();
+        setting.setEnabled(true);
+        setting.setPriority(priority);
+        setting.setMaxRetries(maxRetries);
+        setting.setRequestsPerSecond(1000);
+        setting.setBurstCapacity(1000);
+        setting.setTimeoutMs(2000);
+        properties.getEntries().put(providerId, setting);
+        return setting;
+    }
+
+    private ProviderManager buildManager(List<MusicProvider> providers) {
+        return buildManager(providers, recorder);
+    }
+
+    private ProviderManager buildManager(List<MusicProvider> providers, ProviderCallLogRecorder logRecorder) {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("test");
+        ProviderRegistry registry = new ProviderRegistry(providers, properties, environment);
+        CircuitBreakerRegistry circuitRegistry = new CircuitBreakerRegistry(properties, CLOCK);
+        CacheProperties cacheProperties = new CacheProperties();
+        return new ProviderManager(registry, properties, new CaffeineProviderQueryCache(cacheProperties),
+                new CacheTtlPolicy(cacheProperties), new SingleFlight(), new RateLimiterRegistry(properties),
+                callExecutor, circuitRegistry, runtimeState, logRecorder, new ProviderUsageStats(),
+                new DefaultCostEstimator(properties), Sleeper.noop(), CLOCK);
+    }
+
+    private static RequestContext taskContext(String taskId) {
+        return RequestContext.withTask(taskId, "user-1", 5, 2);
+    }
+
+    private static RecognitionRequest rawRequest(String clipId) {
+        return new RecognitionRequest(RecognitionInputType.RAW_AUDIO, clipId, null, null, "consent-1", "zh");
+    }
+
+    private static RecognitionRequest fingerprintRequest() {
+        return new RecognitionRequest(RecognitionInputType.AUDIO_FINGERPRINT, null, "fp-1",
+                Duration.ofSeconds(10), null, "zh");
+    }
+
+    private static RecognitionResult success(String providerId) {
+        return new RecognitionResult(List.of(new RecognitionCandidate("晴天", List.of("周杰伦"),
+                "叶惠美", Duration.ofSeconds(269), null, 0.95, Map.of("MBID", "mock-1"), null)),
+                providerId, Instant.now());
+    }
+
+    /** 仅用于优先级行为验证的假 Provider，不发起外部调用。 */
+    private static final class ScriptedRecognitionProvider implements RecognitionProvider {
+
+        private final String id;
+        private final AtomicInteger calls = new AtomicInteger();
+
+        private ScriptedRecognitionProvider(String id) {
+            this.id = id;
+        }
+
+        @Override
+        public String id() {
+            return id;
+        }
+
+        @Override
+        public ProviderCapability capability() {
+            return ProviderCapability.RECOGNITION;
+        }
+
+        @Override
+        public RecognitionCapabilities capabilities() {
+            return new DefaultRecognitionCapabilities(Set.of(RecognitionInputType.RAW_AUDIO), false, false, false);
+        }
+
+        @Override
+        public RecognitionResult recognize(RecognitionRequest request, RequestContext ctx) {
+            calls.incrementAndGet();
+            return success(id);
+        }
+
+        @Override
+        public ProviderConfigStatus checkConfig() {
+            return ProviderConfigStatus.ok();
+        }
+
+        @Override
+        public ProviderHealth probeHealth() {
+            return ProviderHealth.ok("test");
+        }
+    }
+}

@@ -77,7 +77,8 @@ public class ProviderProperties {
         private int maxRetries = 3;
         private double requestsPerSecond = 1;
         private int burstCapacity = 1;
-        private BigDecimal costPerUnit = BigDecimal.ZERO;
+        /** 未显式配置表示成本未知（落库为 NULL）；显式 0 才表示免费 */
+        private BigDecimal costPerUnit = null;
         private String apiKey = "";
         private String baseUrl = "";
 

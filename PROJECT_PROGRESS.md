@@ -1,14 +1,14 @@
 # MusicBridge 项目进度记录
 
 > 更新日期：2026-12-09
-> 当前阶段：Phase 1.3 批次二已实现（确认端点、四层实体写入口、音乐库只读端点）；Phase 0 验收 61/61 通过
+> 当前阶段：Phase 1.7 AudD Provider 接入准备已完成（适配器 + 假 HTTP 测试，真实服务未接入、未启用）；Phase 0 验收 61/61 通过
 
 ## 一、Phase 0 冻结状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 验收结果 | **61 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-02 已于 Phase 1.3 批次二按五条实测通过 |
-| 自动化测试 | **216 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 216, Failures: 0, Errors: 0, Skipped: 0 |
+| 自动化测试 | **243 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 243, Failures: 0, Errors: 0, Skipped: 0 |
 | Git 基线 | **`4b7c42e`** | 上一批契约文档冻结（音乐库只读端点最小契约）；本批实现与文档提交见最新 `git log` |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
 | 远端 | `git@github.com:Lu0Ying/MusicBridge.git` | 已推送，`origin/master` 与本地 `master` 一致（0 领先 / 0 落后） |
@@ -23,7 +23,7 @@
 
 ### 已知遗留与非缺陷说明
 
-1. **未完成验收项：无**：A-02 已于 Phase 1.3 批次二按五条实测通过，Phase 0 验收 61/61。`provider_call_log` 持久化已完成（V6）：每次真实外部调用写一行，含 `task_id`/`outcome`/`call_count`，成本未知写 NULL；缓存命中与熔断跳过不落库，写失败只告警。真实 Provider 仍未接入（按要求不注册、不付费），接入前置条件、字段映射、配置项与验收清单见 [`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)。
+1. **未完成验收项：无**：A-02 已于 Phase 1.3 批次二按五条实测通过，Phase 0 验收 61/61。`provider_call_log` 持久化已完成（V6）：每次真实外部调用写一行，含 `task_id`/`outcome`/`call_count`，成本未知写 NULL；缓存命中与熔断跳过不落库，写失败只告警。真实 Provider 仍未接入（不注册、不付费、不使用真实 Key）；AudD 适配器已在 Phase 1.7 完成并通过假 HTTP 测试，但默认 `enabled=false`、未验证真实服务，接入前置条件、字段映射、配置项与验收清单见 [`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)。
 2. **Flyway 兼容性告警**：Flyway 11.7.2 对 MySQL 8.4.7 提示
    `Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested.`
    决策为保持 11.7.2、不升级、不通过降低日志级别掩盖告警；迁移、约束与升级前后数据对比均已实测通过，保留后续回归事项（升级 Flyway 时复跑完整迁移与集成测试）。
@@ -73,6 +73,16 @@
 - 结果展示（候选曲目、匹配信息、错误与重试提示）
 - 状态区分：`RECOGNIZED`（已识别，本阶段写入）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）
 - 边界：不接真实 Provider；不做多 Provider 真实降级验证；不做系统音频采集；不提供用户取消端点
+
+### Phase 1.7 AudD Provider 接入准备
+
+目标：在不注册、不付费、不使用真实 API Key 的前提下，把 AudD 适配器、配置语义与验收证据准备好。
+
+- **实现（默认停用）**：新增 `com.musicbridge.provider.audd` 包——`AuddRecognitionProvider`（只声明 `RAW_AUDIO`；超过 12 秒显式拒绝而非静默截断；401/402/403/429/400/404/5xx/无效 JSON/网络异常统一归一为 `ProviderErrorCode`，不穿透 HTTP 接口）、`RestClientAuddApiClient`（multipart 上传 `api_token`+`file`+`return`，不重试、不写日志、不含密钥）、`FileSystemAuddClipAudioSource`（按 userId 归属校验、只读 `STORED` 片段）。选路、预算、重试、切换、熔断与调用日志全部复用 `ProviderManager`，未新建 Router。
+- **三个已知问题的实测结论**：① 优先级数值越小越先选，修复前 `acrcloud=90` 会抢在 `audd=100` 之前（测试 `lowerPriorityNumberIsSelectedFirstSoAcrcloud90WouldBeatAudd100`），已把 ACRCloud 调整为 110，并用 application.yml 真实绑定测试确认同开时 AudD 在前。② 成本语义：`ProviderSetting.costPerUnit` 缺省改为 `null` 表示未知，落库 `estimated_cost=NULL`；显式 `0` 才表示免费，AudD 沿用调研结论 `0.005`。③ 输入类型：`AUDIO_FINGERPRINT` 不满足能力匹配，不会路由到 AudD（测试 `fingerprintIsNeverRoutedToAudd`）。
+- **安全边界**：`audd.enabled=false`；未配置 `AUDD_API_KEY` 时静态检查缺 `api-key` 并停用；测试全部注入假 HTTP 响应与假音频源，**未发生任何真实 AudD 调用**。
+- **测试**：新增 27 项（适配器 15、选路/成本/日志 8、HTTP multipart 2、配置绑定 2），覆盖成功解析、无匹配、认证失败、429、超时切换、服务端错误、无效响应、输入类型、未配置 Token、成本 NULL、日志写失败降级、优先级顺序；HTTP 客户端用 `MockRestServiceServer` 验证 multipart 编码与 `Retry-After` 解析，不发真实请求。
+- **仍需真实环境才能完成**：真实 Token 下的成功/无匹配/鉴权/限流/超时验收、真实曲库与中文流行曲识别率、实际计费口径与条款边界；见接入方案文档第 4、5 节。
 
 ### 阶段外（Phase 4 及以后）
 

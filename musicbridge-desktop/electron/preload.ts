@@ -19,6 +19,13 @@ const api = {
   getClipSelection: () => ipcRenderer.invoke('clip:selection'),
   createConsent: (retentionDays: number) => ipcRenderer.invoke('consent:create', retentionDays),
   uploadClip: (consentId: string) => ipcRenderer.invoke('clip:upload', consentId),
+  // 识曲与曲库：渲染进程只传参数、只收投影结果，令牌与轮询请求均在主进程完成
+  submitRecognition: (clipId: string, consentId: string) =>
+    ipcRenderer.invoke('recognition:submit', clipId, consentId),
+  getRecognition: (recognitionId: string) => ipcRenderer.invoke('recognition:get', recognitionId),
+  confirmCandidate: (recognitionId: string, candidateId: string, addToLibrary: boolean) =>
+    ipcRenderer.invoke('recognition:confirm', recognitionId, candidateId, addToLibrary),
+  listLibrary: (page: number, size: number) => ipcRenderer.invoke('library:list', page, size),
   onStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('backend:status', listener);

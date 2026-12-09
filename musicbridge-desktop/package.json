@@ -10,7 +10,8 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:electron && vite build",
     "preview": "npm run build && electron . --disable-gpu-sandbox",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build:electron && node --test tests/recognition-policy.test.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.7.0",

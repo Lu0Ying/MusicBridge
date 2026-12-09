@@ -128,6 +128,150 @@ export interface ClipUploadOutcome {
   endpointMissing: boolean;
 }
 
+export type RecognitionStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'NO_MATCH' | 'FAILED' | 'CANCELLED';
+
+export interface RecognitionSubmitResult {
+  recognitionId: string;
+  status: string;
+  inputType: string;
+  deduplicated: boolean;
+  requestedAt: string | null;
+  expiresAt: string | null;
+  pollAfterMs: number;
+  pollUrl: string;
+}
+
+export interface RecognitionCandidate {
+  candidateId: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  durationMs: number | null;
+  candidateReleaseHint: string | null;
+  confidence: number | null;
+  externalIds: Record<string, string>;
+  recordingId: string | null;
+}
+
+export interface RecognitionTaskError {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+export interface RecognitionTask {
+  recognitionId: string;
+  status: RecognitionStatus;
+  inputType: string;
+  clipId: string | null;
+  requestedAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  expiresAt: string | null;
+  providerId: string | null;
+  cacheHit: boolean;
+  stale: boolean;
+  externalCalls: number;
+  switches: number;
+  candidates: RecognitionCandidate[];
+  error: RecognitionTaskError | null;
+}
+
+export interface RecognitionSubmitOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  submit: RecognitionSubmitResult | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface RecognitionQueryOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  task: RecognitionTask | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface RecognitionConfirmResult {
+  recognitionId: string;
+  candidateId: string;
+  recordingId: string;
+  addedToLibrary: boolean;
+  confirmedAt: string | null;
+}
+
+export interface RecognitionConfirmOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  result: RecognitionConfirmResult | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface LibraryRecording {
+  recordingId: string;
+  title: string;
+  artists: string[];
+  durationMs: number | null;
+  versionType: string;
+  externalIds: Record<string, string>;
+}
+
+export interface LibraryWork {
+  workId: string;
+  title: string;
+  language: string | null;
+  localPlaceholder: boolean;
+}
+
+export interface LibraryReleaseTrack {
+  releaseTrackId: string;
+  discNumber: number;
+  trackNumber: number;
+  position: number;
+  durationMs: number | null;
+}
+
+export interface LibraryRelease {
+  releaseId: string;
+  title: string;
+  releaseDate: string | null;
+  country: string | null;
+  status: string | null;
+  mediumFormat: string | null;
+}
+
+export interface LibraryItem {
+  addedAt: string | null;
+  favorite: boolean;
+  source: string | null;
+  recording: LibraryRecording;
+  work: LibraryWork;
+  releaseTrack: LibraryReleaseTrack | null;
+  release: LibraryRelease | null;
+}
+
+export interface LibraryPage {
+  items: LibraryItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface LibraryOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  page: LibraryPage | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -145,6 +289,14 @@ export interface MusicBridgeApi {
   getClipSelection: () => Promise<ClipSelection | null>;
   createConsent: (retentionDays: number) => Promise<ConsentOutcome>;
   uploadClip: (consentId: string) => Promise<ClipUploadOutcome>;
+  submitRecognition: (clipId: string, consentId: string) => Promise<RecognitionSubmitOutcome>;
+  getRecognition: (recognitionId: string) => Promise<RecognitionQueryOutcome>;
+  confirmCandidate: (
+    recognitionId: string,
+    candidateId: string,
+    addToLibrary: boolean
+  ) => Promise<RecognitionConfirmOutcome>;
+  listLibrary: (page: number, size: number) => Promise<LibraryOutcome>;
   onStatus: (callback: (status: RuntimeStatus) => void) => () => void;
   onAuthStatus: (callback: (status: AuthPublicStatus) => void) => () => void;
   versions: {

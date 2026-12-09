@@ -1,0 +1,778 @@
+import { ConfigStore } from './config';
+import type { AuthManager } from './auth';
+
+const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const RECOGNITION_PATH = '/api/v1/recognitions';
+const LIBRARY_PATH = '/api/v1/library/recordings';
+
+export type RecognitionStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'NO_MATCH' | 'FAILED' | 'CANCELLED';
+
+export interface RecognitionError {
+  kind: string;
+  message: string;
+}
+
+export interface RecognitionCandidate {
+  candidateId: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  durationMs: number | null;
+  candidateReleaseHint: string | null;
+  confidence: number | null;
+  externalIds: Record<string, string>;
+  recordingId: string | null;
+}
+
+export interface RecognitionTaskError {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+export interface RecognitionTask {
+  recognitionId: string;
+  status: RecognitionStatus;
+  inputType: string;
+  clipId: string | null;
+  requestedAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  expiresAt: string | null;
+  providerId: string | null;
+  cacheHit: boolean;
+  stale: boolean;
+  externalCalls: number;
+  switches: number;
+  candidates: RecognitionCandidate[];
+  error: RecognitionTaskError | null;
+}
+
+export interface RecognitionSubmitResult {
+  recognitionId: string;
+  status: string;
+  inputType: string;
+  deduplicated: boolean;
+  requestedAt: string | null;
+  expiresAt: string | null;
+  pollAfterMs: number;
+  pollUrl: string;
+}
+
+export interface RecognitionConfirmResult {
+  recognitionId: string;
+  candidateId: string;
+  recordingId: string;
+  addedToLibrary: boolean;
+  confirmedAt: string | null;
+}
+
+export interface RecognitionSubmitOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  submit: RecognitionSubmitResult | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface RecognitionQueryOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  task: RecognitionTask | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface RecognitionConfirmOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  result: RecognitionConfirmResult | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface LibraryRecording {
+  recordingId: string;
+  title: string;
+  artists: string[];
+  durationMs: number | null;
+  versionType: string;
+  externalIds: Record<string, string>;
+}
+
+export interface LibraryWork {
+  workId: string;
+  title: string;
+  language: string | null;
+  localPlaceholder: boolean;
+}
+
+export interface LibraryReleaseTrack {
+  releaseTrackId: string;
+  discNumber: number;
+  trackNumber: number;
+  position: number;
+  durationMs: number | null;
+}
+
+export interface LibraryRelease {
+  releaseId: string;
+  title: string;
+  releaseDate: string | null;
+  country: string | null;
+  status: string | null;
+  mediumFormat: string | null;
+}
+
+export interface LibraryItem {
+  addedAt: string | null;
+  favorite: boolean;
+  source: string | null;
+  recording: LibraryRecording;
+  work: LibraryWork;
+  releaseTrack: LibraryReleaseTrack | null;
+  release: LibraryRelease | null;
+}
+
+export interface LibraryPage {
+  items: LibraryItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface LibraryOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  page: LibraryPage | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+type SendResult =
+  | { kind: 'no-token' }
+  | { kind: 'network'; error: RecognitionError; durationMs: number }
+  | {
+      kind: 'response';
+      statusCode: number;
+      text: string;
+      retryAfterSeconds: number | null;
+      durationMs: number;
+    };
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function optStr(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function optNum(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function bool(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function strArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function stringMap(value: unknown): Record<string, string> {
+  const record = asRecord(value);
+  if (!record) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const [key, item] of Object.entries(record)) {
+    if (typeof item === 'string') {
+      result[key] = item;
+    }
+  }
+  return result;
+}
+
+function classifyNetworkError(error: unknown): RecognitionError {
+  if (error instanceof Error) {
+    if (error.name === 'AbortError' || error.name === 'TimeoutError') {
+      return { kind: 'TIMEOUT', message: '请求超时' };
+    }
+    const code = (error as Error & { cause?: { code?: string } }).cause?.code ?? '';
+    if (code === 'ECONNREFUSED') {
+      return { kind: 'CONNECTION_REFUSED', message: '连接被拒绝：后端尚未启动或不可达' };
+    }
+    return { kind: 'REQUEST_FAILED', message: error.message };
+  }
+  return { kind: 'UNKNOWN', message: String(error) };
+}
+
+/** 按 HTTP 状态与业务 code 逐类给出可读提示，保留原始状态码与错误码 */
+function describeHttpError(
+  status: number,
+  body: Record<string, unknown> | null,
+  retryAfterSeconds: number | null
+): RecognitionError {
+  const code = typeof body?.code === 'string' ? body.code : `HTTP_${status}`;
+  const serverMessage = typeof body?.message === 'string' ? body.message : '';
+  const suffix = `（HTTP ${status} / ${code}）`;
+
+  switch (status) {
+    case 400:
+      return { kind: code, message: `${serverMessage || '请求参数不合法或校验未通过'}${suffix}` };
+    case 403:
+      return { kind: code, message: `${serverMessage || '授权不可用或无权执行该操作'}${suffix}` };
+    case 404:
+      return {
+        kind: code,
+        message: `${serverMessage || '资源不存在、已过期或不属于当前用户'}${suffix}`
+      };
+    case 409:
+      return { kind: code, message: `${serverMessage || '任务当前状态不允许确认'}${suffix}` };
+    case 429: {
+      const wait = retryAfterSeconds !== null ? `，建议等待 ${retryAfterSeconds} 秒后重试` : '';
+      return { kind: code, message: `${serverMessage || '请求过于频繁或队列已满'}${wait}${suffix}` };
+    }
+    case 503:
+      return {
+        kind: code,
+        message: `${serverMessage || '识曲服务暂不可用（可能没有可用的识曲 Provider）'}${suffix}`
+      };
+    default:
+      return { kind: code, message: `${serverMessage || '请求失败'}${suffix}` };
+  }
+}
+
+function parseCandidate(value: unknown): RecognitionCandidate | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const candidateId = str(record.candidateId);
+  if (!candidateId) {
+    return null;
+  }
+  return {
+    candidateId,
+    title: str(record.title, '（无标题）'),
+    artists: strArray(record.artists),
+    album: optStr(record.album),
+    durationMs: optNum(record.durationMs),
+    candidateReleaseHint: optStr(record.candidateReleaseHint),
+    confidence: optNum(record.confidence),
+    externalIds: stringMap(record.externalIds),
+    recordingId: optStr(record.recordingId)
+  };
+}
+
+function parseTask(value: unknown): RecognitionTask | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const recognitionId = str(record.recognitionId);
+  const status = str(record.status);
+  if (!recognitionId || !status) {
+    return null;
+  }
+  const rawError = asRecord(record.error);
+  return {
+    recognitionId,
+    status: status as RecognitionStatus,
+    inputType: str(record.inputType),
+    clipId: optStr(record.clipId),
+    requestedAt: optStr(record.requestedAt),
+    startedAt: optStr(record.startedAt),
+    finishedAt: optStr(record.finishedAt),
+    expiresAt: optStr(record.expiresAt),
+    providerId: optStr(record.providerId),
+    cacheHit: bool(record.cacheHit),
+    stale: bool(record.stale),
+    externalCalls: num(record.externalCalls),
+    switches: num(record.switches),
+    candidates: Array.isArray(record.candidates)
+      ? record.candidates
+          .map(parseCandidate)
+          .filter((item): item is RecognitionCandidate => item !== null)
+      : [],
+    error: rawError
+      ? {
+          code: str(rawError.code, 'UNKNOWN'),
+          message: str(rawError.message, '（无错误描述）'),
+          retryable: bool(rawError.retryable)
+        }
+      : null
+  };
+}
+
+function parseRecording(value: unknown): LibraryRecording | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const recordingId = str(record.recordingId);
+  if (!recordingId) {
+    return null;
+  }
+  return {
+    recordingId,
+    title: str(record.title, '（无标题）'),
+    artists: strArray(record.artists),
+    durationMs: optNum(record.durationMs),
+    versionType: str(record.versionType, 'UNKNOWN'),
+    externalIds: stringMap(record.externalIds)
+  };
+}
+
+function parseWork(value: unknown): LibraryWork | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const workId = str(record.workId);
+  if (!workId) {
+    return null;
+  }
+  return {
+    workId,
+    title: str(record.title, '（无标题）'),
+    language: optStr(record.language),
+    localPlaceholder: bool(record.localPlaceholder)
+  };
+}
+
+function parseLibraryItem(value: unknown): LibraryItem | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const recording = parseRecording(record.recording);
+  const work = parseWork(record.work);
+  if (!recording || !work) {
+    // 契约要求 recording / work 必填；缺失时整体判为无效响应，不用前端数据补位
+    return null;
+  }
+  const track = asRecord(record.releaseTrack);
+  const release = asRecord(record.release);
+  return {
+    addedAt: optStr(record.addedAt),
+    favorite: bool(record.favorite),
+    source: optStr(record.source),
+    recording,
+    work,
+    releaseTrack: track
+      ? {
+          releaseTrackId: str(track.releaseTrackId),
+          discNumber: num(track.discNumber),
+          trackNumber: num(track.trackNumber),
+          position: num(track.position),
+          durationMs: optNum(track.durationMs)
+        }
+      : null,
+    release: release
+      ? {
+          releaseId: str(release.releaseId),
+          title: str(release.title, '（无标题）'),
+          releaseDate: optStr(release.releaseDate),
+          country: optStr(release.country),
+          status: optStr(release.status),
+          mediumFormat: optStr(release.mediumFormat)
+        }
+      : null
+  };
+}
+
+/**
+ * 识曲与曲库的主进程客户端：令牌只在此处附加，渲染进程只拿到投影后的结果。
+ * 所有请求都设置超时；401 统一失效本地会话。
+ */
+export class RecognitionClient {
+  constructor(
+    private readonly store: ConfigStore,
+    private readonly auth: AuthManager,
+    private readonly log: (message: string) => void
+  ) {}
+
+  async submit(clipId: string, consentId: string): Promise<RecognitionSubmitOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(clipId)) {
+      return this.submitFail({ kind: 'VALIDATION_FAILED', message: 'clipId 不是合法 UUID' }, null, Date.now() - startedAt);
+    }
+    if (!UUID_PATTERN.test(consentId)) {
+      return this.submitFail(
+        { kind: 'VALIDATION_FAILED', message: 'consentId 不是合法 UUID' },
+        null,
+        Date.now() - startedAt
+      );
+    }
+
+    const sent = await this.send('POST', RECOGNITION_PATH, {
+      inputType: 'RAW_AUDIO',
+      clipId,
+      consentId
+    });
+    if (sent.kind === 'no-token') {
+      return this.submitFail({ kind: 'UNAUTHENTICATED', message: '请先登录' }, 401, Date.now() - startedAt, true);
+    }
+    if (sent.kind === 'network') {
+      this.log(`提交识曲网络失败：${sent.error.kind} ${sent.error.message}`);
+      return this.submitFail(sent.error, null, sent.durationMs);
+    }
+    if (sent.statusCode === 401) {
+      return this.submitFail(
+        { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' },
+        401,
+        sent.durationMs,
+        true
+      );
+    }
+    const body = asRecord(parseJson(sent.text));
+    if (sent.statusCode !== 200 && sent.statusCode !== 202) {
+      const error = describeHttpError(sent.statusCode, body, sent.retryAfterSeconds);
+      this.log(`提交识曲失败 HTTP ${sent.statusCode} code=${error.kind}`);
+      return this.submitFail(error, sent.statusCode, sent.durationMs);
+    }
+    const recognitionId = str(body?.recognitionId);
+    if (!recognitionId) {
+      return this.submitFail(
+        { kind: 'INVALID_RESPONSE', message: '提交响应缺少 recognitionId' },
+        sent.statusCode,
+        sent.durationMs
+      );
+    }
+    const submit: RecognitionSubmitResult = {
+      recognitionId,
+      status: str(body?.status, 'PENDING'),
+      inputType: str(body?.inputType, 'RAW_AUDIO'),
+      deduplicated: bool(body?.deduplicated),
+      requestedAt: optStr(body?.requestedAt),
+      expiresAt: optStr(body?.expiresAt),
+      pollAfterMs: num(body?.pollAfterMs, 1000),
+      pollUrl: str(body?.pollUrl, `${RECOGNITION_PATH}/${recognitionId}`)
+    };
+    this.log(
+      `识曲任务已提交 recognitionId=${submit.recognitionId} status=${submit.status} deduplicated=${submit.deduplicated}`
+    );
+    return {
+      ok: true,
+      statusCode: sent.statusCode,
+      durationMs: sent.durationMs,
+      submit,
+      error: null,
+      unauthorized: false
+    };
+  }
+
+  async get(recognitionId: string): Promise<RecognitionQueryOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(recognitionId)) {
+      return {
+        ok: false,
+        statusCode: null,
+        durationMs: Date.now() - startedAt,
+        task: null,
+        error: { kind: 'VALIDATION_FAILED', message: 'recognitionId 不是合法 UUID' },
+        unauthorized: false
+      };
+    }
+    const sent = await this.send('GET', `${RECOGNITION_PATH}/${recognitionId}`);
+    if (sent.kind === 'no-token') {
+      return {
+        ok: false,
+        statusCode: 401,
+        durationMs: Date.now() - startedAt,
+        task: null,
+        error: { kind: 'UNAUTHENTICATED', message: '请先登录' },
+        unauthorized: true
+      };
+    }
+    if (sent.kind === 'network') {
+      return {
+        ok: false,
+        statusCode: null,
+        durationMs: sent.durationMs,
+        task: null,
+        error: sent.error,
+        unauthorized: false
+      };
+    }
+    if (sent.statusCode === 401) {
+      return {
+        ok: false,
+        statusCode: 401,
+        durationMs: sent.durationMs,
+        task: null,
+        error: { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' },
+        unauthorized: true
+      };
+    }
+    if (sent.statusCode !== 200) {
+      const error = describeHttpError(sent.statusCode, asRecord(parseJson(sent.text)), sent.retryAfterSeconds);
+      return {
+        ok: false,
+        statusCode: sent.statusCode,
+        durationMs: sent.durationMs,
+        task: null,
+        error,
+        unauthorized: false
+      };
+    }
+    const task = parseTask(parseJson(sent.text));
+    if (!task) {
+      return {
+        ok: false,
+        statusCode: sent.statusCode,
+        durationMs: sent.durationMs,
+        task: null,
+        error: { kind: 'INVALID_RESPONSE', message: '查询响应缺少 recognitionId/status' },
+        unauthorized: false
+      };
+    }
+    this.log(
+      `识曲任务查询 recognitionId=${task.recognitionId} status=${task.status} candidates=${task.candidates.length} provider=${task.providerId ?? 'none'}`
+    );
+    return {
+      ok: true,
+      statusCode: sent.statusCode,
+      durationMs: sent.durationMs,
+      task,
+      error: null,
+      unauthorized: false
+    };
+  }
+
+  async confirm(
+    recognitionId: string,
+    candidateId: string,
+    addToLibrary: boolean
+  ): Promise<RecognitionConfirmOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(recognitionId)) {
+      return this.confirmFail(
+        { kind: 'VALIDATION_FAILED', message: 'recognitionId 不是合法 UUID' },
+        null,
+        Date.now() - startedAt
+      );
+    }
+    if (!UUID_PATTERN.test(candidateId)) {
+      return this.confirmFail(
+        { kind: 'VALIDATION_FAILED', message: 'candidateId 不是合法 UUID' },
+        null,
+        Date.now() - startedAt
+      );
+    }
+    const sent = await this.send('POST', `${RECOGNITION_PATH}/${recognitionId}/confirm`, {
+      candidateId,
+      addToLibrary
+    });
+    if (sent.kind === 'no-token') {
+      return this.confirmFail({ kind: 'UNAUTHENTICATED', message: '请先登录' }, 401, Date.now() - startedAt, true);
+    }
+    if (sent.kind === 'network') {
+      this.log(`确认候选网络失败：${sent.error.kind} ${sent.error.message}`);
+      return this.confirmFail(sent.error, null, sent.durationMs);
+    }
+    if (sent.statusCode === 401) {
+      return this.confirmFail(
+        { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' },
+        401,
+        sent.durationMs,
+        true
+      );
+    }
+    const body = asRecord(parseJson(sent.text));
+    if (sent.statusCode !== 200) {
+      const error = describeHttpError(sent.statusCode, body, sent.retryAfterSeconds);
+      this.log(`确认候选失败 HTTP ${sent.statusCode} code=${error.kind}`);
+      return this.confirmFail(error, sent.statusCode, sent.durationMs);
+    }
+    const recordingId = str(body?.recordingId);
+    if (!recordingId) {
+      return this.confirmFail(
+        { kind: 'INVALID_RESPONSE', message: '确认响应缺少 recordingId' },
+        sent.statusCode,
+        sent.durationMs
+      );
+    }
+    const result: RecognitionConfirmResult = {
+      recognitionId: str(body?.recognitionId, recognitionId),
+      candidateId: str(body?.candidateId, candidateId),
+      recordingId,
+      addedToLibrary: bool(body?.addedToLibrary),
+      confirmedAt: optStr(body?.confirmedAt)
+    };
+    this.log(
+      `候选已确认 recognitionId=${result.recognitionId} candidateId=${result.candidateId} recordingId=${result.recordingId} addedToLibrary=${result.addedToLibrary}`
+    );
+    return {
+      ok: true,
+      statusCode: sent.statusCode,
+      durationMs: sent.durationMs,
+      result,
+      error: null,
+      unauthorized: false
+    };
+  }
+
+  async listLibrary(page: number, size: number): Promise<LibraryOutcome> {
+    const startedAt = Date.now();
+    if (!Number.isInteger(page) || page < 0) {
+      return this.libraryFail({ kind: 'VALIDATION_FAILED', message: 'page 必须是非负整数' }, null, Date.now() - startedAt);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return this.libraryFail({ kind: 'VALIDATION_FAILED', message: 'size 必须是 1–100 的整数' }, null, Date.now() - startedAt);
+    }
+    const sent = await this.send('GET', `${LIBRARY_PATH}?page=${page}&size=${size}`);
+    if (sent.kind === 'no-token') {
+      return this.libraryFail({ kind: 'UNAUTHENTICATED', message: '请先登录' }, 401, Date.now() - startedAt, true);
+    }
+    if (sent.kind === 'network') {
+      this.log(`曲库请求网络失败：${sent.error.kind} ${sent.error.message}`);
+      return this.libraryFail(sent.error, null, sent.durationMs);
+    }
+    if (sent.statusCode === 401) {
+      return this.libraryFail(
+        { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' },
+        401,
+        sent.durationMs,
+        true
+      );
+    }
+    const body = asRecord(parseJson(sent.text));
+    if (sent.statusCode !== 200) {
+      const error = describeHttpError(sent.statusCode, body, sent.retryAfterSeconds);
+      this.log(`曲库请求失败 HTTP ${sent.statusCode} code=${error.kind}`);
+      return this.libraryFail(error, sent.statusCode, sent.durationMs);
+    }
+    const rawItems = Array.isArray(body?.items) ? body.items : null;
+    if (!rawItems) {
+      return this.libraryFail(
+        { kind: 'INVALID_RESPONSE', message: '曲库响应缺少 items 数组' },
+        sent.statusCode,
+        sent.durationMs
+      );
+    }
+    const items: LibraryItem[] = [];
+    for (const raw of rawItems) {
+      const item = parseLibraryItem(raw);
+      if (!item) {
+        return this.libraryFail(
+          { kind: 'INVALID_RESPONSE', message: '曲库条目缺少必填的 recording/work 层' },
+          sent.statusCode,
+          sent.durationMs
+        );
+      }
+      items.push(item);
+    }
+    const libraryPage: LibraryPage = {
+      items,
+      page: num(body?.page, page),
+      size: num(body?.size, size),
+      totalElements: num(body?.totalElements, items.length),
+      totalPages: num(body?.totalPages, items.length > 0 ? 1 : 0)
+    };
+    this.log(
+      `曲库查询 page=${libraryPage.page} size=${libraryPage.size} items=${items.length} totalElements=${libraryPage.totalElements}`
+    );
+    return {
+      ok: true,
+      statusCode: sent.statusCode,
+      durationMs: sent.durationMs,
+      page: libraryPage,
+      error: null,
+      unauthorized: false
+    };
+  }
+
+  private async send(method: string, path: string, payload?: unknown): Promise<SendResult> {
+    const token = this.auth.getAccessToken();
+    if (!token) {
+      return { kind: 'no-token' };
+    }
+    const config = this.store.get();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs);
+    const startedAt = Date.now();
+    try {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json'
+      };
+      if (payload !== undefined) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const response = await fetch(`${config.apiBaseUrl}${path}`, {
+        method,
+        signal: controller.signal,
+        headers,
+        body: payload === undefined ? undefined : JSON.stringify(payload)
+      });
+      const text = await response.text();
+      const retryAfter = response.headers.get('Retry-After');
+      const parsedRetry = retryAfter === null ? NaN : Number(retryAfter);
+      if (response.status === 401) {
+        this.auth.invalidateSession('登录已失效，请重新登录');
+      }
+      return {
+        kind: 'response',
+        statusCode: response.status,
+        text,
+        retryAfterSeconds: Number.isFinite(parsedRetry) ? parsedRetry : null,
+        durationMs: Date.now() - startedAt
+      };
+    } catch (error) {
+      return { kind: 'network', error: classifyNetworkError(error), durationMs: Date.now() - startedAt };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private submitFail(
+    error: RecognitionError,
+    statusCode: number | null,
+    durationMs: number,
+    unauthorized = false
+  ): RecognitionSubmitOutcome {
+    return { ok: false, statusCode, durationMs, submit: null, error, unauthorized };
+  }
+
+  private confirmFail(
+    error: RecognitionError,
+    statusCode: number | null,
+    durationMs: number,
+    unauthorized = false
+  ): RecognitionConfirmOutcome {
+    return { ok: false, statusCode, durationMs, result: null, error, unauthorized };
+  }
+
+  private libraryFail(
+    error: RecognitionError,
+    statusCode: number | null,
+    durationMs: number,
+    unauthorized = false
+  ): LibraryOutcome {
+    return { ok: false, statusCode, durationMs, page: null, error, unauthorized };
+  }
+}

@@ -5,10 +5,11 @@ import { ConfigStore } from './config';
 import { BackendSupervisor, type RuntimeStatus } from './backend';
 import { AuthManager, type AuthPublicStatus } from './auth';
 import { ClipUploader } from './clips';
+import { RecognitionClient } from './recognitions';
 
 const appRoot = resolve(__dirname, '..');
 const projectRoot = resolve(appRoot, '..');
-const evidenceDir = join(projectRoot, 'evidence', 'phase1.2');
+const evidenceDir = join(projectRoot, 'evidence', 'phase1.4');
 mkdirSync(evidenceDir, { recursive: true });
 
 const mainLogFile = join(evidenceDir, `desktop-main-${stamp()}.log`);
@@ -27,6 +28,7 @@ let mainWindow: BrowserWindow | null = null;
 let supervisor: BackendSupervisor | null = null;
 let authManager: AuthManager | null = null;
 let clipUploader: ClipUploader | null = null;
+let recognitionClient: RecognitionClient | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
 let firstUpCaptured = false;
 
@@ -106,7 +108,8 @@ function registerIpc(
   store: ConfigStore,
   supervisorRef: BackendSupervisor,
   authRef: AuthManager,
-  clipsRef: ClipUploader
+  clipsRef: ClipUploader,
+  recognitionRef: RecognitionClient
 ): void {
   ipcMain.handle('config:get', () => store.get());
 
@@ -160,6 +163,38 @@ function registerIpc(
     }
     return clipsRef.uploadClip(consentId);
   });
+
+  // 识曲与曲库：参数只做类型校验，请求与令牌均由主进程处理
+  ipcMain.handle('recognition:submit', (_event, clipId: unknown, consentId: unknown) => {
+    if (typeof clipId !== 'string' || typeof consentId !== 'string') {
+      throw new Error('clipId 与 consentId 必须是字符串');
+    }
+    return recognitionRef.submit(clipId, consentId);
+  });
+  ipcMain.handle('recognition:get', (_event, recognitionId: unknown) => {
+    if (typeof recognitionId !== 'string') {
+      throw new Error('recognitionId 必须是字符串');
+    }
+    return recognitionRef.get(recognitionId);
+  });
+  ipcMain.handle(
+    'recognition:confirm',
+    (_event, recognitionId: unknown, candidateId: unknown, addToLibrary: unknown) => {
+      if (typeof recognitionId !== 'string' || typeof candidateId !== 'string') {
+        throw new Error('recognitionId 与 candidateId 必须是字符串');
+      }
+      if (typeof addToLibrary !== 'boolean') {
+        throw new Error('addToLibrary 必须是布尔值');
+      }
+      return recognitionRef.confirm(recognitionId, candidateId, addToLibrary);
+    }
+  );
+  ipcMain.handle('library:list', (_event, page: unknown, size: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    return recognitionRef.listLibrary(page, size);
+  });
 }
 
 app.whenReady().then(() => {
@@ -171,9 +206,10 @@ app.whenReady().then(() => {
   authManager = new AuthManager(store, app.getPath('userData'), broadcastAuth, log);
   authManager.restore();
   clipUploader = new ClipUploader(store, authManager, log);
+  recognitionClient = new RecognitionClient(store, authManager, log);
 
   supervisor = new BackendSupervisor(store, appRoot, evidenceDir, broadcast, log);
-  registerIpc(store, supervisor, authManager, clipUploader);
+  registerIpc(store, supervisor, authManager, clipUploader, recognitionClient);
   createWindow();
   supervisor.start();
 

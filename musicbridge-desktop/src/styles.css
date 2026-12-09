@@ -275,3 +275,148 @@ footer p {
 .notice {
   color: #1c1c1a;
 }
+
+.status-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid #bdbdb6;
+}
+
+.status-pending,
+.status-running {
+  color: #6d5314;
+  border-color: #d8c58f;
+  background: #fbf7ea;
+}
+
+.status-succeeded {
+  color: #2f6b3a;
+  border-color: #a9c7ae;
+  background: #f0f7f1;
+}
+
+.status-no_match,
+.status-cancelled {
+  color: #4a4a45;
+  border-color: #c9c9c2;
+  background: #f5f5f1;
+}
+
+.status-failed {
+  color: #8b2e2e;
+  border-color: #d3a6a6;
+  background: #fbf0f0;
+}
+
+.inline-button {
+  margin-left: 10px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.candidates {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed #d9d9d4;
+}
+
+.candidates h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4a4a45;
+}
+
+.candidate {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid #d9d9d4;
+  cursor: pointer;
+}
+
+.candidate-selected {
+  border-color: #1c1c1a;
+  background: #f7f7f3;
+}
+
+.candidate input[type='radio'] {
+  margin-top: 4px;
+}
+
+.candidate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mock-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #8b2e2e;
+  border: 1px solid #8b2e2e;
+  vertical-align: 1px;
+}
+
+.candidate-mock-meta {
+  color: #8b2e2e;
+  font-weight: 500;
+}
+
+.candidate-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.candidate-meta {
+  font-size: 12px;
+  color: #4a4a45;
+  overflow-wrap: anywhere;
+}
+
+.library {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.library-item {
+  padding: 12px 14px;
+  border: 1px solid #d9d9d4;
+}
+
+.library-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.library-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tag {
+  padding: 0 6px;
+  font-size: 11px;
+  color: #4a4a45;
+  border: 1px solid #cfcfc9;
+}
+
+.library-item .facts {
+  margin-top: 10px;
+}
+
+.library-item .facts > div {
+  grid-template-columns: 120px 1fr;
+}

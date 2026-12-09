@@ -107,8 +107,8 @@ class TraceObservabilityTest {
     }
 
     private ProviderCallLog log(String traceId, String provider) {
-        return new ProviderCallLog(traceId, provider, ProviderCapability.METADATA, null, 1, null, null,
-                null, 0, null, 0, null, null, null, BigDecimal.ZERO, false, Instant.now());
+        return new ProviderCallLog(traceId, null, provider, ProviderCapability.METADATA, null, null, 1, 0,
+                null, null, null, 0, null, 0, null, null, null, BigDecimal.ZERO, false, Instant.now());
     }
 
     @RestController

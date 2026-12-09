@@ -125,6 +125,7 @@
 - 2026-12-01（Phase 1.2 最终收口）：A-02 与 A-04 统一标注「待 Phase 1.3」并写明原因（四层 DTO 已存在但无 REST 端点引用，OpenAPI 不生成；随 Track 入库与识曲结果确认端点补齐）；底部统计改为已通过 59 项、剩余 2 项均归属 Phase 1.3。
 - 2026-12-01（Phase 1.3 契约冻结）：新增 [`RECOGNITIONS_CONTRACT.md`](RECOGNITIONS_CONTRACT.md)，冻结 `/recognitions` 端点、状态机、异步策略、选路与预算、授权隔离、数据模型、事件、错误码与 Mock 边界。A-04 因仍无实现保持不通过，契约冻结不作为验收证据。
 - 2026-12-01（Phase 1.3 实现批次一）：`/recognitions` 提交/查询/异步执行与 `RECOGNIZED` 事件落地；据 remote/local 实例实测更新 A-04、S-06，累计通过 60/61，仅剩 A-02（随确认端点与下一批）不通过。指纹任务不跨重启恢复写入契约已知限制 11。
+- 2026-12-09（Phase 1.5 工程完善）：`provider_call_log` 持久化落地（V6）：真实外部调用逐行写入，含 `task_id`/`outcome`/`call_count`/耗时/失败原因，成本未知为 NULL；缓存命中与熔断跳过不落库；写日志失败仅告警，不影响识曲任务。真实 Provider 仍未接入，不产生计费调用。
 - 2026-12-09（Phase 1.3 实现批次二）：确认端点 `POST /api/v1/recognitions/{recognitionId}/confirm`、四层实体写入口（Work 占位 + Recording + `external_ref` + `user_library`）与只读端点 `GET /api/v1/library/recordings` 落地；A-02 五条（OpenAPI 四层 schema 与关联、有数据完整四层、空库空分页、双用户隔离、自动化 + 真实 MySQL 集成）实测通过，累计通过 **61/61**。`provider_call_log` 持久化与本阶段解耦，仍为独立遗留项。
 
 ## 核对表
@@ -146,7 +147,7 @@
 | P-08 | 重试上限 | 通过 | `retriesTemporaryFailureOnePlusThreeTimesAtMost` 断言临时故障共 4 次调用（首次 1 + 额外 3）；429 测试断言额外 1 次（共 2 次） | 受 P-09 预算约束 |
 | P-09 | 切换与总预算 | 通过 | `stopsSwitchingWhenBudgetIsExhausted`、`capsTotalCallsByBudget` 通过；`policy` 为 5 次调用、2 次切换 | — |
 | P-10 | 熔断 | 通过 | `opensCircuitAfterConsecutiveFailuresAndSkipsProvider`：连续 3 次失败后 `CircuitState.OPEN`，后续请求跳过；`policy` 为 3/60000ms/半开 1 | — |
-| P-11 | 调用日志字段 | 通过 | `ProviderCallLog` 17 个字段；`V2__provider_call_log.sql` 对应列；路由测试断言 `fromProvider`/`toProvider`/`switchReason`/`cacheHit` | — |
+| P-11 | 调用日志字段 | 通过 | `ProviderCallLog` 20 个字段；`V2__provider_call_log.sql` + `V6__provider_call_log_task_outcome.sql` 对应列；路由测试断言 `taskId`/`outcome`/`callCount`/`fromProvider`/`toProvider`/`switchReason`/`cacheHit` | — |
 | P-12 | 原始响应不入库/日志 | 通过 | `RecognitionCandidate` 仅规范字段 + `debugReference`；无原始响应字段；无真实 Provider 实现 | — |
 | M-01 | 五类能力 Mock | 通过 | `provider/mock` 下 5 个实现；`MockProviderContractTest` 6 项通过 | — |
 | M-02 | 不依赖外网与真实密钥 | 通过 | 测试全部使用进程内 Provider；配置密钥均为 `${...}` 占位；`mvn -B test` 通过 | — |
@@ -181,10 +182,10 @@
 | A-07 | 授权撤销流程 | 通过 | `revokedConsentCannotBeUsedForUpload`：撤销后 `verify` 返回 403、`active=false`、`revokedAt` 有值；新增 `TempFragmentService`（`<root>/sha256(userId)/<consentId>/<file>` 两级隔离，SHA-256 用户目录防跨用户误删，非法文件名/路径穿越拒绝）与 `FragmentCleaner`，`ConsentService.revoke` 撤销成功后清理该授权目录，在途上传登记为 active 并跳过、结束后二次清理可删除，清理异常只记日志不回滚撤销；`TempFragmentCleanupTest` 6 项通过（用户隔离、在途跳过与二次清理、未知授权空操作、路径穿越拒绝、撤销仅清理本人、清理失败不回滚） | Phase 0 无识别任务队列，“取消未开始任务”不适用 |
 | A-08 | 身份认证 | 通过 | `SecurityApiTest` 9 项通过：错误密码 401；登录后 `GET /api/v1/auth/me` 返回服务端 `local-user`（伪造 `?userId=attacker` 不生效）；缺失/无效令牌 401；`logout` 后原令牌 401；令牌仅存 SHA-256 哈希（`V3__security_session.sql`）；`localPassword` 只读环境变量 | — |
 | S-01 | 仓库无真实密钥 | 通过 | git 历史全量扫描：`git rev-list --all` + `git grep -E 'BEGIN ... PRIVATE KEY\|AKIA...'` 无命中；凭据赋值模式仅命中 `System.getenv("MYSQL_TEST_PASSWORD")` 等环境变量读取；密钥均为 `${AUDD_API_KEY:}` 占位 | — |
-| S-02 | 无真实计费调用 | 通过 | `provider_call_log` 行数 0；`provider` 下仅 `mock` 实现 | — |
+| S-02 | 无真实计费调用 | 通过 | `provider` 下仅 `mock` 实现；`provider_call_log` 仅有 Mock 调用记录（`provider=mock-recognition`），无真实 Provider 记录 | V6 起 Mock 调用也落表用于联调观测 |
 | S-03 | 限流最小实现 | 通过 | `ConcurrencyReliabilityTest.rateLimiterBlocksConcurrentCallsBeyondBurstCapacity`：8 线程并发、`burst=1`，实际 Provider 调用 1 次、1 个成功、7 个失败（首个为 `RATE_LIMITED` 并写入调用日志） | 冷却后的请求表现为 `NO_MATCH` |
 | S-04 | 缓存最小实现 | 通过 | Caffeine 缓存、TTL 矩阵、负缓存已实现；新增 `SingleFlight.run(key, supplier)` 包裹 `ProviderManager.execute`；`singleFlightCollapsesConcurrentIdenticalRequests`：8 个同键并发请求只触发 1 次 Provider 调用，结束后在途标记清零 | — |
-| S-05 | 调用可追溯 | 通过 | `TraceFilter` 接受/生成 `X-Trace-Id` 并写入 MDC 与响应头；`RequestContext` 复用该 traceId；`GET /api/v1/admin/traces/{traceId}` 返回该链路的 Provider 调用日志；`TraceObservabilityTest` 5 项通过；运行日志实测 `INFO [trace=aa450de9-bc1c-4a32-96ff-faa31f5f5893]`、`WARN [trace=23ab8751-...]`，响应头回显 `X-Trace-Id: trace-live-001` | 日志目前为内存环形记录，未持久化到 `provider_call_log` 表 |
+| S-05 | 调用可追溯 | 通过 | `TraceFilter` 接受/生成 `X-Trace-Id` 并写入 MDC 与响应头；`RequestContext` 复用该 traceId；`GET /api/v1/admin/traces/{traceId}` 返回该链路的 Provider 调用日志；`TraceObservabilityTest` 5 项通过；运行日志实测 `INFO [trace=aa450de9-bc1c-4a32-96ff-faa31f5f5893]`、`WARN [trace=23ab8751-...]`，响应头回显 `X-Trace-Id: trace-live-001`；V6 起真实外部调用持久化到 `provider_call_log`（`task_id`/`outcome`/`call_count`/可空成本），`GET /api/v1/admin/traces/{traceId}` 读取该表 | — |
 | S-06 | 生产配置无 Mock | 通过 | `application-local.yml` 启用 5 个 mock；`application-remote.yml` 全部 `enabled: false`；守卫已改为「仅 local/test profile 允许启用 mock-*」，其余 profile 一旦启用直接启动失败。2026-12-01 实测：`remote` 启动后管理端 `mock-recognition.enabled=false`，`POST /recognitions` → `503 PROVIDER_UNAVAILABLE`；`remote` + `mock-recognition.enabled=true` 启动失败（`IllegalStateException: 仅 local/test profile 允许启用 Mock Provider，当前 profiles=[remote]`） | Mock 优先级已上调至 999 |
 | S-07 | 本机 API 访问保护 | 通过 | `CorsConfig` 读 `musicbridge.security.cors.allowed-origins`：local 固定 `http://localhost:5173`、`http://127.0.0.1:5173`，remote 走 `MUSICBRIDGE_CORS_ALLOWED_ORIGINS` 且默认空；`SecurityApiTest`：允许来源返回 `Access-Control-Allow-Origin`，`http://evil.example` 被 403 拒绝，预检 200；运行实例实测允许来源 `ACAO=http://localhost:5173`、`Access-Control-Expose-Headers: X-Trace-Id`，`evil.example` → 403 | — |
 | S-08 | 敏感信息保护 | 通过 | git 仓库已建立（`c:\Users\联想电脑\Desktop\SOA\项目`，提交 `9d04bd6`、`2f23a5c`）；`git rev-list --all` + `git grep` 扫描私钥/AKIA 无命中；`git log -S` 全历史中 123456 仅命中验收文档自述文字，无任何配置文件或脚本；`.gitignore` 排除 `.env*`、`application-local.yml`（保留无密钥的开发 profile）、`*.pem/*.key/*.p12/*.jks`、`secrets/` | 本机口令仅经运行时环境变量传入 |

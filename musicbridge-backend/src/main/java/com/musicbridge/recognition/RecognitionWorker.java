@@ -118,7 +118,7 @@ public class RecognitionWorker {
             return;
         }
 
-        RequestContext context = RequestContext.withBudget(task.userId(),
+        RequestContext context = RequestContext.withTask(task.id(), task.userId(),
                 providerProperties.getPolicy().getMaxExternalCallsPerTask(),
                 providerProperties.getPolicy().getMaxSwitchesPerTask());
         RecognitionRequest request = buildRequest(task, payload);

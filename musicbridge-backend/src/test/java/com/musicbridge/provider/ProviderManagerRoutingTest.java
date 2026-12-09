@@ -29,7 +29,10 @@ import com.musicbridge.provider.mock.MockTranslationProvider;
 import com.musicbridge.provider.mock.MockTransliterationProvider;
 import com.musicbridge.provider.observability.DefaultCostEstimator;
 import com.musicbridge.provider.observability.InMemoryProviderCallLogRecorder;
+import com.musicbridge.provider.observability.JdbcProviderCallLogRecorder;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.musicbridge.provider.observability.ProviderCallLog;
+import com.musicbridge.provider.observability.ProviderCallOutcome;
 import com.musicbridge.provider.observability.ProviderUsageStats;
 import com.musicbridge.provider.ratelimit.RateLimiterRegistry;
 import com.musicbridge.provider.recognition.DefaultRecognitionCapabilities;
@@ -144,6 +147,11 @@ class ProviderManagerRoutingTest {
         assertEquals("primary", switchLog.fromProvider());
         assertEquals("secondary", switchLog.toProvider());
         assertEquals("TEMPORARY_UNAVAILABLE", switchLog.switchReason());
+        assertEquals(ProviderCallOutcome.SUCCESS, switchLog.outcome());
+        ProviderCallLog failed = logs.stream()
+                .filter(log -> "primary".equals(log.provider()))
+                .findFirst().orElseThrow();
+        assertEquals(ProviderCallOutcome.FAILURE, failed.outcome());
     }
 
     @Test
@@ -272,7 +280,10 @@ class ProviderManagerRoutingTest {
 
         assertEquals(first.providerId(), second.providerId());
         assertEquals(1, primary.calls.get());
-        assertTrue(recorder.recent(10).stream().anyMatch(ProviderCallLog::cacheHit));
+        List<ProviderCallLog> logs = recorder.recent(10);
+        assertTrue(logs.stream().anyMatch(ProviderCallLog::cacheHit));
+        assertEquals(1, logs.stream().filter(log -> !log.cacheHit()).count(),
+                "缓存命中不是外部调用，只应有一条真实调用日志");
     }
 
     @Test
@@ -413,6 +424,99 @@ class ProviderManagerRoutingTest {
         assertNotNull(translation.providerId());
     }
 
+    @Test
+    void recordsSuccessOutcomeWithTaskId() {
+        properties = new ProviderProperties();
+        enable("primary", 10, 0);
+        manager = buildManager(List.of(new ScriptedRecognitionProvider("primary",
+                Set.of(RecognitionInputType.AUDIO_FINGERPRINT), () -> success("primary"))));
+        RequestContext taskCtx = RequestContext.withTask("task-log-1", "test-user", 5, 2);
+
+        manager.recognize(fingerprintRequest("fp-outcome-success"), taskCtx);
+
+        ProviderCallLog log = recorder.recent(10).stream()
+                .filter(entry -> !entry.cacheHit()).findFirst().orElseThrow();
+        assertEquals(ProviderCallOutcome.SUCCESS, log.outcome());
+        assertEquals("task-log-1", log.taskId());
+        assertEquals(1, log.callCount());
+    }
+
+    @Test
+    void recordsNoMatchOutcome() {
+        properties = new ProviderProperties();
+        enable("primary", 10, 0);
+        manager = buildManager(List.of(new ScriptedRecognitionProvider("primary",
+                Set.of(RecognitionInputType.AUDIO_FINGERPRINT),
+                () -> new RecognitionResult(List.of(), "primary", Instant.now()))));
+
+        assertThrows(ProviderException.class, () -> manager.recognize(fingerprintRequest("fp-outcome-empty"), ctx));
+
+        ProviderCallLog log = recorder.recent(10).stream()
+                .filter(entry -> !entry.cacheHit()).findFirst().orElseThrow();
+        assertEquals(ProviderCallOutcome.NO_MATCH, log.outcome());
+        assertEquals(ProviderErrorCode.NO_MATCH, log.normalizedErrorCode());
+    }
+
+    @Test
+    void recordsFailureOutcomeOnTemporaryError() {
+        properties = new ProviderProperties();
+        enable("primary", 10, 0);
+        manager = buildManager(List.of(new ScriptedRecognitionProvider("primary",
+                Set.of(RecognitionInputType.AUDIO_FINGERPRINT),
+                () -> {
+                    throw ProviderException.of("primary", ProviderErrorCode.TEMPORARY_UNAVAILABLE, "503");
+                })));
+
+        assertThrows(ProviderException.class, () -> manager.recognize(fingerprintRequest("fp-outcome-failure"), ctx));
+
+        ProviderCallLog log = recorder.recent(10).stream()
+                .filter(entry -> !entry.cacheHit()).findFirst().orElseThrow();
+        assertEquals(ProviderCallOutcome.FAILURE, log.outcome());
+        assertEquals(ProviderErrorCode.TEMPORARY_UNAVAILABLE, log.normalizedErrorCode());
+    }
+
+    @Test
+    void recordsTimeoutOutcome() {
+        properties = new ProviderProperties();
+        enable("primary", 10, 0);
+        properties.getEntries().get("primary").setTimeoutMs(50);
+        manager = buildManager(List.of(new ScriptedRecognitionProvider("primary",
+                Set.of(RecognitionInputType.AUDIO_FINGERPRINT),
+                () -> {
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return success("primary");
+                })));
+
+        assertThrows(ProviderException.class, () -> manager.recognize(fingerprintRequest("fp-outcome-timeout"), ctx));
+
+        ProviderCallLog log = recorder.recent(10).stream()
+                .filter(entry -> !entry.cacheHit()).findFirst().orElseThrow();
+        assertEquals(ProviderCallOutcome.TIMEOUT, log.outcome());
+    }
+
+    @Test
+    void recognitionSurvivesProviderCallLogWriteFailure() {
+        properties = new ProviderProperties();
+        enable("primary", 10, 0);
+        JdbcProviderCallLogRecorder failingRecorder = new JdbcProviderCallLogRecorder(new JdbcTemplate() {
+            @Override
+            public int update(String sql, Object... args) {
+                throw new org.springframework.dao.DataAccessResourceFailureException("log db unavailable");
+            }
+        });
+        manager = buildManager(List.of(new ScriptedRecognitionProvider("primary",
+                Set.of(RecognitionInputType.AUDIO_FINGERPRINT), () -> success("primary"))), failingRecorder);
+
+        RecognitionResult result = manager.recognize(fingerprintRequest("fp-log-failure"), ctx);
+
+        assertEquals("primary", result.providerId());
+        assertTrue(result.hasMatch(), "日志写失败必须降级为告警，不影响识曲结果");
+    }
+
     // ---------------------------------------------------------------- 测试辅助
 
     private CircuitState circuitState(String providerId) {
@@ -431,6 +535,11 @@ class ProviderManagerRoutingTest {
     }
 
     private ProviderManager buildManager(List<MusicProvider> providers) {
+        return buildManager(providers, recorder);
+    }
+
+    private ProviderManager buildManager(List<MusicProvider> providers,
+                                         com.musicbridge.provider.observability.ProviderCallLogRecorder logRecorder) {
         // Mock Provider 只允许在 test/local profile 启用，单元测试显式声明 test
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("test");
@@ -441,7 +550,7 @@ class ProviderManagerRoutingTest {
         CacheProperties cacheProperties = new CacheProperties();
         return new ProviderManager(registry, properties, new CaffeineProviderQueryCache(cacheProperties),
                 new CacheTtlPolicy(cacheProperties), new SingleFlight(), new RateLimiterRegistry(properties), callExecutor,
-                circuitRegistry, runtimeState, recorder,
+                circuitRegistry, runtimeState, logRecorder,
                 new ProviderUsageStats(), new DefaultCostEstimator(properties), Sleeper.noop(), clock);
     }
 

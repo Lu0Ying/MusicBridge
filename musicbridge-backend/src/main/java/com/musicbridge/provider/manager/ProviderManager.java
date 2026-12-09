@@ -28,6 +28,7 @@ import com.musicbridge.provider.metadata.MetadataQuery;
 import com.musicbridge.provider.observability.CostEstimator;
 import com.musicbridge.provider.observability.ProviderCallLog;
 import com.musicbridge.provider.observability.ProviderCallLogRecorder;
+import com.musicbridge.provider.observability.ProviderCallOutcome;
 import com.musicbridge.provider.observability.ProviderUsageStats;
 import com.musicbridge.provider.ratelimit.RateLimiterRegistry;
 import com.musicbridge.provider.recognition.RecognitionInputType;
@@ -319,7 +320,7 @@ public class ProviderManager {
         if (!breaker.tryAcquire()) {
             ProviderException error = ProviderException.of(provider.id(),
                     ProviderErrorCode.TEMPORARY_UNAVAILABLE, "熔断器打开，跳过该 Provider");
-            recordCallLog(provider, task, ctx, 0, error, 0, fromProvider, previousError, BigDecimal.ZERO, false);
+            recordCallLog(provider, task, ctx, 0, null, error, 0, fromProvider, previousError, null, false);
             return new Attempt<>(null, false, error, 0);
         }
 
@@ -332,8 +333,8 @@ public class ProviderManager {
                 Duration cooldown = Duration.ofMillis(policy.getDefaultRetryAfterMs());
                 ProviderException error = ProviderException.rateLimited(provider.id(),
                         "本地限流器拒绝调用", cooldown);
-                recordCallLog(provider, task, ctx, 0, error, retry, fromProvider, previousError,
-                        BigDecimal.ZERO, false);
+                recordCallLog(provider, task, ctx, 0, ProviderCallOutcome.FAILURE, error, retry, fromProvider,
+                        previousError, null, false);
                 usageStats.recordFailure(provider.id(), 0, BigDecimal.ZERO);
                 return new Attempt<>(null, false, error, retry);
             }
@@ -347,16 +348,17 @@ public class ProviderManager {
                 boolean matched = task.matchPredicate().test(value);
                 ProviderException outcome = matched ? null
                         : ProviderException.noMatch(provider.id(), "Provider 返回空结果");
-                recordCallLog(provider, task, ctx, latencyMs, outcome, retry, fromProvider, previousError,
-                        cost, false);
+                recordCallLog(provider, task, ctx, latencyMs,
+                        matched ? ProviderCallOutcome.SUCCESS : ProviderCallOutcome.NO_MATCH,
+                        outcome, retry, fromProvider, previousError, cost, false);
                 usageStats.recordSuccess(provider.id(), latencyMs, cost);
                 breaker.onSuccess();
                 return new Attempt<>(value, matched, outcome, retry);
             } catch (TimeoutException e) {
                 ProviderException error = ProviderException.temporary(provider.id(),
                         "调用超时: " + setting.getTimeoutMs() + "ms", e);
-                recordCallLog(provider, task, ctx, elapsedMs(startNanos), error, retry, fromProvider,
-                        previousError, cost, false);
+                recordCallLog(provider, task, ctx, elapsedMs(startNanos), ProviderCallOutcome.TIMEOUT, error, retry,
+                        fromProvider, previousError, cost, false);
                 usageStats.recordFailure(provider.id(), elapsedMs(startNanos), cost);
                 if (!canRetry(error, retry, maxRetries)) {
                     return new Attempt<>(null, false, error, retry);
@@ -369,8 +371,8 @@ public class ProviderManager {
                         ? providerException
                         : ProviderException.temporary(provider.id(),
                         "调用异常: " + (cause == null ? e.getMessage() : cause.getMessage()), cause);
-                recordCallLog(provider, task, ctx, elapsedMs(startNanos), error, retry, fromProvider,
-                        previousError, cost, false);
+                recordCallLog(provider, task, ctx, elapsedMs(startNanos), ProviderCallOutcome.FAILURE, error, retry,
+                        fromProvider, previousError, cost, false);
                 usageStats.recordFailure(provider.id(), elapsedMs(startNanos), cost);
                 if (!canRetry(error, retry, maxRetries)) {
                     return new Attempt<>(null, false, error, retry);
@@ -490,17 +492,18 @@ public class ProviderManager {
 
     private <T> void recordCacheHit(CacheEntry entry, ProviderTask<T> task, RequestContext ctx, boolean stale) {
         String providerId = entry.source() == null ? "cache" : entry.source().provider();
-        callLogRecorder.record(new ProviderCallLog(ctx.traceId(), providerId, task.capability(),
-                task.inputType(), task.requestUnits(), null, null, null, 0, null, 0,
-                null, null, stale ? "STALE_CACHE" : null, BigDecimal.ZERO, true, clock.instant()));
+        callLogRecorder.record(new ProviderCallLog(ctx.traceId(), ctx.taskId(), providerId, task.capability(),
+                null, task.inputType(), task.requestUnits(), 0, null, null, null, 0,
+                null, 0, null, null, stale ? "STALE_CACHE" : null, null, true, clock.instant()));
     }
 
     private <T> void recordCallLog(MusicProvider provider, ProviderTask<T> task, RequestContext ctx,
-                                   long latencyMs, ProviderException error, int retryCount,
-                                   String fromProvider, ProviderException previousError,
+                                   long latencyMs, ProviderCallOutcome outcome, ProviderException error,
+                                   int retryCount, String fromProvider, ProviderException previousError,
                                    BigDecimal cost, boolean cacheHit) {
         callLogRecorder.record(new ProviderCallLog(
-                ctx.traceId(), provider.id(), task.capability(), task.inputType(), task.requestUnits(),
+                ctx.traceId(), ctx.taskId(), provider.id(), task.capability(), outcome,
+                task.inputType(), task.requestUnits(), outcome == null ? 0 : 1,
                 error == null ? null : error.httpStatus(),
                 error == null ? null : error.providerErrorCode(),
                 error == null ? null : error.errorCode(),

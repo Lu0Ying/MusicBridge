@@ -23,7 +23,7 @@
 
 ### 已知遗留与非缺陷说明
 
-1. **未完成验收项：无**：A-02 已于 Phase 1.3 批次二按五条实测通过，Phase 0 验收 61/61。`provider_call_log` 持久化已完成（V6）：每次真实外部调用写一行，含 `task_id`/`outcome`/`call_count`，成本未知写 NULL；缓存命中与熔断跳过不落库，写失败只告警。真实 Provider 仍未接入（按要求不注册、不付费）。
+1. **未完成验收项：无**：A-02 已于 Phase 1.3 批次二按五条实测通过，Phase 0 验收 61/61。`provider_call_log` 持久化已完成（V6）：每次真实外部调用写一行，含 `task_id`/`outcome`/`call_count`，成本未知写 NULL；缓存命中与熔断跳过不落库，写失败只告警。真实 Provider 仍未接入（按要求不注册、不付费），接入前置条件、字段映射、配置项与验收清单见 [`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)。
 2. **Flyway 兼容性告警**：Flyway 11.7.2 对 MySQL 8.4.7 提示
    `Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested.`
    决策为保持 11.7.2、不升级、不通过降低日志级别掩盖告警；迁移、约束与升级前后数据对比均已实测通过，保留后续回归事项（升级 Flyway 时复跑完整迁移与集成测试）。
@@ -68,6 +68,7 @@
 - 演示/联调环境（**已建立**）：独立库 `musicbridge_phase15`、端口 `18085`，与历史库 `musicbridge` 物理隔离且初始曲库为空；启动与环境重置方式见 [`research/musicbridge-phase1/DEMO_ENV.md`](research/musicbridge-phase1/DEMO_ENV.md)。历史 `local-user` 数据（含 `44c57fd8-edf0-4f0f-913c-f80abe1f144f`）原样保留，未做任何写操作。
 - 确认幂等实测：同一候选连续确认 3 次均返回 200、`recordingId` 与 `confirmedAt` 一致；`recording`/`user_library` 各 1 行，`CONFIRMED`/`ADDED_TO_LIBRARY` 事件各 1 条。
 - `provider_call_log` 持久化（V6，已实现）：成功/无匹配/失败/超时四类结果、任务 ID、耗时、调用次数与失败原因落表；`estimated_cost` 未知时为 NULL；每行对应一次真实外部调用，`SUM(call_count)` 与任务 `external_calls` 同口径；写入失败仅告警。运行期实测 Mock 成功路径写入 1 行（`task_id` 与任务一致）；失败/超时/切换路径由可注入假 Provider 测试覆盖。
+- 真实 Provider 接入方案（**纯文档，未接入**）：AudD 主选、ACRCloud 备选；含前置条件与密钥规则、请求/响应字段映射、错误码与任务级错误码映射、超时重试建议、配置项清单、接入后验收清单（成功/无匹配/鉴权/429/超时/切换/成本/共存路由/密钥安全）与风险未知。全文见 [`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)。
 - Mock Provider 契约验证（与 Phase 0 的契约测试对齐）
 - 结果展示（候选曲目、匹配信息、错误与重试提示）
 - 状态区分：`RECOGNIZED`（已识别，本阶段写入）、`CONFIRMED`（用户已确认）、`ADDED_TO_LIBRARY`（已入库）
@@ -99,5 +100,6 @@
 - `/clips` 契约：[`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)
 - `/recognitions` 契约：[`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)
 - 演示/联调环境：[`research/musicbridge-phase1/DEMO_ENV.md`](research/musicbridge-phase1/DEMO_ENV.md)
+- 真实 Provider 接入方案：[`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)
 - 调研报告：[`research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md`](research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md)
 - 后端工程：[`musicbridge-backend/`](musicbridge-backend/)

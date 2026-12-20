@@ -1,6 +1,8 @@
 package com.musicbridge.recognition;
 
 import com.musicbridge.catalog.CatalogRecordingRecord;
+import com.musicbridge.catalog.CatalogReleaseRecord;
+import com.musicbridge.catalog.CatalogReleaseTrackRecord;
 import com.musicbridge.catalog.CatalogRepository;
 import com.musicbridge.catalog.CatalogWorkRecord;
 import com.musicbridge.catalog.ExternalRefRecord;
@@ -13,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -95,6 +99,10 @@ class RecognitionConfirmServiceTest {
         assertTrue(mbid.primary());
         assertEquals("RECORDING", mbid.entityType());
         assertEquals(recording.id(), mbid.entityId());
+        // V7 留痕列：来源记录取本地候选 ID，许可未知保持 null，不补造
+        assertEquals(CANDIDATE_ID, mbid.sourceRecordId());
+        assertNull(mbid.sourceLicense());
+        assertEquals(NOW, mbid.retrievedAt());
         ExternalRefRecord isrc = refCaptor.getAllValues().stream()
                 .filter(ref -> "ISRC".equals(ref.idType())).findFirst().orElseThrow();
         assertFalse(isrc.primary());
@@ -102,6 +110,70 @@ class RecognitionConfirmServiceTest {
         verify(recognitionRepository).linkCandidateRecording(CANDIDATE_ID, recording.id());
         verify(catalogRepository, never()).addToUserLibrary(any(), any(), any(), any());
         verify(eventWriter, never()).writeAddedToLibrary(any(), any(), any(), any());
+    }
+
+    @Test
+    void placeholderReleaseKeepsCandidateAlbumAndReleaseDate() {
+        LocalDate releaseHint = LocalDate.parse("2003-07-31");
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(null, Map.of(), "叶惠美", releaseHint);
+        when(catalogRepository.findRecordingIdByExternalId(anyString(), anyString())).thenReturn(Optional.empty());
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), anyString())).thenReturn(NOW);
+
+        RecognitionConfirmResult result = service.confirm("user-1", TASK_ID,
+                new RecognitionConfirmCommand(CANDIDATE_ID, true));
+
+        ArgumentCaptor<CatalogReleaseRecord> releaseCaptor =
+                ArgumentCaptor.forClass(CatalogReleaseRecord.class);
+        verify(catalogRepository).insertRelease(releaseCaptor.capture());
+        CatalogReleaseRecord release = releaseCaptor.getValue();
+        assertEquals("叶惠美", release.title());
+        assertEquals(releaseHint, release.releaseDate());
+        // 占位必须显式标记，且不写任何“外部已核实”的特征字段
+        assertTrue(release.localPlaceholder());
+        assertEquals("LOCAL", release.sourceProvider());
+        assertEquals(CANDIDATE_ID, release.sourceRecordId());
+        assertNull(release.status());
+        assertNull(release.country());
+        assertNull(release.mediumFormat());
+
+        ArgumentCaptor<CatalogReleaseTrackRecord> trackCaptor =
+                ArgumentCaptor.forClass(CatalogReleaseTrackRecord.class);
+        verify(catalogRepository).insertReleaseTrack(trackCaptor.capture());
+        CatalogReleaseTrackRecord track = trackCaptor.getValue();
+        assertEquals(release.id(), track.releaseId());
+        assertEquals(result.recordingId(), track.recordingId());
+        assertEquals(1, track.discNumber());
+        assertEquals(1, track.trackNumber());
+        assertEquals(0, track.position());
+        assertEquals(Integer.valueOf(269_000), track.durationMs());
+    }
+
+    @Test
+    void candidateWithoutAlbumCreatesNoRelease() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(null, Map.of(), null, null);
+        when(catalogRepository.findRecordingIdByExternalId(anyString(), anyString())).thenReturn(Optional.empty());
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), anyString())).thenReturn(NOW);
+
+        service.confirm("user-1", TASK_ID, new RecognitionConfirmCommand(CANDIDATE_ID, true));
+
+        // 没有专辑名时不建空标题 Release，也不建 ReleaseTrack
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
+    }
+
+    @Test
+    void blankAlbumIsTreatedAsNoAlbum() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400));
+        givenCandidate(null, Map.of(), "   ", null);
+        when(catalogRepository.findRecordingIdByExternalId(anyString(), anyString())).thenReturn(Optional.empty());
+        when(eventWriter.writeConfirmed(eq("user-1"), any(), eq(CANDIDATE_ID), anyString())).thenReturn(NOW);
+
+        service.confirm("user-1", TASK_ID, new RecognitionConfirmCommand(CANDIDATE_ID, true));
+
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
     }
 
     @Test
@@ -120,6 +192,8 @@ class RecognitionConfirmServiceTest {
         verify(eventWriter).writeAddedToLibrary(eq("user-1"), any(), eq(CANDIDATE_ID), eq(RECORDING_ID));
         verify(catalogRepository, never()).insertWork(any());
         verify(catalogRepository, never()).insertRecording(any());
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
     }
 
     @Test
@@ -137,6 +211,9 @@ class RecognitionConfirmServiceTest {
         assertEquals(RECORDING_ID, result.recordingId());
         verify(catalogRepository, never()).insertWork(any());
         verify(catalogRepository, never()).insertRecording(any());
+        // 复用既有 Recording 时不追加占位发行，避免把本次候选的专辑名挂到别人的录音上
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
         verify(recognitionRepository).linkCandidateRecording(CANDIDATE_ID, RECORDING_ID);
     }
 
@@ -156,6 +233,8 @@ class RecognitionConfirmServiceTest {
         assertEquals(first.recordingId(), second.recordingId());
         verify(catalogRepository, never()).insertWork(any());
         verify(catalogRepository, never()).insertRecording(any());
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
         verify(catalogRepository, never()).findRecordingIdByExternalId(anyString(), anyString());
         verify(recognitionRepository, never()).linkCandidateRecording(anyString(), anyString());
     }
@@ -268,6 +347,8 @@ class RecognitionConfirmServiceTest {
     private void assertNoWrites() {
         verify(catalogRepository, never()).insertWork(any());
         verify(catalogRepository, never()).insertRecording(any());
+        verify(catalogRepository, never()).insertRelease(any());
+        verify(catalogRepository, never()).insertReleaseTrack(any());
         verify(catalogRepository, never()).insertExternalRef(any());
         verify(catalogRepository, never()).addToUserLibrary(any(), any(), any(), any());
         verify(eventWriter, never()).writeConfirmed(any(), any(), any(), any());
@@ -292,9 +373,14 @@ class RecognitionConfirmServiceTest {
     }
 
     private void givenCandidate(String recordingId, Map<String, String> externalIds) {
+        givenCandidate(recordingId, externalIds, "叶惠美", null);
+    }
+
+    private void givenCandidate(String recordingId, Map<String, String> externalIds,
+                                String album, LocalDate releaseHint) {
         when(recognitionRepository.findCandidateForUpdate(CANDIDATE_ID, TASK_ID))
                 .thenReturn(Optional.of(new RecognitionCandidateRecord(CANDIDATE_ID, TASK_ID, 0,
-                        "晴天", List.of("周杰伦"), "叶惠美", 269_000, null, new BigDecimal("0.920"),
-                        externalIds, recordingId, NOW)));
+                        "晴天", List.of("周杰伦"), album, 269_000, releaseHint,
+                        new BigDecimal("0.920"), externalIds, recordingId, NOW)));
     }
 }

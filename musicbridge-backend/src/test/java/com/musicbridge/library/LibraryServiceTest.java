@@ -1,5 +1,6 @@
 package com.musicbridge.library;
 
+import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.web.InvalidRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -19,9 +21,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 曲库读取服务：分页边界、空库、外部标识补充与 userId 隔离传递。
+ * 曲库读取服务：分页边界、空库、外部标识补充、单条详情与 userId 隔离传递。
  */
 class LibraryServiceTest {
+
+    private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
 
     private LibraryRepository repository;
     private LibraryService service;
@@ -117,6 +121,36 @@ class LibraryServiceTest {
         assertNull(row.releaseTrackId());
         assertNull(row.releaseId());
         assertTrue(row.artists().contains("周杰伦"));
+    }
+
+    @Test
+    void detailReturnsRowWithExternalIds() {
+        LibraryRecordingRow row = row(RECORDING_ID);
+        when(repository.findDetail("user-a", RECORDING_ID)).thenReturn(Optional.of(row));
+        when(repository.findExternalIds(List.of(RECORDING_ID)))
+                .thenReturn(Map.of(RECORDING_ID, Map.of("ISRC", "isrc-1")));
+
+        LibraryEntry entry = service.detail("user-a", RECORDING_ID);
+
+        assertEquals(RECORDING_ID, entry.row().recordingId());
+        assertEquals(Map.of("ISRC", "isrc-1"), entry.externalIds());
+        assertNull(entry.row().releaseId());
+    }
+
+    @Test
+    void detailMissingOrOtherUsersRecordingIs404() {
+        when(repository.findDetail("user-b", RECORDING_ID)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> service.detail("user-b", RECORDING_ID));
+        verify(repository).findDetail("user-b", RECORDING_ID);
+    }
+
+    @Test
+    void detailRejectsMalformedRecordingIdBeforeQuery() {
+        assertThrows(InvalidRequestException.class, () -> service.detail("user-a", "rec-1"));
+        assertThrows(InvalidRequestException.class, () -> service.detail("user-a", null));
+        verify(repository, never()).findDetail(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString());
     }
 
     private LibraryRecordingRow row(String recordingId) {

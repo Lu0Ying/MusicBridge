@@ -1,10 +1,12 @@
 package com.musicbridge.library;
 
+import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.web.InvalidRequestException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 曲库读取：只返回认证用户自己的 user_library，按入库时间倒序分页。
@@ -15,6 +17,8 @@ public class LibraryService {
     static final int DEFAULT_SIZE = 20;
     static final int MAX_SIZE = 100;
     private static final long MAX_OFFSET = 10_000_000L;
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private final LibraryRepository repository;
 
@@ -48,5 +52,20 @@ public class LibraryService {
                 .toList();
         int totalPages = total == 0 ? 0 : (int) ((total + resolvedSize - 1) / resolvedSize);
         return new LibraryPage(items, resolvedPage, resolvedSize, total, totalPages);
+    }
+
+    /**
+     * 单条详情：只查认证用户自己的曲库。
+     * <p>不存在、不属于该用户、Recording 已被删除统一 404，避免泄露资源是否存在；
+     * Release/ReleaseTrack 按实际关联返回，缺失即 null，不补造。</p>
+     */
+    public LibraryEntry detail(String userId, String recordingId) {
+        if (recordingId == null || !UUID_PATTERN.matcher(recordingId).matches()) {
+            throw new InvalidRequestException("recordingId 格式非法");
+        }
+        LibraryRecordingRow row = repository.findDetail(userId, recordingId)
+                .orElseThrow(() -> new ResourceNotFoundException("曲目不存在"));
+        Map<String, Map<String, String>> externalIds = repository.findExternalIds(List.of(recordingId));
+        return new LibraryEntry(row, externalIds.getOrDefault(recordingId, Map.of()));
     }
 }

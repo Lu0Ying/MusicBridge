@@ -17,6 +17,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,6 +132,85 @@ class MySqlMigrationTest {
                     "SELECT id_value FROM external_ref WHERE id = 'ref-1'"));
             assertEquals(0, countRows(connection, "user_session"), "新表应为空，不影响旧数据");
             assertTrue(tableExists(connection, "user_session"), "升级后必须新增会话表");
+        }
+    }
+
+    /**
+     * Phase 2.1 V7：已有库（V1–V5 + 业务数据，等价于当前开发库状态）升级到最新版本。
+     * <p>核对历史行数不变、历史发行不被误标为占位、历史 external_ref 不补造来源与许可。</p>
+     */
+    @Test
+    void upgradeFromExistingDatabaseAddsPlaceholderFlagAndTraceColumnsWithoutRewritingData() throws Exception {
+        String url = requireEnv("MYSQL_TEST_URL");
+        String user = requireEnv("MYSQL_TEST_USER");
+        String password = System.getenv().getOrDefault("MYSQL_TEST_PASSWORD", "");
+
+        Flyway baseline = Flyway.configure()
+                .dataSource(url, user, password)
+                .locations("classpath:db/migration")
+                .cleanDisabled(false)
+                .target("5")
+                .load();
+        baseline.clean();
+        assertEquals(5, baseline.migrate().migrationsExecuted, "基线应只执行 V1–V5");
+
+        List<String> tables = List.of("work", "recording", "`release`", "release_track",
+                "external_ref", "user_library");
+        Map<String, Long> before = new LinkedHashMap<>();
+        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+            insertLibrarySample(connection);
+            insert(connection, "INSERT INTO `release` "
+                            + "(id, title, release_date, source_provider, source_record_id, retrieved_at) "
+                            + "VALUES ('rel-old', '旧发行', '2001-01-01', 'MOCK', 'mock-release', NOW(3))");
+            insert(connection, "INSERT INTO release_track "
+                    + "(id, release_id, recording_id, disc_number, track_number, position) "
+                    + "VALUES ('track-old', 'rel-old', 'rec-a', 1, 1, 0)");
+            insert(connection, "INSERT INTO external_ref "
+                            + "(id, entity_type, entity_id, id_type, id_value, source_provider) "
+                            + "VALUES ('ref-old', 'RECORDING', 'rec-a', 'ISRC', 'OLD-ISRC-1', 'MOCK')");
+            insert(connection, "INSERT INTO user_library (id, user_id, recording_id) "
+                    + "VALUES ('lib-old', 'user-1', 'rec-a')");
+            for (String table : tables) {
+                before.put(table, countRows(connection, table));
+            }
+            assertEquals(0, columnCount(connection, "release", "is_local_placeholder"),
+                    "V6 阶段不应存在占位标记列");
+            assertEquals(0, columnCount(connection, "external_ref", "source_record_id"),
+                    "V6 阶段不应存在留痕列");
+        }
+
+        Flyway upgrade = Flyway.configure()
+                .dataSource(url, user, password)
+                .locations("classpath:db/migration")
+                .cleanDisabled(false)
+                .load();
+        MigrateResult upgradeResult = upgrade.migrate();
+        assertTrue(upgradeResult.migrationsExecuted >= 2, "应至少执行 V6 与 V7 升级");
+
+        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+            for (String table : tables) {
+                assertEquals(before.get(table), countRows(connection, table),
+                        "升级后行数变化: " + table);
+            }
+            assertEquals("0", queryString(connection,
+                    "SELECT is_local_placeholder FROM `release` WHERE id = 'rel-old'"),
+                    "历史发行必须保持默认的非占位标记");
+            assertNull(queryString(connection,
+                    "SELECT source_record_id FROM external_ref WHERE id = 'ref-old'"),
+                    "历史 external_ref 不得补造来源记录");
+            assertNull(queryString(connection,
+                    "SELECT source_license FROM external_ref WHERE id = 'ref-old'"),
+                    "历史 external_ref 不得补造许可");
+            assertNull(queryString(connection,
+                    "SELECT retrieved_at FROM external_ref WHERE id = 'ref-old'"),
+                    "历史 external_ref 不得补造抓取时间");
+
+            // 新增三列允许 NULL（历史行无法回溯真实来源），release 占位标记非空且有默认值
+            assertEquals("YES", columnAttribute(connection, "external_ref", "source_record_id", "is_nullable"));
+            assertEquals("YES", columnAttribute(connection, "external_ref", "source_license", "is_nullable"));
+            assertEquals("YES", columnAttribute(connection, "external_ref", "retrieved_at", "is_nullable"));
+            assertEquals("NO", columnAttribute(connection, "release", "is_local_placeholder", "is_nullable"));
+            assertEquals("0", columnAttribute(connection, "release", "is_local_placeholder", "column_default"));
         }
     }
 
@@ -388,6 +468,31 @@ class MySqlMigrationTest {
 
     private String columnCollation(Connection connection, String table, String column) throws SQLException {
         String sql = "SELECT collation_name FROM information_schema.columns "
+                + "WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private int columnCount(Connection connection, String table, String column) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM information_schema.columns "
+                + "WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    private String columnAttribute(Connection connection, String table, String column, String attribute)
+            throws SQLException {
+        String sql = "SELECT " + attribute + " FROM information_schema.columns "
                 + "WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, table);

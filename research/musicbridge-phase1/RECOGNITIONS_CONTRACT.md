@@ -190,10 +190,12 @@ curl -X POST http://127.0.0.1:18080/api/v1/recognitions \
 1. 任务归属校验（跨用户 404）；任务必须 `SUCCEEDED`，否则 409 `CONFLICT`。
 2. 任务来源 Provider 以 `mock-` 开头时一律 403 `MOCK_RESULT_NOT_CONFIRMABLE`，在任何写库动作之前拒绝（Phase 1.10）：Mock 结果只用于开发/演示，不得写入正式曲库；重复请求同样 403，且不产生 `Work`/`Recording`/`external_ref`/`user_library`/事件。
 3. 候选若已有 `recording_id`（外部 MBID/ISRC 命中既有 Recording），直接关联；否则创建 `Work` 占位（`is_local_placeholder=true`、`source_provider=LOCAL`）+ `Recording`，再关联。
-4. 两端都有外部 MBID 时**不自动合并**，按报告 §9.2 留给后续"用户确认合并"能力，本端点只创建/关联，不合并。
-5. `addToLibrary=true` 时插入 `user_library(user_id, recording_id)`；唯一键冲突视为成功（幂等）。
-6. 写事件：`CONFIRMED`（`dedupe_key = "CONFIRMED:" + candidateId`）；`addToLibrary=true` 时再写 `ADDED_TO_LIBRARY`（`dedupe_key = "ADDED_TO_LIBRARY:" + userId + ":" + recordingId`）。
-7. 重复调用幂等：返回同一 `recordingId`，200，不重复写事件（靠 `dedupe_key` 唯一键）。
+4. Phase 2.1 起，**新建** Recording 且候选带 `album` 时追加 1 行 `release`（`is_local_placeholder=1`、`source_provider=LOCAL`、`source_record_id=`候选 ID、`release_date=`候选 `candidateReleaseHint`、`status/country/medium_format/mb_release_id` 保持 `NULL`）+ 1 行 `release_track`（disc 1 / track 1 / position 0，`duration_ms` 取候选时长）。占位发行与外部已核实的正式发行只靠 `is_local_placeholder` 区分；候选无专辑或专辑为空白时不建发行，读取返回 `release: null`。
+5. 复用既有 Recording 的分支不追加占位发行，避免把当前候选的专辑名挂到别的来源已建立的录音上；重复确认不重复写 `release`/`release_track`。
+6. 两端都有外部 MBID 时**不自动合并**，按报告 §9.2 留给后续"用户确认合并"能力，本端点只创建/关联，不合并。
+7. `addToLibrary=true` 时插入 `user_library(user_id, recording_id)`；唯一键冲突视为成功（幂等）。
+8. 写事件：`CONFIRMED`（`dedupe_key = "CONFIRMED:" + candidateId`）；`addToLibrary=true` 时再写 `ADDED_TO_LIBRARY`（`dedupe_key = "ADDED_TO_LIBRARY:" + userId + ":" + recordingId`）。
+9. 重复调用幂等：返回同一 `recordingId`，200，不重复写事件（靠 `dedupe_key` 唯一键）。
 
 ### 4.3 响应
 
@@ -549,3 +551,17 @@ Authorization: Bearer <token>
 3. 空曲库返回空分页结果；
 4. 两个用户之间数据严格隔离（跨用户不可见，userId 只来自认证上下文）；
 5. 自动化测试 + 真实 MySQL 集成测试通过。
+
+### 17.5 单条详情（Phase 2.1 新增）
+
+```http
+GET /api/v1/library/recordings/{recordingId}
+Authorization: Bearer <token>
+```
+
+- 响应体与 17.2 的单个 item 完全一致（复用 `LibraryRecordingItem`），不新增字段、不拍平四层。
+- `userId` 只取自认证上下文；请求参数中的任何用户标识一律忽略。
+- 不属于当前用户、Recording 不存在、已删除：统一 `404 NOT_FOUND`（不区分，避免泄露资源是否存在）。
+- `recordingId` 非 UUID：`400 VALIDATION_FAILED`（与 `/recognitions/{id}` 一致，查询前拦截）。
+- `releaseTrack`/`release` 按实际关联返回，缺失为 `null`，**不补造**；`externalIds` 无记录时为空对象。
+- 认证缺失/无效：`401`。

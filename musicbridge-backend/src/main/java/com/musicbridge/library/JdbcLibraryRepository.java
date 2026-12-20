@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 曲库只读 JDBC 实现。
@@ -24,23 +25,27 @@ import java.util.Map;
 @Repository
 public class JdbcLibraryRepository implements LibraryRepository {
 
-    private static final String PAGE_SQL = "SELECT ul.added_at AS added_at, ul.favorite AS favorite, "
-            + "ul.source AS source, r.id AS recording_id, r.title AS recording_title, "
-            + "r.artist_credits AS artist_credits, r.duration_ms AS recording_duration_ms, "
-            + "r.version_type AS version_type, w.id AS work_id, w.title AS work_title, "
-            + "w.language AS work_language, w.is_local_placeholder AS work_local_placeholder, "
+    private static final String SELECT_COLUMNS = "SELECT ul.added_at AS added_at, "
+            + "ul.favorite AS favorite, ul.source AS source, r.id AS recording_id, "
+            + "r.title AS recording_title, r.artist_credits AS artist_credits, "
+            + "r.duration_ms AS recording_duration_ms, r.version_type AS version_type, "
+            + "w.id AS work_id, w.title AS work_title, w.language AS work_language, "
+            + "w.is_local_placeholder AS work_local_placeholder, "
             + "rt.id AS release_track_id, rt.disc_number AS disc_number, rt.track_number AS track_number, "
             + "rt.position AS track_position, rt.duration_ms AS track_duration_ms, "
             + "rel.id AS release_id, rel.title AS release_title, rel.release_date AS release_date, "
-            + "rel.country AS release_country, rel.status AS release_status, rel.medium_format AS medium_format "
-            + "FROM user_library ul "
+            + "rel.country AS release_country, rel.status AS release_status, rel.medium_format AS medium_format ";
+    private static final String FROM_CLAUSE = "FROM user_library ul "
             + "JOIN recording r ON r.id = ul.recording_id "
             + "JOIN work w ON w.id = r.work_id "
             + "LEFT JOIN release_track rt ON rt.id = ("
             + "  SELECT rt2.id FROM release_track rt2 WHERE rt2.recording_id = r.id "
             + "  ORDER BY rt2.disc_number ASC, rt2.track_number ASC, rt2.id ASC LIMIT 1) "
-            + "LEFT JOIN `release` rel ON rel.id = rt.release_id "
+            + "LEFT JOIN `release` rel ON rel.id = rt.release_id ";
+    private static final String PAGE_SQL = SELECT_COLUMNS + FROM_CLAUSE
             + "WHERE ul.user_id = ? ORDER BY ul.added_at DESC, ul.id DESC LIMIT ? OFFSET ?";
+    private static final String DETAIL_SQL = SELECT_COLUMNS + FROM_CLAUSE
+            + "WHERE ul.user_id = ? AND ul.recording_id = ?";
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -53,6 +58,11 @@ public class JdbcLibraryRepository implements LibraryRepository {
     @Override
     public List<LibraryRecordingRow> findPage(String userId, int offset, int limit) {
         return jdbcTemplate.query(PAGE_SQL, ROW_MAPPER, userId, limit, offset);
+    }
+
+    @Override
+    public Optional<LibraryRecordingRow> findDetail(String userId, String recordingId) {
+        return jdbcTemplate.query(DETAIL_SQL, ROW_MAPPER, userId, recordingId).stream().findFirst();
     }
 
     @Override

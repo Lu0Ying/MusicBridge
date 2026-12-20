@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -34,5 +35,15 @@ public class LibraryController {
             @RequestParam(defaultValue = "20") Integer size) {
         LibraryPage libraryPage = service.page(authContext.userId(), page, size);
         return LibraryRecordingsResponse.from(libraryPage);
+    }
+
+    @GetMapping("/recordings/{recordingId}")
+    @Operation(summary = "读取当前用户曲库中单条 Recording 的完整关联",
+            description = "只返回认证用户自己的曲目；不存在或不属于该用户统一 404；"
+                    + "无关联发行时 releaseTrack/release 为 null")
+    public LibraryRecordingItem recordingDetail(
+            @RequestAttribute(AuthContext.REQUEST_ATTRIBUTE) AuthContext authContext,
+            @PathVariable String recordingId) {
+        return LibraryRecordingItem.from(service.detail(authContext.userId(), recordingId));
     }
 }

@@ -8,6 +8,7 @@ import com.musicbridge.library.LibraryPage;
 import com.musicbridge.library.LibraryRecordingRow;
 import com.musicbridge.library.LibraryService;
 import com.musicbridge.security.AuthFilter;
+import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.SecurityProperties;
 import com.musicbridge.security.SessionRecord;
 import com.musicbridge.security.SessionRepository;
@@ -42,11 +43,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * `/library/recordings` 接口层：认证、空分页、四层结构、可空关联与分页校验。
+ * `/library/recordings` 接口层：认证、空分页、四层结构、可空关联、分页校验与单条详情。
  */
 class LibraryApiTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
+    private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
 
     private LibraryService service;
     private MockMvc mockMvc;
@@ -141,6 +143,76 @@ class LibraryApiTest {
     void nonNumericPageReturns400() throws Exception {
         mockMvc.perform(get("/api/v1/library/recordings")
                         .param("page", "abc")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void detailRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void detailReturnsFullStructureWithNullableLayers() throws Exception {
+        when(service.detail("local-user", RECORDING_ID))
+                .thenReturn(new LibraryEntry(row(true), Map.of("MBID", "mb-1")));
+
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recording.recordingId").value("rec-1"))
+                .andExpect(jsonPath("$.recording.artists[0]").value("周杰伦"))
+                .andExpect(jsonPath("$.recording.durationMs").value(269_000))
+                .andExpect(jsonPath("$.recording.externalIds.MBID").value("mb-1"))
+                .andExpect(jsonPath("$.work.localPlaceholder").value(true))
+                .andExpect(jsonPath("$.releaseTrack.releaseTrackId").value("track-1"))
+                .andExpect(jsonPath("$.release.title").value("叶惠美"))
+                .andExpect(jsonPath("$.release.releaseDate").value("2003-07-31"));
+    }
+
+    @Test
+    void detailWithoutReleaseReturnsNullLayers() throws Exception {
+        when(service.detail("local-user", RECORDING_ID))
+                .thenReturn(new LibraryEntry(row(false), Map.of()));
+
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.releaseTrack").value(nullValue()))
+                .andExpect(jsonPath("$.release").value(nullValue()));
+    }
+
+    @Test
+    void detailOfOtherUsersOrMissingRecordingReturns404() throws Exception {
+        when(service.detail(eq("local-user"), eq(RECORDING_ID)))
+                .thenThrow(new ResourceNotFoundException("曲目不存在"));
+
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void detailUserIdOnlyComesFromAuthentication() throws Exception {
+        when(service.detail(any(), any())).thenReturn(new LibraryEntry(row(false), Map.of()));
+
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID)
+                        .param("userId", "attacker")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+
+        verify(service).detail("local-user", RECORDING_ID);
+    }
+
+    @Test
+    void detailWithMalformedIdReturns400() throws Exception {
+        when(service.detail(eq("local-user"), eq("not-a-uuid")))
+                .thenThrow(new InvalidRequestException("recordingId 格式非法"));
+
+        mockMvc.perform(get("/api/v1/library/recordings/not-a-uuid")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));

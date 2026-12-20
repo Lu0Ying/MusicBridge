@@ -1,6 +1,8 @@
 package com.musicbridge.recognition;
 
 import com.musicbridge.catalog.CatalogRecordingRecord;
+import com.musicbridge.catalog.CatalogReleaseRecord;
+import com.musicbridge.catalog.CatalogReleaseTrackRecord;
 import com.musicbridge.catalog.CatalogRepository;
 import com.musicbridge.catalog.CatalogWorkRecord;
 import com.musicbridge.catalog.ExternalRefRecord;
@@ -18,7 +20,8 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * 确认候选并落库：Work 占位 + Recording + external_ref + 可选 user_library。
+ * 确认候选并落库：Work 占位 + Recording + 本地占位 Release/ReleaseTrack（候选有专辑时）
+ * + external_ref + 可选 user_library。
  * <p>候选已关联 Recording 时直接复用；重复调用通过候选 `recording_id` 与事件 `dedupe_key` 保持幂等。</p>
  */
 @Service
@@ -81,9 +84,12 @@ public class RecognitionConfirmService {
 
         String recordingId = candidate.recordingId();
         if (recordingId == null) {
+            // 只有“本次新建 Recording”才落占位发行：复用既有 Recording 时不追加专辑，
+            // 避免把当前候选的专辑名挂到别的来源已经建立的录音上。
             recordingId = resolveExistingRecording(candidate).orElse(null);
             if (recordingId == null) {
                 recordingId = createRecording(task, candidate, now);
+                createPlaceholderRelease(candidate, recordingId, now);
             }
             recognitionRepository.linkCandidateRecording(candidate.id(), recordingId);
             writeExternalRefs(task, candidate, recordingId);
@@ -126,6 +132,26 @@ public class RecognitionConfirmService {
         return recordingId;
     }
 
+    /**
+     * 把候选专辑名落为“本地占位发行”，并建立 ReleaseTrack 关联。
+     * <p>只写候选实际给出的字段（专辑名、发行日期提示），并显式标记 {@code is_local_placeholder=1}，
+     * 读取方可据此区分“本地占位”与外部已核实的正式发行。候选没有专辑名时不建发行，
+     * 既避免造出空标题 Release，也不把识别候选包装成权威数据。</p>
+     * <p>幂等由调用方保证：仅在本次新建 Recording 的分支内调用，重复确认不会再次进入。</p>
+     */
+    private void createPlaceholderRelease(RecognitionCandidateRecord candidate, String recordingId, Instant now) {
+        String album = candidate.album();
+        if (album == null || album.isBlank()) {
+            return;
+        }
+        String releaseId = UUID.randomUUID().toString();
+        catalogRepository.insertRelease(new CatalogReleaseRecord(
+                releaseId, album.trim(), candidate.candidateReleaseHint(), null, null, null,
+                true, LOCAL_SOURCE, candidate.id(), now));
+        catalogRepository.insertReleaseTrack(new CatalogReleaseTrackRecord(
+                UUID.randomUUID().toString(), releaseId, recordingId, 1, 1, 0, candidate.durationMs()));
+    }
+
     private void writeExternalRefs(RecognitionTaskRecord task, RecognitionCandidateRecord candidate,
                                    String recordingId) {
         String sourceProvider = task.providerId() == null || task.providerId().isBlank()
@@ -135,9 +161,11 @@ public class RecognitionConfirmService {
                     || idValue.length() > MAX_ID_VALUE_LENGTH) {
                 return;
             }
+            // source_record_id 使用本地候选 ID（与 recording.source_record_id 口径一致），不是第三方 record id；
+            // 许可未知保持 null，不补造来源。
             catalogRepository.insertExternalRef(new ExternalRefRecord(
                     UUID.randomUUID().toString(), "RECORDING", recordingId, idType, idValue,
-                    sourceProvider, "MBID".equals(idType)));
+                    sourceProvider, "MBID".equals(idType), candidate.id(), null, candidate.createdAt()));
         });
     }
 

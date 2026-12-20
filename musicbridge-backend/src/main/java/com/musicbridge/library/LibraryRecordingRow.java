@@ -30,7 +30,8 @@ public record LibraryRecordingRow(
         LocalDate releaseDate,
         String releaseCountry,
         String releaseStatus,
-        String mediumFormat) {
+        String mediumFormat,
+        boolean releaseLocalPlaceholder) {
 
     public LibraryRecordingRow {
         artists = artists == null ? List.of() : List.copyOf(artists);

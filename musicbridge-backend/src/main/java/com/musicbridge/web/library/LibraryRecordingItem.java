@@ -30,7 +30,8 @@ public record LibraryRecordingItem(
                 row.trackPosition(), row.trackDurationMs());
         ReleaseView release = row.releaseId() == null ? null
                 : new ReleaseView(row.releaseId(), row.releaseTitle(), row.releaseDate(),
-                row.releaseCountry(), row.releaseStatus(), row.mediumFormat());
+                row.releaseCountry(), row.releaseStatus(), row.mediumFormat(),
+                row.releaseLocalPlaceholder());
         return new LibraryRecordingItem(row.addedAt(), row.favorite(), row.source(),
                 recording, work, releaseTrack, release);
     }

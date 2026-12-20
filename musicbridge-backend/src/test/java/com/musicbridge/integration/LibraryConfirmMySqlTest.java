@@ -36,10 +36,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 确认写入 + 曲库读取的真实 MySQL 往返测试：四层写入（含本地占位发行）、事件幂等、
@@ -52,6 +54,7 @@ class LibraryConfirmMySqlTest {
     private static final String TASK_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     private static final String CANDIDATE_ID = "11111111-1111-4111-8111-111111111111";
     private static final String MISSING_RECORDING_ID = "33333333-3333-4333-8333-333333333333";
+    private static final String NON_PLACEHOLDER_RECORDING_ID = "44444444-4444-4444-8444-444444444444";
 
     private static JdbcTemplate jdbcTemplate;
     private static JdbcRecognitionRepository recognitionRepository;
@@ -186,7 +189,9 @@ class LibraryConfirmMySqlTest {
         assertEquals(Map.of("MBID", "mb-1", "ISRC", "isrc-1"), page.items().get(0).externalIds());
         assertEquals("叶惠美", page.items().get(0).row().releaseTitle());
         assertEquals(LocalDate.parse("2003-07-31"), page.items().get(0).row().releaseDate());
+        assertTrue(page.items().get(0).row().releaseLocalPlaceholder());
         assertNotNull(page.items().get(0).row().releaseTrackId());
+        assertTrue(libraryService.detail("user-1", result.recordingId()).row().releaseLocalPlaceholder());
 
         // 同一 Recording 再多一条发行时，读取仍按 disc/track/id 取确定的第一条（占位发行是 disc 1）
         jdbcTemplate.update("INSERT INTO `release` (id, title, release_date, source_provider, "
@@ -279,6 +284,25 @@ class LibraryConfirmMySqlTest {
         assertEquals("rec-b", pageB.items().get(0).row().recordingId());
         assertNotEquals(pageA.items().get(0).row().recordingId(),
                 pageB.items().get(0).row().recordingId());
+    }
+
+    @Test
+    void nonPlaceholderReleaseIsReportedAsFalse() {
+        givenLibraryEntry("user-a", NON_PLACEHOLDER_RECORDING_ID, "work-a", "A 的歌");
+        // 历史/正式发行：V7 默认值为 0，读取必须表现为 false，不能与占位发行混淆
+        jdbcTemplate.update("INSERT INTO `release` (id, title, release_date, source_provider, "
+                + "source_record_id, retrieved_at) VALUES ('rel-official', '正式发行', '2001-01-01', "
+                + "'MUSICBRAINZ', 'rel-official', NOW(3))");
+        jdbcTemplate.update("INSERT INTO release_track (id, release_id, recording_id, disc_number, "
+                        + "track_number, position, duration_ms) VALUES ('track-official', 'rel-official', ?, "
+                        + "1, 1, 0, 216000)", NON_PLACEHOLDER_RECORDING_ID);
+
+        LibraryEntry entry = libraryService.page("user-a", 0, 20).items().get(0);
+
+        assertEquals("rel-official", entry.row().releaseId());
+        assertFalse(entry.row().releaseLocalPlaceholder());
+        assertFalse(libraryService.detail("user-a", NON_PLACEHOLDER_RECORDING_ID)
+                .row().releaseLocalPlaceholder());
     }
 
     @Test

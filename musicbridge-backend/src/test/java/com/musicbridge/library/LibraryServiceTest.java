@@ -158,6 +158,6 @@ class LibraryServiceTest {
                 recordingId, "晴天", List.of("周杰伦"), 269_000, "ORIGINAL",
                 "work-1", "晴天", null, true,
                 null, null, null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, false);
     }
 }

@@ -34,7 +34,9 @@ public class JdbcLibraryRepository implements LibraryRepository {
             + "rt.id AS release_track_id, rt.disc_number AS disc_number, rt.track_number AS track_number, "
             + "rt.position AS track_position, rt.duration_ms AS track_duration_ms, "
             + "rel.id AS release_id, rel.title AS release_title, rel.release_date AS release_date, "
-            + "rel.country AS release_country, rel.status AS release_status, rel.medium_format AS medium_format ";
+            + "rel.country AS release_country, rel.status AS release_status, "
+            + "rel.medium_format AS medium_format, "
+            + "rel.is_local_placeholder AS release_local_placeholder ";
     private static final String FROM_CLAUSE = "FROM user_library ul "
             + "JOIN recording r ON r.id = ul.recording_id "
             + "JOIN work w ON w.id = r.work_id "
@@ -112,7 +114,8 @@ public class JdbcLibraryRepository implements LibraryRepository {
             toLocalDate(rs.getDate("release_date")),
             rs.getString("release_country"),
             rs.getString("release_status"),
-            rs.getString("medium_format"));
+            rs.getString("medium_format"),
+            rs.getBoolean("release_local_placeholder"));
 
     private List<String> readStringList(String json) {
         if (json == null || json.isBlank()) {

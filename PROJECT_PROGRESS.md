@@ -8,7 +8,7 @@
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 验收结果 | **61 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-02 已于 Phase 1.3 批次二按五条实测通过 |
-| 自动化测试 | **269 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 269, Failures: 0, Errors: 0, Skipped: 0 |
+| 自动化测试 | **271 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 271, Failures: 0, Errors: 0, Skipped: 0 |
 | Git 基线 | **`4b7c42e`** | 上一批契约文档冻结（音乐库只读端点最小契约）；本批实现与文档提交见最新 `git log` |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
 | 远端 | `git@github.com:Lu0Ying/MusicBridge.git` | 已推送，`origin/master` 与本地 `master` 一致（0 领先 / 0 落后） |
@@ -124,9 +124,9 @@
 - **V7 迁移**（`V7__release_placeholder_and_external_ref_trace.sql`）：`release.is_local_placeholder TINYINT(1) NOT NULL DEFAULT 0`；`external_ref` 补 `source_record_id VARCHAR(255) NULL`、`source_license VARCHAR(64) NULL`、`retrieved_at DATETIME(3) NULL`。三列留 NULL 而非 `NOT NULL` 是刻意差异：历史行无法回溯真实来源，补造即为伪造；新写入由代码填值。
 - **确认入库修复**：候选携带 `album` 时，新建 Recording 后同时写 1 行 `release`（`is_local_placeholder=1`、`source_provider='LOCAL'`、`source_record_id=`候选 ID、`release_date=`候选发行日期提示、`status/country/medium_format/mb_release_id` 保持 NULL）与 1 行 `release_track`（disc 1 / track 1 / position 0）；无专辑或专辑为空白时不建发行，接口返回 `release: null`。占位发行与外部已核实的正式发行靠 `is_local_placeholder` 显式区分。
 - **幂等**：占位发行只在该次调用“新建 Recording”的分支内写入；重复确认（候选已关联 `recordingId`）与复用既有 Recording 均不写 `release`/`release_track`。3 次重复确认后 `work/recording/release/release_track/user_library` 均为 1 行，`recordingId` 与 `confirmedAt` 不变。
-- **详情接口**：`GET /api/v1/library/recordings/{recordingId}`，响应复用 `LibraryRecordingItem`（`recording`/`work`/`releaseTrack`/`release`）。`userId` 只取认证上下文；不属于当前用户、不存在、格式非法分别返回 404 `NOT_FOUND` 与 400 `VALIDATION_FAILED`；无关联发行时 `releaseTrack`/`release` 为 `null`，不补造。
+- **详情接口**：`GET /api/v1/library/recordings/{recordingId}`，响应复用 `LibraryRecordingItem`（`recording`/`work`/`releaseTrack`/`release`）。`userId` 只取认证上下文；不属于当前用户、不存在、格式非法分别返回 404 `NOT_FOUND` 与 400 `VALIDATION_FAILED`；无关联发行时 `releaseTrack`/`release` 为 `null`，不补造。`release.isLocalPlaceholder` 暴露占位标记（`release` 为 `null` 时不出现），桌面端据此区分占位资料。
 - **Mock 防护不变**：`mock-*` 任务确认仍 403 `MOCK_RESULT_NOT_CONFIRMABLE`，且拒绝时 `release`/`release_track` 也零写入（集成测试逐表核对）。
-- **测试**：254 → **269**（+15）——确认服务 +3（占位发行字段、无专辑、空白专辑）、详情服务 +3、详情接口 +6、MySQL 集成 +2（占位发行四层往返与幂等、无专辑可入库且详情允许 null）、迁移 +1（V6 已有数据升级到 V7 不掉行、不误标、不补造）。正向确认路径的 Provider 标识为 `audd` 字符串测试替身，**不是真实 Provider 验证**。
+- **测试**：254 → **271**（+17）——确认服务 +3（占位发行字段、无专辑、空白专辑）、详情服务 +3、详情接口 +7（含 `isLocalPlaceholder` 的 true/false/缺失）、MySQL 集成 +3（占位发行四层往返与幂等、无专辑可入库且详情允许 null、非占位发行读为 false）、迁移 +1（已有数据升级到 V7 不掉行、不误标、不补造）。正向确认路径的 Provider 标识为 `audd` 字符串测试替身，**不是真实 Provider 验证**。
 
 
 

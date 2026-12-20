@@ -538,6 +538,7 @@ Authorization: Bearer <token>
 - 关联按数据实际存在返回：`recording → release_track → release` 任一环缺失时对应字段为 `null`，**不得为凑齐四层伪造关联**。
 - 同一 Recording 关联多条 `release_track` 时，按 `disc_number, track_number, id` 升序取第一条并返回其所属 `release`；契约保证结果确定，不返回多条。
 - `externalIds` 来自 `external_ref`（`entity_type='RECORDING'`），键为 `id_type`；无记录时为空对象。
+- `release.isLocalPlaceholder` 来自 `release.is_local_placeholder`：`true` 表示本地占位发行（仅由识别候选专辑名推导，未经外部核实），`false` 表示非占位；`release` 为 `null` 时该字段不出现。
 
 ### 17.3 OpenAPI
 
@@ -563,5 +564,5 @@ Authorization: Bearer <token>
 - `userId` 只取自认证上下文；请求参数中的任何用户标识一律忽略。
 - 不属于当前用户、Recording 不存在、已删除：统一 `404 NOT_FOUND`（不区分，避免泄露资源是否存在）。
 - `recordingId` 非 UUID：`400 VALIDATION_FAILED`（与 `/recognitions/{id}` 一致，查询前拦截）。
-- `releaseTrack`/`release` 按实际关联返回，缺失为 `null`，**不补造**；`externalIds` 无记录时为空对象。
+- `releaseTrack`/`release` 按实际关联返回，缺失为 `null`，**不补造**；`externalIds` 无记录时为空对象；`release.isLocalPlaceholder` 口径同 17.2。
 - 认证缺失/无效：`401`。

@@ -111,8 +111,10 @@ class LibraryApiTest {
                 .andExpect(jsonPath("$.items[0].work.localPlaceholder").value(true))
                 .andExpect(jsonPath("$.items[0].releaseTrack.releaseTrackId").value("track-1"))
                 .andExpect(jsonPath("$.items[0].release.releaseId").value("release-1"))
+                .andExpect(jsonPath("$.items[0].release.isLocalPlaceholder").value(true))
                 .andExpect(jsonPath("$.items[1].releaseTrack").value(nullValue()))
-                .andExpect(jsonPath("$.items[1].release").value(nullValue()));
+                .andExpect(jsonPath("$.items[1].release").value(nullValue()))
+                .andExpect(jsonPath("$.items[1].release.isLocalPlaceholder").doesNotExist());
     }
 
     @Test
@@ -169,7 +171,19 @@ class LibraryApiTest {
                 .andExpect(jsonPath("$.work.localPlaceholder").value(true))
                 .andExpect(jsonPath("$.releaseTrack.releaseTrackId").value("track-1"))
                 .andExpect(jsonPath("$.release.title").value("叶惠美"))
-                .andExpect(jsonPath("$.release.releaseDate").value("2003-07-31"));
+                .andExpect(jsonPath("$.release.releaseDate").value("2003-07-31"))
+                .andExpect(jsonPath("$.release.isLocalPlaceholder").value(true));
+    }
+
+    @Test
+    void detailReportsNonPlaceholderReleaseAsFalse() throws Exception {
+        when(service.detail("local-user", RECORDING_ID))
+                .thenReturn(new LibraryEntry(row(true, false), Map.of()));
+
+        mockMvc.perform(get("/api/v1/library/recordings/" + RECORDING_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.release.isLocalPlaceholder").value(false));
     }
 
     @Test
@@ -181,7 +195,8 @@ class LibraryApiTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.releaseTrack").value(nullValue()))
-                .andExpect(jsonPath("$.release").value(nullValue()));
+                .andExpect(jsonPath("$.release").value(nullValue()))
+                .andExpect(jsonPath("$.release.isLocalPlaceholder").doesNotExist());
     }
 
     @Test
@@ -219,6 +234,10 @@ class LibraryApiTest {
     }
 
     private LibraryRecordingRow row(boolean withRelease) {
+        return row(withRelease, true);
+    }
+
+    private LibraryRecordingRow row(boolean withRelease, boolean placeholder) {
         return new LibraryRecordingRow(NOW, false, "RECOGNITION", "rec-1", "晴天", List.of("周杰伦"),
                 269_000, "ORIGINAL", "work-1", "晴天", null, true,
                 withRelease ? "track-1" : null, withRelease ? 1 : null, withRelease ? 3 : null,
@@ -226,7 +245,7 @@ class LibraryApiTest {
                 withRelease ? "release-1" : null, withRelease ? "叶惠美" : null,
                 withRelease ? LocalDate.parse("2003-07-31") : null,
                 withRelease ? "TW" : null, withRelease ? "OFFICIAL" : null,
-                withRelease ? "CD" : null);
+                withRelease ? "CD" : null, withRelease && placeholder);
     }
 
     private static final class EmptySessionRepository implements SessionRepository {

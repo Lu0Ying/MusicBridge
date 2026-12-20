@@ -243,6 +243,7 @@ export interface LibraryRelease {
   country: string | null;
   status: string | null;
   mediumFormat: string | null;
+  isLocalPlaceholder: boolean;
 }
 
 export interface LibraryItem {
@@ -272,6 +273,15 @@ export interface LibraryOutcome {
   unauthorized: boolean;
 }
 
+export interface LibraryDetailOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  item: LibraryItem | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -297,6 +307,7 @@ export interface MusicBridgeApi {
     addToLibrary: boolean
   ) => Promise<RecognitionConfirmOutcome>;
   listLibrary: (page: number, size: number) => Promise<LibraryOutcome>;
+  getLibraryRecording: (recordingId: string) => Promise<LibraryDetailOutcome>;
   onStatus: (callback: (status: RuntimeStatus) => void) => () => void;
   onAuthStatus: (callback: (status: AuthPublicStatus) => void) => () => void;
   versions: {

@@ -5,7 +5,9 @@ import type {
   ClipRecord,
   ClipSelection,
   ConsentRecord,
+  LibraryItem,
   LibraryPage,
+  LibraryRelease,
   ProbeResult,
   RecognitionConfirmResult,
   RecognitionStatus,
@@ -72,6 +74,11 @@ function formatConfidence(value: number | null): string {
 function formatExternalIds(ids: Record<string, string>): string {
   const entries = Object.entries(ids);
   return entries.length === 0 ? '—' : entries.map(([key, value]) => `${key}=${value}`).join(' · ');
+}
+
+function formatAlbum(release: LibraryRelease | null): string {
+  const title = release?.title?.trim();
+  return title ? title : '未知专辑';
 }
 
 const STATE_LABEL: Record<RuntimeStatus['state'], string> = {
@@ -158,6 +165,10 @@ export default function App(): JSX.Element {
   const [libraryPage, setLibraryPage] = useState<LibraryPage | null>(null);
   const [libraryError, setLibraryError] = useState('');
   const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryDetailId, setLibraryDetailId] = useState<string | null>(null);
+  const [libraryDetail, setLibraryDetail] = useState<LibraryItem | null>(null);
+  const [libraryDetailLoading, setLibraryDetailLoading] = useState(false);
+  const [libraryDetailError, setLibraryDetailError] = useState('');
   const pollTokenRef = useRef(0);
   const restoredRecognitionRef = useRef(false);
   const libraryLoadedRef = useRef(false);
@@ -721,6 +732,40 @@ export default function App(): JSX.Element {
     }
   }
 
+  async function openLibraryDetail(recordingId: string): Promise<void> {
+    setLibraryDetailId(recordingId);
+    setLibraryDetail(null);
+    setLibraryDetailError('');
+    if (!canRefreshLibrary({ backendReady, authenticated }, false)) {
+      setLibraryDetailError('后端未连接或未登录：曲目详情加载已停用，请等待后端就绪后重试。');
+      return;
+    }
+    setLibraryDetailLoading(true);
+    try {
+      const outcome = await window.musicbridge.getLibraryRecording(recordingId);
+      if (outcome.unauthorized) {
+        setAuth(await window.musicbridge.getAuthStatus());
+      }
+      if (!outcome.ok || !outcome.item) {
+        setLibraryDetailError(
+          `详情加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+        );
+        return;
+      }
+      setLibraryDetail(outcome.item);
+    } catch (error) {
+      setLibraryDetailError(`详情加载异常：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLibraryDetailLoading(false);
+    }
+  }
+
+  function closeLibraryDetail(): void {
+    setLibraryDetailId(null);
+    setLibraryDetail(null);
+    setLibraryDetailError('');
+  }
+
   const health = status?.health ?? null;
   const ready = status?.ready ?? null;
   const state = status?.state ?? 'DOWN';
@@ -733,7 +778,7 @@ export default function App(): JSX.Element {
       <header className="masthead">
         <div>
           <h1>MusicBridge</h1>
-          <p className="subtitle">Phase 1.4 识曲闭环 · Electron + React + TypeScript</p>
+          <p className="subtitle">Phase 2.1 曲库专辑与详情 · Electron + React + TypeScript</p>
         </div>
         <div className={`state state-${state.toLowerCase()}`}>{STATE_LABEL[state]}</div>
       </header>
@@ -1427,66 +1472,40 @@ export default function App(): JSX.Element {
                 ) : (
                   <div className="library">
                     {libraryPage.items.map((item) => (
-                      <article className="library-item" key={item.recording.recordingId}>
+                      <article
+                        className="library-item library-card"
+                        key={item.recording.recordingId}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`查看 ${item.recording.title} 详情`}
+                        onClick={() => void openLibraryDetail(item.recording.recordingId)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            void openLibraryDetail(item.recording.recordingId);
+                          }
+                        }}
+                      >
                         <header className="library-head">
                           <span className="library-title">{item.recording.title}</span>
                           {item.favorite ? <span className="tag">收藏</span> : null}
                           <span className="tag">{item.source ?? '来源未知'}</span>
                         </header>
-                        <dl className="facts">
-                          <div>
-                            <dt>Recording</dt>
-                            <dd>
-                              {item.recording.recordingId} · {item.recording.versionType}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>艺人 / 时长</dt>
-                            <dd>
-                              {item.recording.artists.length > 0
-                                ? item.recording.artists.join(' / ')
-                                : '—'}{' '}
-                              · {formatDurationMs(item.recording.durationMs)}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>外部标识</dt>
-                            <dd>{formatExternalIds(item.recording.externalIds)}</dd>
-                          </div>
-                          <div>
-                            <dt>Work</dt>
-                            <dd>
-                              {item.work.title} · {item.work.language ?? '语言未知'}
-                              {item.work.localPlaceholder ? ' · 本地占位' : ''}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>ReleaseTrack</dt>
-                            <dd>
-                              {item.releaseTrack
-                                ? `Disc ${item.releaseTrack.discNumber} · Track ${item.releaseTrack.trackNumber} · 位置 ${item.releaseTrack.position} · ${formatDurationMs(
-                                    item.releaseTrack.durationMs
-                                  )}`
-                                : '无关联发行曲目（null）'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Release</dt>
-                            <dd>
-                              {item.release
-                                ? `${item.release.title} · ${item.release.releaseDate ?? '日期未知'} · ${
-                                    item.release.country ?? '地区未知'
-                                  } · ${item.release.status ?? '状态未知'} · ${
-                                    item.release.mediumFormat ?? '介质未知'
-                                  }`
-                                : '无关联发行（null）'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>加入时间</dt>
-                            <dd>{item.addedAt ? formatTime(item.addedAt) : '—'}</dd>
-                          </div>
-                        </dl>
+                        <p className="library-artists">
+                          艺人：
+                          {item.recording.artists.length > 0
+                            ? item.recording.artists.join(' / ')
+                            : '未知艺人'}
+                        </p>
+                        <p className="library-album">
+                          专辑：{formatAlbum(item.release)}
+                          {item.release?.isLocalPlaceholder ? (
+                            <span className="local-badge">本地占位</span>
+                          ) : null}
+                        </p>
+                        <p className="hint">
+                          加入时间：{item.addedAt ? formatTime(item.addedAt) : '—'} · 查看详情 ›
+                        </p>
                       </article>
                     ))}
                   </div>
@@ -1520,6 +1539,119 @@ export default function App(): JSX.Element {
           </>
         )}
       </section>
+
+      {libraryDetailId ? (
+        <div className="detail-overlay" role="presentation" onClick={closeLibraryDetail}>
+          <div
+            className="detail-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="曲目详情"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="detail-head">
+              <h3>曲目详情</h3>
+              <button type="button" className="detail-close" onClick={closeLibraryDetail}>
+                关闭
+              </button>
+            </header>
+            {!backendReady && libraryDetail ? (
+              <p className="failure">后端未连接：以下为断开前读取的详情，可能已过期。</p>
+            ) : null}
+            {libraryDetailLoading ? <p className="skipped">详情加载中…</p> : null}
+            {libraryDetailError ? <p className="failure">{libraryDetailError}</p> : null}
+            {libraryDetail ? (
+              <>
+                <p className="detail-album-line">
+                  专辑：<strong>{formatAlbum(libraryDetail.release)}</strong>
+                  {libraryDetail.release?.isLocalPlaceholder ? (
+                    <span className="local-badge">本地占位</span>
+                  ) : null}
+                </p>
+                {libraryDetail.release?.isLocalPlaceholder ? (
+                  <p className="hint">该专辑为本地占位发行，仅由识别候选推导，未经外部权威核实。</p>
+                ) : null}
+                <dl className="facts detail-facts">
+                  <div>
+                    <dt>Recording</dt>
+                    <dd>{libraryDetail.recording.title}</dd>
+                  </div>
+                  <div>
+                    <dt>Recording ID</dt>
+                    <dd>{libraryDetail.recording.recordingId}</dd>
+                  </div>
+                  <div>
+                    <dt>艺人</dt>
+                    <dd>
+                      {libraryDetail.recording.artists.length > 0
+                        ? libraryDetail.recording.artists.join(' / ')
+                        : '未知艺人'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>时长</dt>
+                    <dd>{formatDurationMs(libraryDetail.recording.durationMs)}</dd>
+                  </div>
+                  <div>
+                    <dt>版本类型</dt>
+                    <dd>{libraryDetail.recording.versionType || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>外部标识</dt>
+                    <dd>{formatExternalIds(libraryDetail.recording.externalIds)}</dd>
+                  </div>
+                  <div>
+                    <dt>Work</dt>
+                    <dd>
+                      {libraryDetail.work.title} · {libraryDetail.work.language ?? '语言未知'}
+                      {libraryDetail.work.localPlaceholder ? ' · 本地占位' : ''}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Work ID</dt>
+                    <dd>{libraryDetail.work.workId}</dd>
+                  </div>
+                  <div>
+                    <dt>ReleaseTrack</dt>
+                    <dd>
+                      {libraryDetail.releaseTrack
+                        ? `Disc ${libraryDetail.releaseTrack.discNumber} · Track ${libraryDetail.releaseTrack.trackNumber} · 位置 ${libraryDetail.releaseTrack.position} · ${formatDurationMs(
+                            libraryDetail.releaseTrack.durationMs
+                          )}`
+                        : '无关联发行曲目（null）'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Release</dt>
+                    <dd>
+                      {libraryDetail.release
+                        ? `${libraryDetail.release.title} · 发行日期 ${
+                            libraryDetail.release.releaseDate ?? '—'
+                          } · 地区 ${libraryDetail.release.country ?? '—'} · 状态 ${
+                            libraryDetail.release.status ?? '—'
+                          } · 介质 ${libraryDetail.release.mediumFormat ?? '—'}${
+                            libraryDetail.release.isLocalPlaceholder ? ' · 本地占位发行' : ''
+                          }`
+                        : '无关联发行（null）'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>加入时间</dt>
+                    <dd>{libraryDetail.addedAt ? formatTime(libraryDetail.addedAt) : '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>来源 / 收藏</dt>
+                    <dd>
+                      {libraryDetail.source ?? '来源未知'} ·{' '}
+                      {libraryDetail.favorite ? '已收藏' : '未收藏'}
+                    </dd>
+                  </div>
+                </dl>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <section>
         <h2>后端进程</h2>

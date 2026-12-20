@@ -26,6 +26,7 @@ const api = {
   confirmCandidate: (recognitionId: string, candidateId: string, addToLibrary: boolean) =>
     ipcRenderer.invoke('recognition:confirm', recognitionId, candidateId, addToLibrary),
   listLibrary: (page: number, size: number) => ipcRenderer.invoke('library:list', page, size),
+  getLibraryRecording: (recordingId: string) => ipcRenderer.invoke('library:get', recordingId),
   onStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('backend:status', listener);

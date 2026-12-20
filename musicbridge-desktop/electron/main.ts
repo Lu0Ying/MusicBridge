@@ -195,6 +195,12 @@ function registerIpc(
     }
     return recognitionRef.listLibrary(page, size);
   });
+  ipcMain.handle('library:get', (_event, recordingId: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return recognitionRef.getLibraryRecording(recordingId);
+  });
 }
 
 app.whenReady().then(() => {

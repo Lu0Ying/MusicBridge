@@ -125,6 +125,7 @@ export interface LibraryRelease {
   country: string | null;
   status: string | null;
   mediumFormat: string | null;
+  isLocalPlaceholder: boolean;
 }
 
 export interface LibraryItem {
@@ -150,6 +151,15 @@ export interface LibraryOutcome {
   statusCode: number | null;
   durationMs: number;
   page: LibraryPage | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface LibraryDetailOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  item: LibraryItem | null;
   error: RecognitionError | null;
   unauthorized: boolean;
 }
@@ -398,7 +408,8 @@ function parseLibraryItem(value: unknown): LibraryItem | null {
           releaseDate: optStr(release.releaseDate),
           country: optStr(release.country),
           status: optStr(release.status),
-          mediumFormat: optStr(release.mediumFormat)
+          mediumFormat: optStr(release.mediumFormat),
+          isLocalPlaceholder: bool(release.isLocalPlaceholder)
         }
       : null
   };
@@ -706,6 +717,56 @@ export class RecognitionClient {
     };
   }
 
+  async getLibraryRecording(recordingId: string): Promise<LibraryDetailOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(recordingId)) {
+      return this.libraryDetailFail(
+        { kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null,
+        Date.now() - startedAt
+      );
+    }
+    const sent = await this.send('GET', `${LIBRARY_PATH}/${recordingId}`);
+    if (sent.kind === 'no-token') {
+      return this.libraryDetailFail({ kind: 'UNAUTHENTICATED', message: '请先登录' }, 401, Date.now() - startedAt, true);
+    }
+    if (sent.kind === 'network') {
+      this.log(`曲目详情请求网络失败：${sent.error.kind} ${sent.error.message}`);
+      return this.libraryDetailFail(sent.error, null, sent.durationMs);
+    }
+    if (sent.statusCode === 401) {
+      return this.libraryDetailFail(
+        { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' },
+        401,
+        sent.durationMs,
+        true
+      );
+    }
+    const body = asRecord(parseJson(sent.text));
+    if (sent.statusCode !== 200) {
+      const error = describeHttpError(sent.statusCode, body, sent.retryAfterSeconds);
+      this.log(`曲目详情请求失败 HTTP ${sent.statusCode} code=${error.kind}`);
+      return this.libraryDetailFail(error, sent.statusCode, sent.durationMs);
+    }
+    const item = parseLibraryItem(body);
+    if (!item) {
+      return this.libraryDetailFail(
+        { kind: 'INVALID_RESPONSE', message: '曲目详情缺少必填的 recording/work 层' },
+        sent.statusCode,
+        sent.durationMs
+      );
+    }
+    this.log(`曲目详情查询 recordingId=${recordingId} release=${item.release ? 'present' : 'null'}`);
+    return {
+      ok: true,
+      statusCode: sent.statusCode,
+      durationMs: sent.durationMs,
+      item,
+      error: null,
+      unauthorized: false
+    };
+  }
+
   private async send(method: string, path: string, payload?: unknown): Promise<SendResult> {
     const token = this.auth.getAccessToken();
     if (!token) {
@@ -774,5 +835,14 @@ export class RecognitionClient {
     unauthorized = false
   ): LibraryOutcome {
     return { ok: false, statusCode, durationMs, page: null, error, unauthorized };
+  }
+
+  private libraryDetailFail(
+    error: RecognitionError,
+    statusCode: number | null,
+    durationMs: number,
+    unauthorized = false
+  ): LibraryDetailOutcome {
+    return { ok: false, statusCode, durationMs, item: null, error, unauthorized };
   }
 }

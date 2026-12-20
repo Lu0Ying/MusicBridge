@@ -420,3 +420,89 @@ footer p {
 .library-item .facts > div {
   grid-template-columns: 120px 1fr;
 }
+
+.library-card {
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.library-card:hover,
+.library-card:focus-visible {
+  border-color: #8a8a80;
+  background: #fafaf7;
+  outline: none;
+}
+
+.library-artists,
+.library-album {
+  margin: 6px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.library-card .hint {
+  margin-top: 6px;
+}
+
+.local-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: #fff;
+  background: #b45309;
+  border-radius: 2px;
+}
+
+.detail-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 16px;
+  overflow: auto;
+  background: rgba(20, 20, 18, 0.45);
+}
+
+.detail-panel {
+  width: 100%;
+  max-width: 760px;
+  padding: 20px 22px;
+  background: #fffdf8;
+  border: 1px solid #cfcfc9;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+.detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.detail-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.detail-close {
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.detail-album-line {
+  margin: 14px 0 6px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.detail-facts {
+  margin-top: 12px;
+}
+
+.detail-facts > div {
+  grid-template-columns: 120px 1fr;
+}

@@ -266,6 +266,31 @@ class AuddProviderRoutingTest {
                 "local/演示环境若保留 Mock，AudD 无匹配会静默回落到 Mock，污染真实联调证据");
     }
 
+    @Test
+    void auddNoMatchWithMockDisabledStaysNoMatchAndInventsNoCandidate() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        AuddRecognitionProvider noMatchAudd = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200, "{\"status\":\"success\",\"result\":null}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        // 只注册 AudD，等价于 Mock 被显式禁用
+        manager = buildManager(List.of(noMatchAudd));
+
+        ProviderException error = assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-no-match-only"), taskContext("task-11")));
+
+        assertEquals(ProviderErrorCode.NO_MATCH, error.errorCode(),
+                "无匹配必须保持 NO_MATCH，不能编造候选，也不能回落到不存在的 Mock");
+        assertEquals(1, uploads.get());
+        assertEquals(ProviderCallOutcome.NO_MATCH,
+                realCallLog(AuddRecognitionProvider.PROVIDER_ID).outcome());
+    }
+
     // ---------------------------------------------------------------- 测试辅助
 
     private AuddRecognitionProvider auddProvider() {

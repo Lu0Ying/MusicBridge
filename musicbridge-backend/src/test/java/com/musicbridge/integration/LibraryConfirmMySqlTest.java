@@ -9,6 +9,7 @@ import com.musicbridge.library.LibraryService;
 import com.musicbridge.provider.recognition.RecognitionInputType;
 import com.musicbridge.recognition.JdbcRecognitionRepository;
 import com.musicbridge.recognition.MusicEventWriter;
+import com.musicbridge.recognition.RecognitionApiException;
 import com.musicbridge.recognition.RecognitionCandidateRecord;
 import com.musicbridge.recognition.RecognitionConfirmCommand;
 import com.musicbridge.recognition.RecognitionConfirmResult;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 确认写入 + 曲库读取的真实 MySQL 往返测试：四层写入、事件幂等、两用户隔离、空库。
@@ -87,6 +89,35 @@ class LibraryConfirmMySqlTest {
         jdbcTemplate.update("DELETE FROM `release`");
         jdbcTemplate.update("DELETE FROM recording");
         jdbcTemplate.update("DELETE FROM work");
+    }
+
+    @Test
+    void mockProviderTaskIsRejectedAndWritesNoRowInAnyTable() {
+        // Provider 标识为 mock-*，用于验证服务端防护；本测试不涉及任何真实识别调用
+        givenSucceededTask("mock-recognition");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                    () -> confirmService.confirm("user-1", TASK_ID,
+                            new RecognitionConfirmCommand(CANDIDATE_ID, true)));
+            assertEquals(403, error.status().value());
+            assertEquals("MOCK_RESULT_NOT_CONFIRMABLE", error.code());
+        }
+
+        // 逐表核对：拒绝后不得新增任何曲库记录或确认类事件
+        assertEquals(0, count("work"));
+        assertEquals(0, count("recording"));
+        assertEquals(0, count("external_ref"));
+        assertEquals(0, count("user_library"));
+        assertEquals(0, count("music_event"));
+        assertEquals(0, eventCount("CONFIRMED"));
+        assertEquals(0, eventCount("ADDED_TO_LIBRARY"));
+        // 候选仍未被关联，任务状态保持 SUCCEEDED（拒绝不改变状态，重复请求依然被拒）
+        assertNull(jdbcTemplate.queryForObject(
+                "SELECT recording_id FROM recognition_candidate WHERE id = ?", String.class, CANDIDATE_ID));
+        assertEquals("SUCCEEDED", jdbcTemplate.queryForObject(
+                "SELECT status FROM recognition_task WHERE id = ?", String.class, TASK_ID));
+        assertEquals(0, libraryService.page("user-1", 0, 20).totalElements());
     }
 
     @Test
@@ -170,13 +201,19 @@ class LibraryConfirmMySqlTest {
     }
 
     private void givenSucceededTask() {
+        // Provider 标识只用字符串 "audd" 代表“非 Mock Provider 任务”，
+        // 本测试不发起任何真实识别请求（测试替身，不是真实 Provider 验证）。
+        givenSucceededTask("audd");
+    }
+
+    private void givenSucceededTask(String providerId) {
         recognitionRepository.insertTask(new RecognitionTaskRecord(TASK_ID, "user-1",
                 RecognitionInputType.AUDIO_FINGERPRINT, null, null, "f".repeat(64), "dedupe", null,
                 RecognitionTaskStatus.PENDING, null, 0, null, null, 0, 0, "trace",
                 NOW, null, null, NOW.plusSeconds(86_400)));
         recognitionRepository.markRunning(TASK_ID, NOW);
         recognitionRepository.markTerminal(TASK_ID, RecognitionTaskStatus.SUCCEEDED,
-                "mock-recognition", 1, null, null, 1, 0, NOW);
+                providerId, 1, null, null, 1, 0, NOW);
         recognitionRepository.insertCandidates(List.of(new RecognitionCandidateRecord(CANDIDATE_ID,
                 TASK_ID, 0, "晴天", List.of("周杰伦"), "叶惠美", 269_000, null,
                 new BigDecimal("0.920"), Map.of("MBID", "mb-1", "ISRC", "isrc-1"), null, NOW)));

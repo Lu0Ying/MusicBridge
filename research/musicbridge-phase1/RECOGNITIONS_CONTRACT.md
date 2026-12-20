@@ -188,11 +188,12 @@ curl -X POST http://127.0.0.1:18080/api/v1/recognitions \
 ### 4.2 语义
 
 1. 任务归属校验（跨用户 404）；任务必须 `SUCCEEDED`，否则 409 `CONFLICT`。
-2. 候选若已有 `recording_id`（外部 MBID/ISRC 命中既有 Recording），直接关联；否则创建 `Work` 占位（`is_local_placeholder=true`、`source_provider=LOCAL`）+ `Recording`，再关联。
-3. 两端都有外部 MBID 时**不自动合并**，按报告 §9.2 留给后续"用户确认合并"能力，本端点只创建/关联，不合并。
-4. `addToLibrary=true` 时插入 `user_library(user_id, recording_id)`；唯一键冲突视为成功（幂等）。
-5. 写事件：`CONFIRMED`（`dedupe_key = "CONFIRMED:" + candidateId`）；`addToLibrary=true` 时再写 `ADDED_TO_LIBRARY`（`dedupe_key = "ADDED_TO_LIBRARY:" + userId + ":" + recordingId`）。
-6. 重复调用幂等：返回同一 `recordingId`，200，不重复写事件（靠 `dedupe_key` 唯一键）。
+2. 任务来源 Provider 以 `mock-` 开头时一律 403 `MOCK_RESULT_NOT_CONFIRMABLE`，在任何写库动作之前拒绝（Phase 1.10）：Mock 结果只用于开发/演示，不得写入正式曲库；重复请求同样 403，且不产生 `Work`/`Recording`/`external_ref`/`user_library`/事件。
+3. 候选若已有 `recording_id`（外部 MBID/ISRC 命中既有 Recording），直接关联；否则创建 `Work` 占位（`is_local_placeholder=true`、`source_provider=LOCAL`）+ `Recording`，再关联。
+4. 两端都有外部 MBID 时**不自动合并**，按报告 §9.2 留给后续"用户确认合并"能力，本端点只创建/关联，不合并。
+5. `addToLibrary=true` 时插入 `user_library(user_id, recording_id)`；唯一键冲突视为成功（幂等）。
+6. 写事件：`CONFIRMED`（`dedupe_key = "CONFIRMED:" + candidateId`）；`addToLibrary=true` 时再写 `ADDED_TO_LIBRARY`（`dedupe_key = "ADDED_TO_LIBRARY:" + userId + ":" + recordingId`）。
+7. 重复调用幂等：返回同一 `recordingId`，200，不重复写事件（靠 `dedupe_key` 唯一键）。
 
 ### 4.3 响应
 
@@ -206,7 +207,7 @@ curl -X POST http://127.0.0.1:18080/api/v1/recognitions \
 }
 ```
 
-错误：400 `VALIDATION_FAILED` / 401 / 403 / 404 / 409 `CONFLICT`。
+错误：400 `VALIDATION_FAILED` / 401 / 403 `MOCK_RESULT_NOT_CONFIRMABLE` / 404 / 409 `CONFLICT`。
 
 ## 五、任务状态机
 
@@ -386,6 +387,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 | 400 | `VALIDATION_FAILED` | JSON 无法解析、字段类型错误、`recognitionId`/`candidateId` 非 UUID | 否 |
 | 401 | `UNAUTHENTICATED` | 缺失/无效 Bearer 令牌 | 否 |
 | 403 | `FORBIDDEN` | `consentId` 撤销/过期/scope 不符；`consentId` 与 `clip.consent_id` 不一致 | 否 |
+| 403 | `MOCK_RESULT_NOT_CONFIRMABLE` | 确认时任务来源 Provider 以 `mock-` 开头（Phase 1.10）；拒绝时无任何曲库写入与事件 | 否 |
 | 404 | `NOT_FOUND` | `clipId`/`consentId`/`recognitionId`/`candidateId` 不存在、跨用户、已过期、已清理 | 否 |
 | 409 | `CONFLICT` | 确认时任务不是 `SUCCEEDED` | 否 |
 | 429 | `QUEUE_FULL` | 识别队列已满 | 是（`Retry-After: 2`） |

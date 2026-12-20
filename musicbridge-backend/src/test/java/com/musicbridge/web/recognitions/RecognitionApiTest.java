@@ -3,10 +3,13 @@ package com.musicbridge.web.recognitions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.musicbridge.catalog.CatalogRepository;
+import com.musicbridge.recognition.MusicEventWriter;
 import com.musicbridge.recognition.RecognitionApiException;
 import com.musicbridge.recognition.RecognitionCandidateRecord;
 import com.musicbridge.recognition.RecognitionConfirmResult;
 import com.musicbridge.recognition.RecognitionConfirmService;
+import com.musicbridge.recognition.RecognitionRepository;
 import com.musicbridge.recognition.RecognitionSubmitResult;
 import com.musicbridge.recognition.RecognitionTaskRecord;
 import com.musicbridge.recognition.RecognitionTaskService;
@@ -41,6 +44,9 @@ import java.util.Optional;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -64,22 +70,29 @@ class RecognitionApiTest {
     private RecognitionConfirmService confirmService;
     private MockMvc mockMvc;
     private String token;
+    private ObjectMapper objectMapper;
+    private SessionService sessionService;
 
     @BeforeEach
     void setUp() {
-        ObjectMapper objectMapper = new ObjectMapper()
+        objectMapper = new ObjectMapper()
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         SecurityProperties properties = new SecurityProperties();
         properties.setLocalUserId("local-user");
         properties.setLocalUsername("local");
         properties.setLocalPassword("test-password");
-        SessionService sessionService = new SessionService(new EmptySessionRepository(), properties,
+        sessionService = new SessionService(new EmptySessionRepository(), properties,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         token = sessionService.login("local", "test-password").token();
         service = mock(RecognitionTaskService.class);
         confirmService = mock(RecognitionConfirmService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new RecognitionController(service, confirmService))
+        mockMvc = buildMockMvc(confirmService);
+    }
+
+    /** 允许替换确认服务实现，用于验证真实服务经 HTTP 层的响应 */
+    private MockMvc buildMockMvc(RecognitionConfirmService target) {
+        return MockMvcBuilders.standaloneSetup(new RecognitionController(service, target))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper),
                         new StringHttpMessageConverter(StandardCharsets.UTF_8))
@@ -275,6 +288,30 @@ class RecognitionApiTest {
     }
 
     @Test
+    void confirmMockProviderTaskReturns403AndWritesNothing() throws Exception {
+        // 真实 RecognitionConfirmService + 模拟仓储：证明经 HTTP 层同样被拒绝（不依赖桌面端）
+        RecognitionRepository confirmRepository = mock(RecognitionRepository.class);
+        CatalogRepository catalogRepository = mock(CatalogRepository.class);
+        MusicEventWriter eventWriter = mock(MusicEventWriter.class);
+        when(confirmRepository.findByIdAndUserId(TASK_ID, "local-user"))
+                .thenReturn(Optional.of(mockSucceededTask()));
+        RecognitionConfirmService realConfirmService = new RecognitionConfirmService(
+                confirmRepository, catalogRepository, eventWriter, Clock.fixed(NOW, ZoneOffset.UTC));
+        MockMvc mvc = buildMockMvc(realConfirmService);
+
+        mvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"candidateId\":\"" + CANDIDATE_ID + "\",\"addToLibrary\":true}"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER))
+                .andExpect(jsonPath("$.code").value("MOCK_RESULT_NOT_CONFIRMABLE"));
+
+        verify(confirmRepository, never()).findCandidateForUpdate(any(), any());
+        verifyNoInteractions(catalogRepository, eventWriter);
+    }
+
+    @Test
     void confirmMalformedCandidateIdReturns400() throws Exception {
         when(confirmService.confirm(eq("local-user"), eq(TASK_ID), any()))
                 .thenThrow(RecognitionApiException.validationFailed("candidateId 格式非法"));
@@ -285,6 +322,13 @@ class RecognitionApiTest {
                         .content("{\"candidateId\":\"bad\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    /** Mock Provider 的 SUCCEEDED 任务，用于验证确认接口的拒绝路径 */
+    private RecognitionTaskRecord mockSucceededTask() {
+        return new RecognitionTaskRecord(TASK_ID, "local-user", RecognitionInputType.AUDIO_FINGERPRINT,
+                null, null, "f".repeat(64), "dedupe", null, RecognitionTaskStatus.SUCCEEDED,
+                "mock-recognition", 1, null, null, 1, 0, "trace", NOW, NOW, NOW, NOW.plusSeconds(86_400));
     }
 
     private RecognitionTaskRecord task(RecognitionTaskStatus status) {

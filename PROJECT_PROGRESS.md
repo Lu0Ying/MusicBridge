@@ -1,14 +1,14 @@
 # MusicBridge 项目进度记录
 
 > 更新日期：2026-12-20
-> 当前阶段：Phase 1.9 AudD 真实联调准备已完成（Mock 隔离、密钥安全、预算与日志、7 类真实响应验证清单已核对；真实服务仍未调用、未注册、未付费）；Phase 0 验收 61/61 通过
+> 当前阶段：Phase 1.10 服务端 Mock 候选入库防护已完成（`mock-*` 任务确认一律 403 `MOCK_RESULT_NOT_CONFIRMABLE`，拒绝时零写入；真实 Provider 路径不受影响）；Phase 0 验收 61/61 通过
 
 ## 一、Phase 0 冻结状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 验收结果 | **61 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-02 已于 Phase 1.3 批次二按五条实测通过 |
-| 自动化测试 | **248 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 248, Failures: 0, Errors: 0, Skipped: 0 |
+| 自动化测试 | **254 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 254, Failures: 0, Errors: 0, Skipped: 0 |
 | Git 基线 | **`4b7c42e`** | 上一批契约文档冻结（音乐库只读端点最小契约）；本批实现与文档提交见最新 `git log` |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
 | 远端 | `git@github.com:Lu0Ying/MusicBridge.git` | 已推送，`origin/master` 与本地 `master` 一致（0 领先 / 0 落后） |
@@ -103,7 +103,19 @@
 - **预算与日志**：单任务 5 次调用 / 2 次切换 / 单 Provider 4 次尝试 / 429 仅额外 1 次 / 熔断 3 次 60 秒，均与配置绑定并有测试锁定；每次物理调用一行 `provider_call_log`（含重试），未知费用写 `NULL`，预算耗尽抛 `BUDGET_EXCEEDED` 且不再发起请求。
 - **7 类真实响应清单**：正常识别、无匹配、鉴权失败、额度不足、限流、网络超时、费用对账，逐项写明“需确认真实行为”，并区分官方文档 / 代码推断 / 真实请求验证三种来源；本次真实请求验证为 **0 次**。
 - **结论**：代码与配置层面已具备联调条件，前置条件是显式禁用 Mock、设 `AUDD` 启用与真实 Key、使用独立测试额度；真实响应形态、`error_code` 语义与 `0.005` 成本假设仍需授权后实测。
-- **遗留风险（本批未改代码）**：后端确认接口不校验 Provider 来源，联调环境若保留 Mock，Mock 任务可经 API 确认入库；生产环境因 Mock 无法启动而不受影响。
+- **遗留风险（已在 Phase 1.10 修复）**：后端确认接口当时不校验 Provider 来源，联调环境若保留 Mock，Mock 任务可经 API 确认入库；生产环境因 Mock 无法启动而不受影响。
+
+### Phase 1.10 服务端 Mock 候选入库防护
+
+目标：把“Mock 结果禁止入库”从桌面端 UI 限制下沉为服务端强制约束，使直接调用 API 也无法把 Mock 结果写入正式曲库。
+
+- **拦截位置**：`RecognitionConfirmService.confirm()` 在任务归属/过期/状态校验之后、候选加载与任何写库动作之前判断 `task.providerId()`，以 `mock-` 开头（大小写不敏感）即抛 `RecognitionApiException.mockResultNotConfirmable()`；Controller 与桌面端不重复实现该规则。
+- **状态码选择**：403 + 独立错误码 `MOCK_RESULT_NOT_CONFIRMABLE`。不用 400（请求本身合法）、404（任务与候选真实存在，且不应伪装成不存在）、409（不是状态冲突，任务就是 `SUCCEEDED`）；归入 403 与既有 `FORBIDDEN`/`PERMISSION_DENIED` 同族，但用独立错误码区分“越权”与“结果来源不可信”，客户端可据此给出准确提示。
+- **拒绝时的副作用**：零写入——不产生 `Work`/`Recording`/`external_ref`/`user_library`，也不写 `CONFIRMED`/`ADDED_TO_LIBRARY` 事件；候选 `recording_id` 保持 `NULL`，任务状态仍为 `SUCCEEDED`，因此重复请求每次都同样被拒（限制不可绕过）。
+- **既有语义不变**：跨用户仍 404、已过期仍 404、非 `SUCCEEDED` 仍 409（Mock 判定只在状态合法后生效）；真实 Provider（AudD 等）路径代码未改动。
+- **测试**：新增 6 项——服务层 4 项（拒绝且零写入、重复拒绝、大小写前缀、非 SUCCEEDED 仍 409）、接口层 1 项（真实服务经 MockMvc 返回 403 且仓储零交互）、MySQL 集成 1 项（逐表核对前后行数、候选未关联、任务状态不变）。正向路径用 Provider 标识 `audd` 的测试替身任务模拟，**不是真实 Provider 验证**。
+- **运行期取证**：以临时库启动真实进程，登录后提交 `AUDIO_FINGERPRINT` 任务由 `mock-recognition` 产出候选，`curl` 确认两次均返回 `403 {"code":"MOCK_RESULT_NOT_CONFIRMABLE"}`，`work/recording/external_ref/user_library` 前后均为 0；把任务 Provider 标识改为非 mock 值后同一候选确认返回 200 并正常写入四层（该步骤同样是测试替身，不代表真实识别）；历史库《晴天》`44c57fd8-…` 的 `updated_at` 保持 `2026-12-09 11:02:02.735` 未变。
+- **契约同步**：`RECOGNITIONS_CONTRACT.md` §4.2/§4.3/§11.1 已补入 403 `MOCK_RESULT_NOT_CONFIRMABLE` 规则。
 
 ### 阶段外（Phase 4 及以后）
 

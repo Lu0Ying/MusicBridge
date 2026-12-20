@@ -51,6 +51,18 @@ public class RecognitionApiException extends RuntimeException {
         return new RecognitionApiException(HttpStatus.CONFLICT, "CONFLICT", message, false);
     }
 
+    /**
+     * Mock 识别结果禁止入库。
+     * <p>任务、候选与请求本身都合法，被拒绝的原因是结果来源不可信，因此不用 400/404/409：
+     * 400 会暗示请求有误，404 会掩盖任务真实存在，409 会与“任务状态不是 SUCCEEDED”混淆。
+     * 归入 403 与既有 {@code FORBIDDEN}/{@code PERMISSION_DENIED} 同一语义族，
+     * 但使用独立错误码，客户端可据此区分“越权”与“结果不可入库”。</p>
+     */
+    public static RecognitionApiException mockResultNotConfirmable() {
+        return new RecognitionApiException(HttpStatus.FORBIDDEN, "MOCK_RESULT_NOT_CONFIRMABLE",
+                "Mock 识别结果禁止入库", false);
+    }
+
     public HttpStatus status() {
         return status;
     }

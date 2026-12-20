@@ -41,6 +41,8 @@ class RecognitionConfirmServiceTest {
     private static final String TASK_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     private static final String CANDIDATE_ID = "11111111-1111-4111-8111-111111111111";
     private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
+    /** 非 Mock Provider 的标识；仅用于构造任务记录，不涉及任何真实 Provider 调用 */
+    private static final String REAL_PROVIDER_ID = "audd";
 
     private RecognitionRepository recognitionRepository;
     private CatalogRepository catalogRepository;
@@ -208,11 +210,85 @@ class RecognitionConfirmServiceTest {
         assertEquals("VALIDATION_FAILED", badCandidate.code());
     }
 
+    // ---------------------------------------------------------------- Mock 结果入库防护
+
+    @Test
+    void mockProviderTaskIsRejectedWith403AndWritesNothing() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400), "mock-recognition");
+
+        RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", TASK_ID,
+                        new RecognitionConfirmCommand(CANDIDATE_ID, true)));
+
+        assertEquals(403, error.status().value());
+        assertEquals("MOCK_RESULT_NOT_CONFIRMABLE", error.code());
+        assertFalse(error.retryAfter());
+        assertNoWrites();
+    }
+
+    @Test
+    void repeatedMockConfirmKeepsRejectingAndNeverWrites() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400), "mock-recognition");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                    () -> service.confirm("user-1", TASK_ID,
+                            new RecognitionConfirmCommand(CANDIDATE_ID, true)));
+            assertEquals("MOCK_RESULT_NOT_CONFIRMABLE", error.code());
+        }
+        assertNoWrites();
+    }
+
+    @Test
+    void mockPrefixCheckIsCaseInsensitiveSoNoVariantBypassesGuard() {
+        givenTask(RecognitionTaskStatus.SUCCEEDED, NOW.plusSeconds(86_400), "MOCK-Metadata");
+
+        RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", TASK_ID,
+                        new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+
+        assertEquals("MOCK_RESULT_NOT_CONFIRMABLE", error.code());
+        assertNoWrites();
+    }
+
+    @Test
+    void mockTaskThatIsNotSucceededStillReturnsConflictInsteadOf403() {
+        givenTask(RecognitionTaskStatus.PENDING, NOW.plusSeconds(86_400), "mock-recognition");
+
+        RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                () -> service.confirm("user-1", TASK_ID,
+                        new RecognitionConfirmCommand(CANDIDATE_ID, false)));
+
+        // 既有状态语义优先：非 SUCCEEDED 一律 409，避免暴露 Mock 判定细节
+        assertEquals(409, error.status().value());
+        assertEquals("CONFLICT", error.code());
+        assertNoWrites();
+    }
+
+    private void assertNoWrites() {
+        verify(catalogRepository, never()).insertWork(any());
+        verify(catalogRepository, never()).insertRecording(any());
+        verify(catalogRepository, never()).insertExternalRef(any());
+        verify(catalogRepository, never()).addToUserLibrary(any(), any(), any(), any());
+        verify(eventWriter, never()).writeConfirmed(any(), any(), any(), any());
+        verify(eventWriter, never()).writeAddedToLibrary(any(), any(), any(), any());
+        verify(recognitionRepository, never()).linkCandidateRecording(anyString(), anyString());
+        verify(recognitionRepository, never()).findCandidateForUpdate(anyString(), anyString());
+    }
+
     private void givenTask(RecognitionTaskStatus status, Instant expiresAt) {
+        givenTask(status, expiresAt, REAL_PROVIDER_ID);
+    }
+
+    /**
+     * @param providerId 任务上的 Provider 标识。{@link #REAL_PROVIDER_ID} 只是字符串标记，
+     *                   用来代表“非 Mock Provider 的任务”，本测试不调用任何真实 Provider。
+     */
+    private void givenTask(RecognitionTaskStatus status, Instant expiresAt, String providerId) {
         when(recognitionRepository.findByIdAndUserId(TASK_ID, "user-1"))
                 .thenReturn(Optional.of(new RecognitionTaskRecord(TASK_ID, "user-1",
                         RecognitionInputType.AUDIO_FINGERPRINT, null, null, "f".repeat(64), "dedupe", null,
-                        status, "mock-recognition", 1, null, null, 1, 0, "trace", NOW, NOW, NOW, expiresAt)));
+                        status, providerId, 1, null, null, 1, 0, "trace", NOW, NOW, NOW, expiresAt)));
     }
 
     private void givenCandidate(String recordingId, Map<String, String> externalIds) {

@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -31,6 +32,8 @@ public class RecognitionConfirmService {
     private static final String LOCAL_SOURCE = "LOCAL";
     private static final String LIBRARY_SOURCE = "RECOGNITION";
     private static final String DEFAULT_VERSION_TYPE = "ORIGINAL";
+    /** Mock Provider 的 id 前缀：与桌面端 recognition-policy 的判定保持一致 */
+    private static final String MOCK_PROVIDER_PREFIX = "mock-";
 
     private final RecognitionRepository recognitionRepository;
     private final CatalogRepository catalogRepository;
@@ -64,6 +67,12 @@ public class RecognitionConfirmService {
         }
         if (task.status() != RecognitionTaskStatus.SUCCEEDED) {
             throw RecognitionApiException.conflict("任务不是 SUCCEEDED，无法确认候选");
+        }
+        // Mock 结果只用于开发/演示，禁止写入正式曲库。
+        // 校验放在所有写库动作之前，并位于任务归属/过期/状态校验之后，
+        // 既保证拒绝时没有任何副作用，也不改变跨用户 404 与状态冲突 409 的既有语义。
+        if (isMockProvider(task.providerId())) {
+            throw RecognitionApiException.mockResultNotConfirmable();
         }
 
         RecognitionCandidateRecord candidate = recognitionRepository
@@ -130,6 +139,12 @@ public class RecognitionConfirmService {
                     UUID.randomUUID().toString(), "RECORDING", recordingId, idType, idValue,
                     sourceProvider, "MBID".equals(idType)));
         });
+    }
+
+    /** Provider id 统一按小写比较，避免配置里出现大小写差异绕过校验 */
+    private static boolean isMockProvider(String providerId) {
+        return providerId != null
+                && providerId.toLowerCase(Locale.ROOT).startsWith(MOCK_PROVIDER_PREFIX);
     }
 
     private static String requireUuid(String raw, String message) {

@@ -12,7 +12,7 @@
 | A1 | 联调必须显式设置 `MUSICBRIDGE_PROVIDERS_ENTRIES_MOCK_RECOGNITION_ENABLED=false` | 成立。`local` profile 默认启用 `mock-recognition`，属 Spring 松散绑定可覆盖项 | 配置 + 绑定测试 |
 | A2 | AudD 返回 `NO_MATCH` 时不回落 Mock 冒充成功 | 成立。无“空结果 → Mock”隐式路径；Mock 若仍启用只是候选之一（`priority=999`），显式禁用后不在候选集 | 代码推断 + 新增测试 |
 | A3 | Mock 禁用后系统仍能正确处理无匹配 | 成立。`NO_MATCH` 是任务终态且非错误，不产生候选、不报 HTTP 异常 | 代码 + 既有测试 |
-| A4 | Mock 候选仍不能入库 | 后端确认接口不做 provider 级拦截（遗留风险），UI 层禁用确认；生产环境 Mock 无法启动 | 代码 + 桌面端测试 |
+| A4 | Mock 候选仍不能入库 | 成立。UI 层禁用确认；Phase 1.10 起服务端在 `RecognitionConfirmService` 拒绝 `mock-*` 任务（403 `MOCK_RESULT_NOT_CONFIRMABLE`），生产环境 Mock 亦无法启动 | 代码 + 桌面端/后端测试 + 真实 curl 实测 |
 | A5 | 其他隐式 Mock 回退路径 | 未发现。除 local 配置与注册表守卫外无 Mock 分支 | 代码检索 |
 | B1 | Key 只从环境变量读取、不硬编码 | 成立。唯一来源 `${AUDD_API_KEY:}` | 配置 + 代码 |
 | B2 | Key 不出现在日志/异常/前端/提交记录 | 成立。AudD 包无日志语句、错误文案不含密钥、管理端 DTO 不回显 | 代码检索 + git 历史 |
@@ -69,12 +69,12 @@ $env:AUDD_API_KEY='<由 AudD 控制台提供，只写环境变量，勿提交、
 - 接口级：提交端点只做能力预检；`hasAvailableRecognitionProvider(RAW_AUDIO)` 复用 `selectCandidates()`（含 `checkConfig` 与熔断判断），Mock 关闭且 AudD 已启用时仍返回可用，任务能正常执行并落到 `NO_MATCH`。
 - 缓存：无匹配写入负缓存（`cacheNegative`），避免同一片段重复消耗真实额度。
 
-### A4 Mock 候选入库限制（遗留风险，本阶段不改代码）
+### A4 Mock 候选入库限制
 
 - 桌面端：`musicbridge-desktop/electron/recognition-policy.ts` 的 `isMockProvider()` 以 `mock-` 前缀判定，`App.tsx` 对 Mock 候选禁用确认按钮并提示「Mock 结果禁止入库」；`tests/recognition-policy.test.cjs` 第 5 项「Mock 候选禁止确认入库」为运行时证据。
-- 后端：[RecognitionConfirmService.java](file:///c:/Users/联想电脑/Desktop/SOA/项目/musicbridge-backend/src/main/java/com/musicbridge/recognition/RecognitionConfirmService.java#L120-L133) 只校验任务归属、状态与候选归属，`external_ref.source_provider` 直接取 `task.providerId()`，**不校验该值是否以 `mock-` 开头**。因此理论上 Mock 任务可经 API 直接确认入库。
-- 缓解：`ProviderRegistry` 守卫使 `prod/remote` 下 Mock 无法启动，生产环境不存在 Mock 任务；联调环境则必须按 A1 显式禁用 Mock，避免出现可被确认的 Mock 任务。
-- 建议（留待后续批次，需单独评估）：在确认服务增加 provider 来源校验，或在 `external_ref.source_provider` 写入时拒绝 `mock-*`。
+- 后端（Phase 1.10 已修复）：[RecognitionConfirmService.java](file:///c:/Users/联想电脑/Desktop/SOA/项目/musicbridge-backend/src/main/java/com/musicbridge/recognition/RecognitionConfirmService.java#L68-L76) 在任务归属/过期/状态校验之后、任何写库动作之前，对 `task.providerId()` 以 `mock-` 开头（大小写不敏感）的任务返回 403 `MOCK_RESULT_NOT_CONFIRMABLE`；因此直接调用 API 也无法把 Mock 结果写入正式曲库。
+- 保留既有语义：跨用户仍 404、非 `SUCCEEDED` 仍 409（Mock 判定只在状态合法后才生效）。
+- 证据：`RecognitionConfirmServiceTest` 4 项、`RecognitionApiTest.confirmMockProviderTaskReturns403AndWritesNothing`、`LibraryConfirmMySqlTest.mockProviderTaskIsRejectedAndWritesNoRowInAnyTable`；另有一次真实进程 + curl 实测（见 Phase 1.10 报告）。
 
 ### A5 其他隐式 Mock 回退路径排查
 
@@ -216,7 +216,7 @@ $env:AUDD_API_KEY='<由 AudD 控制台提供，只写环境变量，勿提交、
 | 4 | `cost-per-unit=0.005` 为调研假设，未与真实账单核对 | `estimated_cost` 合计与账单不一致，对账失败 | 未知费用写 `NULL` 而非猜值；对账差异需实测后回填 |
 | 5 | 12 秒限制是客户端策略，服务端真实行为未知 | 若服务端自行截断，我方“拒绝”策略可能过于严格；若服务端拒绝，需确认错误码 | 显式拒绝而非静默截断，行为可解释 |
 | 6 | 30 秒读超时与 60 秒任务时限的叠加在真实网络下未压测 | 弱网下可能出现“单次超时耗尽预算”导致任务失败 | 预算 + 任务时限兜底，失败可见 |
-| 7 | 后端确认接口不校验 Provider 来源 | 联调环境若保留 Mock，Mock 任务可经 API 确认入库 | 生产 Mock 无法启动；联调需显式禁用 Mock（A1） |
+| 7 | ~~后端确认接口不校验 Provider 来源~~ | 已在 Phase 1.10 修复：`mock-*` 任务确认返回 403，且拒绝时不产生任何曲库写入与事件 | 服务层拦截 + 单测/接口/MySQL 测试 + curl 实测 |
 | 8 | 无第二个真实识别 Provider | AudD 失败后无可切换目标，降级链实际只有 Mock 或空 | 已由配置表达（ACRCloud 未实现）；联调时需预期“失败即任务失败” |
 
 ## 8. 下一步（需用户明确授权）

@@ -33,14 +33,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ProviderConfigurationBindingTest {
 
-    private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withInitializer(new ConfigDataApplicationContextInitializer())
-            .withPropertyValues("spring.profiles.active=test")
-            .withUserConfiguration(PropertiesConfig.class);
+    private ApplicationContextRunner runner(String profile) {
+        return new ApplicationContextRunner()
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("spring.profiles.active=" + profile)
+                .withUserConfiguration(PropertiesConfig.class);
+    }
 
     @Test
     void shippedConfigKeepsAuddAheadOfAcrcloudWhenBothEnabled() {
-        runner.run(context -> {
+        runner("test").run(context -> {
             ProviderProperties properties = context.getBean(ProviderProperties.class);
 
             assertEquals(100, properties.settingFor("audd").getPriority());
@@ -65,7 +67,7 @@ class ProviderConfigurationBindingTest {
 
     @Test
     void shippedConfigExpressesKnownCostAndDefaultsToUnknown() {
-        runner.run(context -> {
+        runner("test").run(context -> {
             ProviderProperties properties = context.getBean(ProviderProperties.class);
 
             assertEquals(0, new BigDecimal("0.005").compareTo(properties.settingFor("audd").getCostPerUnit()),
@@ -74,6 +76,20 @@ class ProviderConfigurationBindingTest {
                     "未显式配置单价必须表示未知，而不是 0");
             assertEquals(0, BigDecimal.ZERO.compareTo(properties.settingFor("acrcloud").getCostPerUnit()),
                     "ACRCloud 价格未核实；当前显式 0 仅表示占位，接入前必须复核");
+        });
+    }
+
+    @Test
+    void localDemoProfileEnablesMockAndKeepsRealProvidersDisabled() {
+        runner("local").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertTrue(properties.settingFor("mock-recognition").isEnabled(), "local profile 默认启用 Mock");
+            assertFalse(properties.settingFor("audd").isEnabled(), "真实 Provider 在演示环境仍默认关闭");
+            assertFalse(properties.settingFor("acrcloud").isEnabled());
+            assertTrue(properties.settingFor("audd").getPriority()
+                            < properties.settingFor("mock-recognition").getPriority(),
+                    "启用 AudD 后应先于 Mock；但 Mock 仍在候选列表中，NO_MATCH 会回落到 Mock");
         });
     }
 

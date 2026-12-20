@@ -215,6 +215,57 @@ class AuddProviderRoutingTest {
         assertEquals(0, acrcloud.calls.get());
     }
 
+    @Test
+    void retriesProduceOneBilledLogRowPerPhysicalAttempt() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 3);
+        audd.setApiKey(FAKE_TOKEN);
+        audd.setCostPerUnit(new java.math.BigDecimal("0.005"));
+        AuddRecognitionProvider failing = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(503, "{}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(failing));
+
+        assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-retry-billing"), taskContext("task-9")));
+
+        assertEquals(4, uploads.get(), "首次 + 最多 3 次重试，每次都是真实外部调用");
+        List<ProviderCallLog> logs = recorder.recent(20).stream()
+                .filter(log -> !log.cacheHit() && AuddRecognitionProvider.PROVIDER_ID.equals(log.provider()))
+                .sorted(java.util.Comparator.comparingInt(ProviderCallLog::retryCount))
+                .toList();
+        assertEquals(List.of(0, 1, 2, 3), logs.stream().map(ProviderCallLog::retryCount).toList(),
+                "每次物理调用必须各有一行日志，便于核对重复计费");
+        logs.forEach(log -> assertEquals(0, new java.math.BigDecimal("0.005").compareTo(log.estimatedCost()),
+                "每行按单次调用计成本，重试会重复计费"));
+    }
+
+    @Test
+    void demoProfileMockFallbackWouldMaskRealNoMatch() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        AuddRecognitionProvider noMatchAudd = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200, "{\"status\":\"success\",\"result\":null}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(noMatchAudd, new MockRecognitionProvider()));
+
+        RecognitionResult result = manager.recognize(rawRequest("clip-demo-fallback"), taskContext("task-10"));
+
+        assertEquals(1, uploads.get());
+        assertEquals(MockRecognitionProvider.PROVIDER_ID, result.providerId(),
+                "local/演示环境若保留 Mock，AudD 无匹配会静默回落到 Mock，污染真实联调证据");
+    }
+
     // ---------------------------------------------------------------- 测试辅助
 
     private AuddRecognitionProvider auddProvider() {

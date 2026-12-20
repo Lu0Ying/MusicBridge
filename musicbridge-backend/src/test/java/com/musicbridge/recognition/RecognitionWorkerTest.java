@@ -130,6 +130,21 @@ class RecognitionWorkerTest {
     }
 
     @Test
+    void providerTimeoutMapsToTerminalProviderUnavailableAndDoesNotEscape() {
+        seedRawAudioTask("task-1");
+        when(providerManager.recognize(any(), any()))
+                .thenThrow(ProviderException.temporary("audd", "调用超时: 50ms",
+                        new java.util.concurrent.TimeoutException("timeout")));
+
+        assertDoesNotThrow(() -> worker.process("task-1"));
+
+        RecognitionTaskRecord task = repository.tasks.get("task-1");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status(), "超时后任务必须落终态，不能停在 PENDING/RUNNING");
+        assertEquals("PROVIDER_UNAVAILABLE", task.errorCode(), "Provider 超时归为临时不可用，与任务级 TIMEOUT 区分");
+        assertEquals("Provider 调用失败: TEMPORARY_UNAVAILABLE", task.errorMessage());
+    }
+
+    @Test
     void budgetExhaustionBecomesBudgetExceeded() {
         seedRawAudioTask("task-1");
         when(providerManager.recognize(any(), any()))

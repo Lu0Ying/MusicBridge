@@ -1,14 +1,14 @@
 # MusicBridge 项目进度记录
 
 > 更新日期：2026-12-09
-> 当前阶段：Phase 1.7 AudD Provider 接入准备已完成（适配器 + 假 HTTP 测试，真实服务未接入、未启用）；Phase 0 验收 61/61 通过
+> 当前阶段：Phase 1.8 真实 AudD 联调前检查已完成（八项结论均有测试或快照证据，真实服务仍未调用、未启用）；Phase 0 验收 61/61 通过
 
 ## 一、Phase 0 冻结状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 验收结果 | **61 / 61** | 逐项证据见 [`research/musicbridge-phase1/PHASE0_ACCEPTANCE.md`](research/musicbridge-phase1/PHASE0_ACCEPTANCE.md)；A-02 已于 Phase 1.3 批次二按五条实测通过 |
-| 自动化测试 | **243 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 243, Failures: 0, Errors: 0, Skipped: 0 |
+| 自动化测试 | **247 项全过** | `.\mvnw.cmd -B clean test`（`MB_RUN_MYSQL_IT=true`）：Tests run: 247, Failures: 0, Errors: 0, Skipped: 0 |
 | Git 基线 | **`4b7c42e`** | 上一批契约文档冻结（音乐库只读端点最小契约）；本批实现与文档提交见最新 `git log` |
 | 分支策略 | **`master`** | 保留 `master`，不改名为 `main`；upstream 为 `origin/master` |
 | 远端 | `git@github.com:Lu0Ying/MusicBridge.git` | 已推送，`origin/master` 与本地 `master` 一致（0 领先 / 0 落后） |
@@ -84,6 +84,16 @@
 - **测试**：新增 27 项（适配器 15、选路/成本/日志 8、HTTP multipart 2、配置绑定 2），覆盖成功解析、无匹配、认证失败、429、超时切换、服务端错误、无效响应、输入类型、未配置 Token、成本 NULL、日志写失败降级、优先级顺序；HTTP 客户端用 `MockRestServiceServer` 验证 multipart 编码与 `Retry-After` 解析，不发真实请求。
 - **仍需真实环境才能完成**：真实 Token 下的成功/无匹配/鉴权/限流/超时验收、真实曲库与中文流行曲识别率、实际计费口径与条款边界；见接入方案文档第 4、5 节。
 
+### Phase 1.8 真实 AudD 联调前检查
+
+目标：不调用真实 AudD、不注册、不付费，用可复现测试与数据快照确认接入前置条件。报告见 [`research/musicbridge-phase1/REAL_CALL_PRECHECK_REPORT.md`](research/musicbridge-phase1/REAL_CALL_PRECHECK_REPORT.md)。
+
+- **八项结论全部有证据**：Token 缺失不选路、AudD(100) 先于 ACRCloud(110)、仅 `RAW_AUDIO`、预算叠加（单任务 5 次调用 / 2 次切换 / 单 Provider 最多 4 次尝试 / 熔断 3 次 60 秒）、超时落终态（`provider_unavailable` 或 `TIMEOUT`）、成本未知写 NULL、Mock 启动守卫、旧库《晴天》快照未变。
+- **发现并记录一个不自洽点**：local/演示环境默认启用 Mock，AudD 无匹配会回落到 Mock，污染真实联调证据；联调前必须设置 `MUSICBRIDGE_PROVIDERS_ENTRIES_MOCK_RECOGNITION_ENABLED=false`。已由测试 `demoProfileMockFallbackWouldMaskRealNoMatch` 复现，并补入 `DEMO_ENV.md` 第 6 节。
+- **重复计费口径**：每次物理尝试各写一行 `provider_call_log`（含 `retry_count`、`estimated_cost`），重试会重复计费，但受单任务 5 次总预算封顶；新增测试实测 4 次上传对应 4 行日志。
+- **本批变更**：新增 4 项验证测试（local profile 绑定、重试计费、演示环境 Mock 回落、Provider 超时终态）；修正 `DEMO_ENV.md` Flyway 版本为 V1–V6 并补充启用真实 Provider 的前置条件；未改适配器实现与既有契约。
+- **仍未验证（依赖真实密钥/账单）**：真实成功与无匹配形态、真实鉴权/429/超时表现、失败是否计费与计费口径、中文曲库覆盖、音频格式接受度。
+
 ### 阶段外（Phase 4 及以后）
 
 - 系统音频采集与实时识别
@@ -110,6 +120,7 @@
 - `/clips` 契约：[`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)
 - `/recognitions` 契约：[`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md)
 - 演示/联调环境：[`research/musicbridge-phase1/DEMO_ENV.md`](research/musicbridge-phase1/DEMO_ENV.md)
+- 真实调用前检查报告：[`research/musicbridge-phase1/REAL_CALL_PRECHECK_REPORT.md`](research/musicbridge-phase1/REAL_CALL_PRECHECK_REPORT.md)
 - 真实 Provider 接入方案：[`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)
 - 调研报告：[`research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md`](research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md)
 - 后端工程：[`musicbridge-backend/`](musicbridge-backend/)

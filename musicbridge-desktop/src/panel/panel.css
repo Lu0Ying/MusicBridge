@@ -542,28 +542,39 @@ button.link:disabled {
   margin-top: 8px;
 }
 
+/* 官方 Apple 徽章素材必须保持原样：不加边框/底色/圆角/滤镜，不改变尺寸比例。
+   最小数字尺寸 30px、最小留白为徽章高度的 1/10（41px × 1/10 = 4.1px），
+   此处以 41px 高度渲染，周围间距 8px 满足要求。 */
 .apple-badge {
   flex: none;
-  border: none;
-  border-radius: 6px;
-  padding: 5px 10px;
-  background: #f5f5f7;
-  color: #111;
-  font-size: 11px;
-  font-weight: 600;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 0;
   cursor: pointer;
-}
-
-.apple-badge:hover:not(:disabled) {
-  background: #fff;
+  -webkit-app-region: no-drag;
 }
 
 .apple-badge:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  cursor: default;
+}
+
+.apple-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.apple-badge-image {
+  display: block;
+  width: auto;
+  height: 41px;
 }
 
 .compliance-text {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   color: var(--muted);
   font-size: 10px;

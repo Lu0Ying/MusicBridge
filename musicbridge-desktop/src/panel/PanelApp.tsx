@@ -24,6 +24,7 @@ import {
   type BaseCandidate,
   type EnrichPhase
 } from '../../electron/preview-descriptor';
+import itunesStoreBadge from '../assets/itunes-store-badge-cnsc.svg';
 
 type PreviewPhase = 'IDLE' | 'LOADING' | 'READY' | 'UNAVAILABLE' | 'FAILED';
 type PlaybackPhase = 'IDLE' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'ERROR';
@@ -622,13 +623,18 @@ export function PanelApp(): JSX.Element {
                   type="button"
                   className="apple-badge"
                   disabled={storeBusy}
+                  title="打开对应歌曲的 iTunes Store 页面"
                   onClick={() => void openStore()}
                 >
-                  Apple Music
+                  <img
+                    className="apple-badge-image"
+                    src={itunesStoreBadge}
+                    alt="在 iTunes Store 上获取"
+                  />
                 </button>
                 <p className="compliance-text">
                   试听为 30 秒片段，由 iTunes 提供（provided courtesy of iTunes）。
-                  完整收听请在 Apple Music 商店页面查看；本应用不提供下载或保存。
+                  完整收听请在 iTunes Store 对应歌曲页面查看；本应用不提供下载或保存。
                 </p>
               </div>
             ) : null}

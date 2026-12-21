@@ -61,6 +61,15 @@ musicbridge:
     no-match-reuse-window: 10m
     cleanup-cron: "0 30 3 * * *"
     cleanup-batch-size: 200
+  preview:
+    # 合规开关：未显式确认满足 Apple Promo Content 全部条件前，试听一律置为不可用（TERMS_UNVERIFIED）。
+    # 打开前请先落实：Apple 商店页面链接、商店徽章、"provided courtesy of iTunes" 标注。
+    terms-verified: ${PREVIEW_TERMS_VERIFIED:false}
+    # 试听引用只在进程内保留 15 分钟，不落库、不保存音频
+    ttl: 15m
+    max-bytes: 2097152
+    connect-timeout-ms: 8000
+    read-timeout-ms: 20000
   cache:
     # 缓存 TTL 矩阵（外置配置，未配置项回落到 CacheCategory 默认值）
     max-retention: 200d

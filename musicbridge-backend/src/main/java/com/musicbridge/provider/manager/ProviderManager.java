@@ -30,6 +30,10 @@ import com.musicbridge.provider.observability.ProviderCallLog;
 import com.musicbridge.provider.observability.ProviderCallLogRecorder;
 import com.musicbridge.provider.observability.ProviderCallOutcome;
 import com.musicbridge.provider.observability.ProviderUsageStats;
+import com.musicbridge.provider.preview.PreviewDescriptor;
+import com.musicbridge.provider.preview.PreviewProvider;
+import com.musicbridge.provider.preview.PreviewQuery;
+import com.musicbridge.provider.preview.PreviewUnavailableReason;
 import com.musicbridge.provider.ratelimit.RateLimiterRegistry;
 import com.musicbridge.provider.recognition.RecognitionInputType;
 import com.musicbridge.provider.recognition.RecognitionProvider;
@@ -155,6 +159,57 @@ public class ProviderManager {
                 MetadataRecord::hasMatch,
                 () -> new MetadataRecord(null, null, List.of(), List.of(), List.of(), null, null),
                 cacheKey, CacheCategory.METADATA, 1);
+        return execute(task, ctx);
+    }
+
+    /**
+     * 指定 Provider 的元数据查询：用于多源融合时分别向 MusicBrainz 与 iTunes 取数。
+     * <p>仍然走统一编排（启用/优先级/限流/熔断/预算/调用日志/缓存），只是把选路范围
+     * 限制在指定 providerId 上，避免为融合另建路由层。</p>
+     */
+    public MetadataRecord lookupMetadataFrom(String providerId, MetadataQuery query, RequestContext ctx) {
+        String cacheKey = "metadata:" + providerId + ":"
+                + CacheKeys.sha256Prefix(metadataKeySource(query), 16);
+        ProviderTask<MetadataRecord> task = new ProviderTask<>(
+                "metadata:" + providerId, ProviderCapability.METADATA, null,
+                provider -> provider.id().equals(providerId) && provider instanceof MetadataProvider,
+                (provider, context) -> ((MetadataProvider) provider).lookup(query, context),
+                MetadataRecord::hasMatch,
+                () -> new MetadataRecord(null, null, List.of(), List.of(), List.of(), null, null),
+                cacheKey, CacheCategory.METADATA, 1);
+        return execute(task, ctx);
+    }
+
+    /**
+     * 元数据能力预检：是否存在启用且未熔断的 METADATA Provider。
+     * <p>不发起外部调用；返回 false 时 enrich 端点返回 503 METADATA_UNAVAILABLE。</p>
+     */
+    public boolean hasAvailableMetadataProvider() {
+        ProviderTask<MetadataRecord> probe = new ProviderTask<>(
+                "metadata-preflight", ProviderCapability.METADATA, null,
+                provider -> provider instanceof MetadataProvider,
+                (provider, context) -> null,
+                value -> false,
+                () -> null,
+                null, null, 1);
+        return !selectCandidates(probe, clock.instant()).isEmpty();
+    }
+
+    /**
+     * 试听描述符查询。
+     * <p>不做缓存：试听直链由上游签发且可能过期，缓存会放大"引用可用但直链已失效"的问题；
+     * 引用本身由上层 {@code PreviewDescriptorStore} 以 15 分钟 TTL 管理。</p>
+     * <p>返回"不可用描述符"属于正常业务结果（由描述符自带的 reason 表达），
+     * 只有真实传输失败/限流才抛 {@link ProviderException}。</p>
+     */
+    public PreviewDescriptor describePreview(PreviewQuery query, RequestContext ctx) {
+        ProviderTask<PreviewDescriptor> task = new ProviderTask<>(
+                "preview", ProviderCapability.PREVIEW, null,
+                provider -> provider instanceof PreviewProvider,
+                (provider, context) -> ((PreviewProvider) provider).describe(query, context),
+                descriptor -> descriptor != null,
+                () -> PreviewDescriptor.unavailable(PreviewUnavailableReason.NO_PREVIEW_FOUND, "NO_PROVIDER_RESULT"),
+                null, null, 1);
         return execute(task, ctx);
     }
 
@@ -529,7 +584,8 @@ public class ProviderManager {
 
     private String metadataKeySource(MetadataQuery query) {
         return String.valueOf(query.recordingMbid()) + "|" + query.workMbid() + "|" + query.releaseMbid()
-                + "|" + query.title() + "|" + String.join(",", query.artists()) + "|" + query.country();
+                + "|" + query.title() + "|" + String.join(",", query.artists()) + "|" + query.country()
+                + "|" + query.isrc();
     }
 
     private String lyricsKeySource(LyricsQuery query) {

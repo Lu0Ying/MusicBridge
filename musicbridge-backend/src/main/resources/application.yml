@@ -160,9 +160,13 @@ musicbridge:
       itunes:
         enabled: false
         priority: 200
-        requests-per-second: 0.3
-        burst-capacity: 1
+        # Apple 建议约 20 次/分钟；单次 enrich 最多消耗 1 次（封面复用同一缓存），
+        # 试听再 1 次，因此给 3 个突发令牌 + 约 21 次/分钟的稳态速率，
+        # 避免本地令牌桶把正常交互误判成限流（真实超限仍按 429/Retry-After 处理）
+        requests-per-second: 0.35
+        burst-capacity: 3
         cost-per-unit: 0
+        base-url: ${ITUNES_BASE_URL:https://itunes.apple.com}
       lrclib:
         enabled: false
         priority: 100

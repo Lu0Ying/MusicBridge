@@ -4,6 +4,7 @@ import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.provider.MusicProvider;
 import com.musicbridge.provider.ProviderCapability;
 import com.musicbridge.provider.health.ProviderConfigStatus;
+import com.musicbridge.provider.preview.PreviewProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -110,9 +111,22 @@ public class ProviderRegistry {
      */
     public List<MusicProvider> candidates(ProviderCapability capability) {
         return providers.values().stream()
-                .filter(provider -> provider.capability() == capability)
+                .filter(provider -> provides(provider, capability))
                 .sorted(Comparator.comparingInt(provider -> properties.settingFor(provider.id()).getPriority()))
                 .toList();
+    }
+
+    /**
+     * 能力判定。
+     * <p>声明的主能力一致即视为提供该能力；试听（PREVIEW）额外允许由主能力为 METADATA 的
+     * Provider 同时提供——iTunes 的元数据与试听来自同一上游、同一限流与同一份配置，
+     * 拆成两个 providerId 会引入重复配置条目和相互独立（实际并未独立）的限流与熔断。</p>
+     */
+    private static boolean provides(MusicProvider provider, ProviderCapability capability) {
+        if (provider.capability() == capability) {
+            return true;
+        }
+        return capability == ProviderCapability.PREVIEW && provider instanceof PreviewProvider;
     }
 
     public List<MusicProvider> enabledCandidates(ProviderCapability capability) {

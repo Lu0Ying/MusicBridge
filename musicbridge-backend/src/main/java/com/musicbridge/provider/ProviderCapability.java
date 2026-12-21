@@ -8,5 +8,10 @@ public enum ProviderCapability {
     METADATA,
     LYRICS,
     TRANSLATION,
-    TRANSLITERATION
+    TRANSLITERATION,
+    /**
+     * 试听能力（M2）：只描述"能否给出 30 秒试听片段"，
+     * 与 METADATA 共用同一套启用/优先级/限流/熔断/预算治理，不绕过 Registry。
+     */
+    PREVIEW
 }

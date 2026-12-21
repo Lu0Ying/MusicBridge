@@ -138,6 +138,14 @@
 - **识别失败用户可见文案**：新增 `TaskErrorMessages`（任务级 11 个 code → 中文提示），`RecognitionTaskResponse.Error` 的 `message` 改为映射结果，`code` 与 `retryable` 语义不变；未知 code 回退任务表原始 `error_message`。`NO_MATCH` 仍为状态不是错误（`error=null`）。完整映射表见 [`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md) §11.2。
 - **测试**：271 → **285**（+14）——`mvp` Mock 守卫 +2、`mvp` 属性绑定 +2、AudD 有 Token 可路由 +1、`CAPTURE_LOOPBACK` 授权创建 +1 / 片段 +2 / 任务 +1、任务级错误中文文案接口 +1、文案映射单元 +4。
 
+### M2 契约审核与可用性验证（2026-12-21，仅文档，**未写业务代码**）
+
+- 交付：[`research/musicbridge-mvp/M2_API_CONTRACT.md`](research/musicbridge-mvp/M2_API_CONTRACT.md)（enrich / preview / preview-stream / cover 四端点契约、字段缺失与降级、融合与试听仲裁规则、错误码）与 [`research/musicbridge-mvp/M2_IMPLEMENTATION_PLAN.md`](research/musicbridge-mvp/M2_IMPLEMENTATION_PLAN.md)（真实可用性证据、传输方案、M1 遗留核查、分批验收、风险）。
+- 真实请求结论（L1，本机 2026-12-21）：MusicBrainz 直查可用但**频繁 503 需重试**；**CAA 图片因 archive.org 不可达而取不到**（CAA 站点本身 200，重定向后超时）；iTunes `country=TW` 元数据+30 s 试听可用、`country=CN` 返回 0；**Deezer 本机完全不可达**。
+- 条款：MusicBrainz 1 req/s + UA 已遵守；**iTunes Promo Content 条款原文未核实**（`affiliate.itunes.apple.com` DNS 不可达）→ `itunes` 保持默认 disabled，试听能力标 `TERMS_UNVERIFIED`，上线前须人工核对。
+- 设计结论：复用 `MetadataProvider`/`MetadataRecord`/`ProviderManager.lookupMetadata` 与 `music_resource`（该表当前无 Java 读写方），需新增 `ProviderCapability.PREVIEW`；**无需数据库迁移**。
+- M1 遗留核查：桌面端采集授权仍用 `scope=RAW_AUDIO`（未用 `CAPTURE_LOOPBACK`），且轮询窗口 20 s < 后端 60 s 任务时限、`state='DONE'` 早于识别终态——两项均落在桌面端，本批只给结论与补丁方案，未改桌面端代码。
+
 
 
 - 系统音频采集与实时识别
@@ -162,7 +170,7 @@
 | --- | --- | --- |
 | 规划（校准 + MVP） | 已完成 | 校准提交 `ad5579e`、MVP 规划提交 `93ec493`，本次同步决策 |
 | M1 呼出 + 采集 + 真实识别 | **进行中（后端配套完成）** | AudD Token 仍为阻塞前置；本批只完成 `mvp` profile、`CAPTURE_LOOPBACK` 授权与错误文案三项后端前置，真实识别、桌面端与采集链路未验证，**不得标记完整通过** |
-| M2 元数据 + 封面 + 试听 | 未开始 | 依赖 M1 |
+| M2 元数据 + 封面 + 试听 | **契约已定稿（未实现）** | 依赖 M1；CAA(archive.org) 不可达与 iTunes 条款未核实为阻塞项 |
 | M3 曲库 / 歌单 / 历史 / 设置 | 未开始 | 依赖 M1 |
 | M4 歌词 | 未开始 | 依赖 M3 |
 | M5 翻译 + 音译 | 未开始 | 依赖 M4；Argos 为默认 Provider |

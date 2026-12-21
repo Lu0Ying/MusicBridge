@@ -159,7 +159,8 @@ musicbridge:
         api-key: ${ACRCLOUD_ACCESS_KEY:}
         base-url: ${ACRCLOUD_HOST:}
       musicbrainz:
-        enabled: false
+        # 元数据主源；免费读接口无需 Key，仍需与 iTunes 一样显式开关，避免未确认合规时被动出网
+        enabled: ${MUSICBRAINZ_ENABLED:false}
         priority: 100
         requests-per-second: 1
         burst-capacity: 1
@@ -167,7 +168,7 @@ musicbridge:
         api-key: ""
         base-url: ${MUSICBRAINZ_BASE_URL:https://musicbrainz.org/ws/2}
       itunes:
-        enabled: false
+        enabled: ${ITUNES_ENABLED:false}
         priority: 200
         # Apple 建议约 20 次/分钟；单次 enrich 最多消耗 1 次（封面复用同一缓存），
         # 试听再 1 次，因此给 3 个突发令牌 + 约 21 次/分钟的稳态速率，

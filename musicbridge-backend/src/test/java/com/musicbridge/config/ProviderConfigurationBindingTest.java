@@ -121,6 +121,37 @@ class ProviderConfigurationBindingTest {
         });
     }
 
+    /**
+     * M2 的两个元数据源默认关闭，只能通过环境变量显式启用；
+     * 未启用时 enrich 必须落到 503 METADATA_UNAVAILABLE，而不是静默出网。
+     */
+    @Test
+    void metadataProvidersDefaultDisabledAndEnabledOnlyThroughEnvironmentFlag() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertFalse(properties.settingFor("musicbrainz").isEnabled(),
+                    "未设置 MUSICBRAINZ_ENABLED 时 MusicBrainz 保持 disabled");
+            assertFalse(properties.settingFor("itunes").isEnabled(),
+                    "未设置 ITUNES_ENABLED 时 iTunes 保持 disabled");
+            assertTrue(properties.settingFor("musicbrainz").getPriority()
+                            < properties.settingFor("itunes").getPriority(),
+                    "MusicBrainz 是元数据主源，优先级必须高于 iTunes");
+        });
+
+        runner("mvp")
+                .withPropertyValues("MUSICBRAINZ_ENABLED=true", "ITUNES_ENABLED=true")
+                .run(context -> {
+                    ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+                    assertTrue(properties.settingFor("musicbrainz").isEnabled(), "环境变量显式启用后生效");
+                    assertTrue(properties.settingFor("itunes").isEnabled(), "环境变量显式启用后生效");
+                    assertEquals("https://musicbrainz.org/ws/2",
+                            properties.settingFor("musicbrainz").getBaseUrl());
+                    assertEquals("https://itunes.apple.com", properties.settingFor("itunes").getBaseUrl());
+                });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

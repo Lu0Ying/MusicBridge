@@ -26,6 +26,8 @@ export interface EnrichMetadataView {
   isrc: string | null;
   recordingMbid: string | null;
   releaseMbid: string | null;
+  /** 契约 §3.3：该曲目的 Apple 商店页直链；取不到即 null，由调用方回退搜索页 */
+  storePageUrl: string | null;
 }
 
 export interface EnrichCoverView {
@@ -132,6 +134,9 @@ const RETRYABLE_REASONS = new Set(['PROVIDER_UNREACHABLE', 'UPSTREAM_LIMITED']);
 /** Apple Music 商店页区域白名单：只接受固定 storefront，拼 URL 前必须过这一关 */
 const STORE_REGIONS = new Set(['cn', 'tw', 'hk', 'us', 'jp', 'sg']);
 
+/** 商店页域名白名单：后端下发的曲目页只允许这两个域名，其余一律丢弃 */
+const STORE_PAGE_HOSTS = new Set(['music.apple.com', 'itunes.apple.com']);
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
@@ -174,6 +179,34 @@ function stringMap(value: unknown): Record<string, string> {
   return result;
 }
 
+/**
+ * 校验后端下发的 Apple 曲目页（`metadata.storePageUrl`）。
+ * 该地址最终由主进程交给系统浏览器打开，因此必须在这里把协议与域名收紧：
+ * 只允许 https + music.apple.com/itunes.apple.com，且不接受带凭据的地址。
+ */
+export function sanitizeStorePageUrl(value: unknown): string | null {
+  const raw = optStr(value);
+  if (!raw) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') {
+    return null;
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return null;
+  }
+  if (!STORE_PAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return null;
+  }
+  return parsed.toString();
+}
+
 function parseMetadata(value: unknown): EnrichMetadataView {
   const record = asRecord(value);
   return {
@@ -184,7 +217,8 @@ function parseMetadata(value: unknown): EnrichMetadataView {
     durationMs: optNum(record?.durationMs),
     isrc: optStr(record?.isrc),
     recordingMbid: optStr(record?.recordingMbid),
-    releaseMbid: optStr(record?.releaseMbid)
+    releaseMbid: optStr(record?.releaseMbid),
+    storePageUrl: sanitizeStorePageUrl(record?.storePageUrl)
   };
 }
 
@@ -333,8 +367,9 @@ export function parsePreviewStreamUrl(raw: string): string | null {
 }
 
 /**
- * Apple 商店页链接：契约响应里没有 trackViewUrl 字段，
- * 因此这里生成的是「该曲目在 Apple Music 的搜索页」而不是精确曲目页，
+ * Apple 商店页链接的**回退**方案：当 enrich 没给出 `metadata.storePageUrl` 时，
+ * 退而打开「该曲目在 Apple Music 的搜索页」。搜索页只算部分满足 Apple Promo Content
+ * 的商店页要求，因此 `STORE_PAGE_LINK_MISSING` 仍然成立，不得据此判定试听合规。
  * 由主进程 shell.openExternal 打开，渲染进程始终拿不到第三方 URL。
  */
 export function buildStoreSearchUrl(input: {
@@ -350,6 +385,24 @@ export function buildStoreSearchUrl(input: {
   const region = STORE_REGIONS.has(regionRaw) ? regionRaw : 'cn';
   const term = [title, ...input.artists.filter((artist) => artist.trim() !== '')].join(' ');
   return `https://music.apple.com/${region}/search?term=${encodeURIComponent(term)}`;
+}
+
+/**
+ * 商店页选路：优先用 enrich 下发的精确曲目页，缺失时才回退搜索页。
+ * `exact=false` 表示只拿到了搜索页——Apple Promo Content 的"对应商店页面"条件并未真正满足。
+ */
+export function resolveStorePageUrl(input: {
+  storePageUrl: string | null;
+  title: string;
+  artists: string[];
+  region?: string | null;
+}): { url: string; exact: boolean } | null {
+  const exact = input.storePageUrl !== null && input.storePageUrl !== '' ? input.storePageUrl : null;
+  if (exact !== null) {
+    return { url: exact, exact: true };
+  }
+  const fallback = buildStoreSearchUrl({ title: input.title, artists: input.artists, region: input.region });
+  return fallback === null ? null : { url: fallback, exact: false };
 }
 
 /** 只保留年份；非法或非 4 位年份返回 null，避免把 0000/9999 当发行年 */

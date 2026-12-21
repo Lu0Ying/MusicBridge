@@ -12,7 +12,9 @@ import java.util.List;
  * <p>逐条结论（对照 https://performance-partners.apple.com/search-api）：</p>
  * <ol>
  *   <li>仅用于推广对应 Apple 商店内容 —— 产品内只播放当前识别歌曲，满足；</li>
- *   <li>提供 Apple 商店页面链接 —— 契约 §4.1 的响应里没有商店页字段，界面也无可跳转入口，<b>不满足</b>；</li>
+ *   <li>提供 Apple 商店页面链接 —— 契约 §3.3 已下发 {@code metadata.storePageUrl}（iTunes {@code trackViewUrl}），
+ *   桌面端商店页入口优先打开该精确曲目页；但 {@code blockingConditions()} 里的 {@code STORE_PAGE_LINK_MISSING}
+ *   本批**未移除**，因为合规判定整体仍由 {@code terms-verified} 关闭，条目增删需要单独确认；</li>
  *   <li>按需展示 Apple 商店徽章 —— 桌面端未实现，<b>不满足</b>；</li>
  *   <li>展示 "provided courtesy of iTunes" —— 桌面端未实现，<b>不满足</b>；</li>
  *   <li>仅以流式方式使用 —— 后端只做代理转发，满足；</li>

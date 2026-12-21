@@ -42,6 +42,8 @@ public class MetadataFusionService {
     /** 时长以识别结果为准（时长是"这段音频多长"，识别结果最贴近）；标识符只认 MusicBrainz */
     private static final List<String> DURATION_RANK = List.of(CANDIDATE, MUSICBRAINZ, ITUNES);
     private static final List<String> IDENTIFIER_RANK = List.of(MUSICBRAINZ);
+    /** 商店页只有 Apple 提供；来源不参与融合（被判定为另一首歌）时该字段必须为 null */
+    private static final List<String> STORE_PAGE_RANK = List.of(ITUNES);
 
     public FusionResult fuse(CandidateMetadata candidate, MetadataRecord musicbrainz, MetadataRecord itunes) {
         Source brainz = Source.fromMetadata(MUSICBRAINZ, musicbrainz);
@@ -129,8 +131,10 @@ public class MetadataFusionService {
                 source -> source.recordingMbid, provenance, conflicts);
         String releaseMbid = pick("releaseMbid", ranked(order, IDENTIFIER_RANK),
                 source -> source.releaseMbid, provenance, conflicts);
+        String storePageUrl = pick("storePageUrl", ranked(order, STORE_PAGE_RANK),
+                source -> source.storePageUrl, provenance, conflicts);
         return new FusedMetadata(title, artists == null ? List.of() : artists, album, releaseDate,
-                durationMs, isrc, recordingMbid, releaseMbid);
+                durationMs, isrc, recordingMbid, releaseMbid, storePageUrl);
     }
 
     /** 按固定排名重排来源，未出现的来源自动忽略 */
@@ -246,11 +250,12 @@ public class MetadataFusionService {
      */
     private record Source(String name, String title, List<String> artists, String album,
                           LocalDate releaseDate, Integer durationMs, String isrc,
-                          String recordingMbid, String releaseMbid, List<String> coverUrls) {
+                          String recordingMbid, String releaseMbid, List<String> coverUrls,
+                          String storePageUrl) {
 
         static Source fromMetadata(String name, MetadataRecord record) {
             if (record == null || record.recording() == null) {
-                return new Source(name, null, List.of(), null, null, null, null, null, null, List.of());
+                return new Source(name, null, List.of(), null, null, null, null, null, null, List.of(), null);
             }
             RecordingDTO recording = record.recording();
             List<ReleaseDTO> releases = record.releases();
@@ -266,7 +271,8 @@ public class MetadataFusionService {
                     isrc,
                     recording.mbid(),
                     primary == null ? null : primary.mbid(),
-                    record.coverUrls());
+                    record.coverUrls(),
+                    record.storePageUrl());
         }
 
         static Source fromCandidate(CandidateMetadata candidate) {
@@ -279,7 +285,8 @@ public class MetadataFusionService {
                     candidate.isrc(),
                     candidate.externalId("MBID"),
                     null,
-                    List.of());
+                    List.of(),
+                    null);
         }
 
         boolean present() {

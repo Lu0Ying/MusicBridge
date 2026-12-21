@@ -336,3 +336,59 @@ test('29. 非法 enrich 响应视为解析失败，不猜测状态', () => {
   assert.equal(descriptor.parseEnrichBody({ matchStatus: 'MATCHED' }).metadata.title, null);
   assert.equal(descriptor.parsePreviewBody({ available: 'yes' }), null);
 });
+
+test('30. 精确曲目页：优先使用后端下发的 Apple 曲目页，不被搜索页替代', () => {
+  const enrich = descriptor.parseEnrichBody({
+    ...ENRICH_MATCHED,
+    metadata: {
+      ...ENRICH_MATCHED.metadata,
+      storePageUrl: 'https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738&uo=4'
+    }
+  });
+  assert.equal(
+    enrich.metadata.storePageUrl,
+    'https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738&uo=4'
+  );
+  const resolved = descriptor.resolveStorePageUrl({
+    storePageUrl: enrich.metadata.storePageUrl,
+    title: '晴天',
+    artists: ['周杰倫'],
+    region: 'TW'
+  });
+  assert.equal(resolved.exact, true);
+  assert.equal(resolved.url.includes('/album/'), true);
+});
+
+test('31. 曲目页白名单：非 https、非 Apple 域名、带凭据一律丢弃并回退搜索页', () => {
+  const rejected = [
+    'http://music.apple.com/tw/album/x/1?i=2',
+    'https://evil.example.com/tw/album/x/1?i=2',
+    'https://user:pass@music.apple.com/tw/album/x/1',
+    'javascript:alert(1)',
+    'not a url'
+  ];
+  for (const value of rejected) {
+    assert.equal(descriptor.sanitizeStorePageUrl(value), null, value);
+    const enrich = descriptor.parseEnrichBody({
+      ...ENRICH_MATCHED,
+      metadata: { ...ENRICH_MATCHED.metadata, storePageUrl: value }
+    });
+    assert.equal(enrich.metadata.storePageUrl, null);
+    const resolved = descriptor.resolveStorePageUrl({
+      storePageUrl: enrich.metadata.storePageUrl,
+      title: '晴天',
+      artists: ['周杰倫'],
+      region: 'TW'
+    });
+    assert.equal(resolved.exact, false);
+    assert.equal(resolved.url.startsWith('https://music.apple.com/tw/search?term='), true);
+  }
+  assert.equal(descriptor.sanitizeStorePageUrl(undefined), null);
+});
+
+test('32. 曲目页选路：没有歌名也没有曲目页时不生成任何链接', () => {
+  assert.equal(
+    descriptor.resolveStorePageUrl({ storePageUrl: null, title: '   ', artists: [], region: 'TW' }),
+    null
+  );
+});

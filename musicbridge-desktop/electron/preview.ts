@@ -3,13 +3,13 @@ import { ConfigStore } from './config';
 import type { AuthManager } from './auth';
 import {
   buildPreviewStreamUrl,
-  buildStoreSearchUrl,
   classifyPlaybackHttpStatus,
   parseEnrichBody,
   parsePreviewBody,
   parsePreviewStreamUrl,
   previewPlaybackErrorText,
   PreviewDescriptorStore,
+  resolveStorePageUrl,
   type CoverOutcomeView,
   type EnrichOutcomeView,
   type EnrichView,
@@ -65,6 +65,14 @@ function fail(code: string, message: string, retryable = false): { code: string;
 }
 
 /**
+ * 送去渲染进程的补全结果副本：清掉 Apple 曲目页地址。
+ * 渲染进程既不导航也不加载第三方地址，"打开商店页"统一由主进程从 enrichCache 取。
+ */
+function rendererSafeEnrich(view: EnrichView): EnrichView {
+  return { ...view, metadata: { ...view.metadata, storePageUrl: null } };
+}
+
+/**
  * 试听与补全的主进程控制器。
  *
  * 安全边界：
@@ -111,9 +119,9 @@ export class PreviewController {
     }
     this.enrichCache.set(candidateId, view);
     this.log(
-      `候选补全完成 candidateId=${candidateId} match=${view.matchStatus} cover=${view.cover.available ? view.cover.source ?? 'unknown' : 'none'}`
+      `候选补全完成 candidateId=${candidateId} match=${view.matchStatus} cover=${view.cover.available ? view.cover.source ?? 'unknown' : 'none'} 曲目页=${view.metadata.storePageUrl !== null}`
     );
-    return { ok: true, statusCode: sent.statusCode, view, error: null };
+    return { ok: true, statusCode: sent.statusCode, view: rendererSafeEnrich(view), error: null };
   }
 
   async describe(recognitionId: string, candidateId: string, force = false): Promise<PreviewOutcomeView> {
@@ -292,24 +300,30 @@ export class PreviewController {
     }
   }
 
-  /** 打开 Apple Music 搜索页；URL 由主进程拼装，渲染进程只传候选 ID */
+  /**
+   * 打开 Apple 商店页：优先用 enrich 下发的真实曲目页（`metadata.storePageUrl`），
+   * 只有缺失时才回退到搜索页。URL 全部由主进程决定，渲染进程只传候选 ID。
+   */
   async openStorePage(candidateId: string): Promise<{ ok: boolean; error: string | null }> {
     const enrich = this.enrichCache.get(candidateId);
     const entry = this.descriptors.get(candidateId);
     if (!enrich) {
       return { ok: false, error: '缺少曲目资料，无法打开商店页' };
     }
-    const url = buildStoreSearchUrl({
+    const resolved = resolveStorePageUrl({
+      storePageUrl: enrich.metadata.storePageUrl,
       title: enrich.metadata.title ?? '',
       artists: enrich.metadata.artists,
       region: entry?.view.region ?? null
     });
-    if (!url) {
+    if (!resolved) {
       return { ok: false, error: '缺少曲目名称，无法打开商店页' };
     }
     try {
-      await shell.openExternal(url);
-      this.log(`已在系统浏览器打开 Apple Music 商店页 candidateId=${candidateId}`);
+      await shell.openExternal(resolved.url);
+      this.log(
+        `已在系统浏览器打开 Apple 商店页 candidateId=${candidateId} 精确曲目页=${resolved.exact}`
+      );
       return { ok: true, error: null };
     } catch (error) {
       this.log(`打开商店页失败：${error instanceof Error ? error.message : String(error)}`);

@@ -46,7 +46,8 @@ public record EnrichResponse(String recognitionId,
                                   Integer durationMs,
                                   String isrc,
                                   String recordingMbid,
-                                  String releaseMbid) {
+                                  String releaseMbid,
+                                  String storePageUrl) {
 
         static MetadataPayload from(FusedMetadata metadata) {
             if (metadata == null) {
@@ -54,7 +55,7 @@ public record EnrichResponse(String recognitionId,
             }
             return new MetadataPayload(metadata.title(), metadata.artists(), metadata.album(),
                     metadata.releaseDate(), metadata.durationMs(), metadata.isrc(),
-                    metadata.recordingMbid(), metadata.releaseMbid());
+                    metadata.recordingMbid(), metadata.releaseMbid(), metadata.storePageUrl());
         }
     }
 

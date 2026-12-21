@@ -94,7 +94,7 @@ class CandidateEnrichApiTest {
     void unmatchedCandidateSerializesExplicitNulls() throws Exception {
         when(service.enrich("local-user", TASK_ID, CANDIDATE_ID)).thenReturn(new CandidateEnrichment(
                 TASK_ID, CANDIDATE_ID, MatchStatus.UNMATCHED, null,
-                new FusedMetadata("晴天", List.of("周杰倫"), null, null, 269_000, null, null, null),
+                new FusedMetadata("晴天", List.of("周杰倫"), null, null, 269_000, null, null, null, null),
                 Map.of("title", "RECOGNITION_CANDIDATE"),
                 List.of(), new CoverDescriptor(false, null, null, null, "COVER_NOT_FOUND"),
                 false, NOW));
@@ -110,6 +110,7 @@ class CandidateEnrichApiTest {
                 .andExpect(jsonPath("$.metadata.releaseDate").value(nullValue()))
                 .andExpect(jsonPath("$.metadata.isrc").value(nullValue()))
                 .andExpect(jsonPath("$.metadata.recordingMbid").value(nullValue()))
+                .andExpect(jsonPath("$.metadata.storePageUrl").value(nullValue()))
                 .andExpect(jsonPath("$.cover.available").value(false))
                 .andExpect(jsonPath("$.cover.url").value(nullValue()))
                 .andExpect(jsonPath("$.cover.reason").value("COVER_NOT_FOUND"))
@@ -125,8 +126,10 @@ class CandidateEnrichApiTest {
         when(service.enrich(eq("local-user"), eq(TASK_ID), eq(CANDIDATE_ID))).thenReturn(new CandidateEnrichment(
                 TASK_ID, CANDIDATE_ID, MatchStatus.MATCHED, 0.95,
                 new FusedMetadata("晴天", List.of("周杰倫"), "葉惠美", LocalDate.of(2003, 7, 31),
-                        269_000, "TW-A12-03-00001", "mb-1", "release-1"),
-                Map.of("title", "MUSICBRAINZ", "durationMs", "RECOGNITION_CANDIDATE"),
+                        269_000, "TW-A12-03-00001", "mb-1", "release-1",
+                        "https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738"),
+                Map.of("title", "MUSICBRAINZ", "durationMs", "RECOGNITION_CANDIDATE",
+                        "storePageUrl", "ITUNES"),
                 List.of(new FusionConflict("album", "葉惠美", "叶惠美", "ITUNES", "SOURCE_PRIORITY")),
                 new CoverDescriptor(true,
                         "/api/v1/recognitions/" + TASK_ID + "/candidates/" + CANDIDATE_ID + "/cover?size=500",
@@ -138,6 +141,9 @@ class CandidateEnrichApiTest {
                 .andExpect(jsonPath("$.confidence").value(0.95))
                 .andExpect(jsonPath("$.metadata.releaseDate").value("2003-07-31"))
                 .andExpect(jsonPath("$.metadata.recordingMbid").value("mb-1"))
+                .andExpect(jsonPath("$.metadata.storePageUrl")
+                        .value("https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738"))
+                .andExpect(jsonPath("$.provenance.storePageUrl").value("ITUNES"))
                 .andExpect(jsonPath("$.cover.available").value(true))
                 .andExpect(jsonPath("$.cover.size").value(500))
                 .andExpect(jsonPath("$.cover.source").value("ITUNES"))

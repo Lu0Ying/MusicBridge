@@ -56,6 +56,25 @@ class ItunesProviderTest {
         assertEquals("HK", preview.region());
         assertEquals(30, preview.durationSeconds());
         assertEquals("audio/mp4", preview.mimeType());
+        // Apple Promo Content 要求展示对应商店页：trackViewUrl 必须原样带出
+        assertEquals("https://music.apple.com/tw/album/123", record.storePageUrl());
+    }
+
+    @Test
+    void storePageMustBeHttpsOtherwiseDropped() {
+        List<String> rejected = List.of("http://music.apple.com/tw/album/123", "javascript:alert(1)", "   ");
+        for (String trackViewUrl : rejected) {
+            ItunesTrack track = new ItunesTrack("123", "晴天", "周杰倫", "葉惠美",
+                    LocalDate.of(2003, 7, 31), 269746L,
+                    "https://is1.mzstatic.com/image/thumb/abc/100x100bb.jpg",
+                    "https://audio-ssl.itunes.apple.com/preview/abc.m4a", "TWN", trackViewUrl);
+            ItunesProvider provider = new ItunesProvider(new StubClient(Map.of("TW", List.of(track))), CLOCK);
+
+            MetadataRecord record = provider.lookup(MetadataQuery.byTitle("晴天", List.of("周杰倫"), null), CTX);
+
+            assertTrue(record.hasMatch());
+            assertNull(record.storePageUrl(), "非 https 的商店页必须置空：" + trackViewUrl);
+        }
     }
 
     @Test

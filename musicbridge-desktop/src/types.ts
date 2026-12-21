@@ -382,6 +382,8 @@ export interface EnrichMetadataView {
   isrc: string | null;
   recordingMbid: string | null;
   releaseMbid: string | null;
+  /** 主进程在送去渲染前会清空该字段：第三方地址只留在主进程，渲染进程恒为 null */
+  storePageUrl: string | null;
 }
 
 export interface EnrichCoverView {

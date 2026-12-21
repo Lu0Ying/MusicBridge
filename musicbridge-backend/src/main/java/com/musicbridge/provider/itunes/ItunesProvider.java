@@ -140,7 +140,20 @@ public class ItunesProvider implements MetadataProvider, PreviewProvider {
         String cover = upscaleArtwork(track.artworkUrl100());
         SourceRef source = new SourceRef(PROVIDER_ID, track.trackId(), "APPLE_PROMO_CONTENT", clock.instant());
         return new MetadataRecord(null, recording, releases, List.of(),
-                cover == null ? List.of() : List.of(cover), null, source);
+                cover == null ? List.of() : List.of(cover), null, source, storePage(track.trackViewUrl()));
+    }
+
+    /**
+     * Apple 商店页直链（trackViewUrl）。
+     * <p>只接受 https 形式；取不到或格式异常一律返回 null，让客户端回退到搜索页，
+     * 不允许后端拼地址或补造曲目页。</p>
+     */
+    private String storePage(String trackViewUrl) {
+        if (trackViewUrl == null || trackViewUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = trackViewUrl.trim();
+        return trimmed.startsWith("https://") ? trimmed : null;
     }
 
     /** artworkUrl100 的尺寸段可替换为更大尺寸；取不到时保留原值，不臆造地址 */

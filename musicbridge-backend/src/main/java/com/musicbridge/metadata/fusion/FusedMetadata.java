@@ -14,5 +14,6 @@ public record FusedMetadata(String title,
                             Integer durationMs,
                             String isrc,
                             String recordingMbid,
-                            String releaseMbid) {
+                            String releaseMbid,
+                            String storePageUrl) {
 }

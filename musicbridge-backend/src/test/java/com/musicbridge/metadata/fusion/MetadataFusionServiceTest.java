@@ -52,13 +52,19 @@ class MetadataFusionServiceTest {
 
     private static MetadataRecord itunes(String album, LocalDate date, Integer durationMs,
                                          List<String> artists, List<String> coverUrls) {
+        return itunesWithStorePage(album, date, durationMs, artists, coverUrls, null);
+    }
+
+    private static MetadataRecord itunesWithStorePage(String album, LocalDate date, Integer durationMs,
+                                                      List<String> artists, List<String> coverUrls,
+                                                      String storePageUrl) {
         RecordingDTO recording = new RecordingDTO(null, "晴天", artists,
                 Map.of("ITUNES_ID", "123"), durationMs == null ? null : Duration.ofMillis(durationMs),
                 date, VersionType.ORIGINAL, null);
         List<ReleaseDTO> releases = album == null ? List.of()
                 : List.of(new ReleaseDTO(null, album, date, "TW", "official", null));
         return new MetadataRecord(null, recording, releases, List.of(), coverUrls, null,
-                new SourceRef("itunes", "123", "APPLE_PROMO_CONTENT", Instant.EPOCH));
+                new SourceRef("itunes", "123", "APPLE_PROMO_CONTENT", Instant.EPOCH), storePageUrl);
     }
 
     @Test
@@ -226,8 +232,7 @@ class MetadataFusionServiceTest {
     }
 
     @Test
-    void unmatchedKeepsBaseRecognitionAndDropsExternalCovers() {
-        FusionResult result = service.fuse(candidate(null),
+    void unmatchedKeepsBaseRecognitionAndDropsExternalCovers() {        FusionResult result = service.fuse(candidate(null),
                 brainz("rec-1", null, "葉惠美", LocalDate.of(2003, 7, 31), 269000,
                         List.of("陈松伶"), List.of("https://coverartarchive.org/release/rel-1/front-500")),
                 itunes("别的专辑", null, null, List.of("别人"),
@@ -238,5 +243,40 @@ class MetadataFusionServiceTest {
         assertEquals(List.of("周杰倫"), result.metadata().artists());
         assertTrue(result.covers().isEmpty());
         assertEquals("RECOGNITION_CANDIDATE", result.provenance().get("artists"));
+    }
+
+    @Test
+    void itunesStorePageIsExposedWithFieldProvenance() {
+        // Apple Promo Content 要求展示对应商店页，链接必须原样透出并标来源
+        FusionResult result = service.fuse(candidate(null), null,
+                itunesWithStorePage("葉惠美", LocalDate.of(2003, 7, 31), 269746, List.of("周杰倫"),
+                        List.of(), "https://music.apple.com/tw/album/x/535824731?i=535824738"));
+
+        assertEquals("https://music.apple.com/tw/album/x/535824731?i=535824738",
+                result.metadata().storePageUrl());
+        assertEquals("ITUNES", result.provenance().get("storePageUrl"));
+    }
+
+    @Test
+    void storePageStaysNullWhenUpstreamProvidesNoLink() {
+        FusionResult result = service.fuse(candidate(null), null,
+                itunes("葉惠美", LocalDate.of(2003, 7, 31), 269746, List.of("周杰倫"), List.of()));
+
+        assertNull(result.metadata().storePageUrl());
+        assertFalse(result.provenance().containsKey("storePageUrl"));
+    }
+
+    @Test
+    void storePageIsDroppedWhenItunesIsJudgedAnotherSong() {
+        // iTunes 被判为另一首歌（来源不参与融合）时，不能把它的曲目页当成本曲目的商店页
+        FusionResult result = service.fuse(candidate("TW-K12-03-00001"),
+                brainz("rec-1", "TW-K12-03-00001", "葉惠美", LocalDate.of(2003, 7, 31), 269746,
+                        List.of("周杰倫"), List.of()),
+                itunesWithStorePage("别的专辑", null, 180000, List.of("别人"),
+                        List.of(), "https://music.apple.com/tw/album/other/1?i=2"));
+
+        assertEquals(MatchStatus.MATCHED, result.matchStatus());
+        assertNull(result.metadata().storePageUrl());
+        assertFalse(result.provenance().containsKey("storePageUrl"));
     }
 }

@@ -61,7 +61,8 @@
     "durationMs": 269746,
     "isrc": null,
     "recordingMbid": "729c6839-a400-41aa-aeb1-dfe657dc8be2",
-    "releaseMbid": "faf326c3-22aa-4f5f-baf7-121d37a9fa66"
+    "releaseMbid": "faf326c3-22aa-4f5f-baf7-121d37a9fa66",
+    "storePageUrl": "https://music.apple.com/tw/album/晴天/535824731?i=535824738&uo=4"
   },
   "cover": {
     "available": false,
@@ -97,12 +98,15 @@
 | `confidence` | number \| null | 0.95（标识符命中）/ 0.75（辅助字段命中）/ null（未匹配） |
 | `metadata` | object | 子字段**全部允许 null**，缺失不补造 |
 | `metadata.releaseDate` | date \| null | 取最早发行日期；多发行冲突时见 6.2 |
+| `metadata.storePageUrl` | string \| null | 该曲目的 Apple 商店页直链（iTunes `trackViewUrl`，仅 https）；取不到即 `null`，**不得拼搜索页冒充**。字段恒出现，来源写入 `provenance.storePageUrl` |
 | `cover` | object | 无封面时 `available=false`，`url` 恒为 `null` |
 | `provenance` | object | 字段级来源，值域 `MUSICBRAINZ \| ITUNES \| RECOGNITION_CANDIDATE` |
 | `conflicts` | array | 只在真的出现多源不同值时出现；无冲突返回 `[]` |
 | `cached` | boolean | 命中后端进程内 10 分钟 TTL 缓存 |
 
 **`cover.url` 恒为本机相对路径**（如 `/api/v1/recognitions/.../cover?size=500`），**后端不下发 CAA / Apple 的第三方 URL**。原因：第三方 URL 一旦下发，Renderer 必然直连，泄露 Referer、绕过 Range 治理、无法保证条款。
+
+**唯一例外是 `metadata.storePageUrl`**：Apple Promo Content 条件要求展示"对应的 Apple 商店页面"，该链接必须由 iTunes `trackViewUrl` 原样给出，后端不得拼装或猜测。约束：① 只允许 `https`，其他形式一律置 `null`；② 客户端只允许在主进程用系统浏览器打开，且必须校验域名为 `music.apple.com`/`itunes.apple.com`，**不得交给 Renderer 直接导航、不得 `<img>`/`<audio>` 加载**；③ 该链接不参与封面/试听，缺失时客户端回退到搜索页，并把 `STORE_PAGE_LINK_MISSING` 视为未满足条件。
 
 ### 3.4 错误
 
@@ -221,15 +225,17 @@
 | `durationMs` | 候选（识别时实测）> MusicBrainz `length` > iTunes `trackTimeMillis` | 同上 | 候选时长优先，因为它是本次实际采集片段的上下文 |
 | `isrc` | 仅 MusicBrainz | 缺失即 null | 不做推算 |
 | `recordingMbid` / `releaseMbid` | 仅 MusicBrainz | 缺失即 null | 不伪造标识符 |
+| `storePageUrl` | 仅 iTunes（`trackViewUrl`） | 缺失即 null | 不做推算；iTunes 来源未参与融合时（被判为另一首歌）也置 null |
 
 规则约束（保持可测试、不做规则引擎）：单源优先、非空优先、冲突必记录、未匹配必标记。字段来源写入响应 `provenance`，**本阶段不落库**（见第八节迁移结论）。
 
 ### 6.3 查询顺序（每一步都有预算，最多 3 次外部请求）
 
 1. 候选 `externalIds.MBID` 存在 → MusicBrainz 直查 recording（1 次）
-2. 无 MBID → MusicBrainz 检索 `recording + artist`（1 次），命中后校验艺人
-3. 仍无 → iTunes `search`（1 次），地区顺序 `TW → HK → US`
-4. 仍无 → `UNMATCHED`
+2. 否则候选带 `isrc` → MusicBrainz `isrc:` 检索（1 次）。**MB 未收录该 ISRC 时结果为空，不在同一请求里回退标题检索**：本地限流 1 req/s 不允许紧邻二次请求，且模糊命中会覆盖 iTunes 已核实的专辑/发行日期（实测见 `evidence/m2/mb-isrc-search.json` 与 `mb-search.json`）
+3. 无 MBID 且无 ISRC → MusicBrainz 检索 `recording + artist`（1 次），命中后校验艺人
+4. 仍无 → iTunes `search`（1 次），地区顺序 `TW → HK → US`
+5. 仍无 → `UNMATCHED`
 
 - MusicBrainz 遵循 1 req/s（`application.yml` 已配 `requests-per-second: 1`、`burst-capacity: 1`），且必须带可识别 UA。
 - 实测 MusicBrainz search 端点会返回 503（`X-RateLimit-Zone: search`），实现必须**最多重试 2 次、指数退避 1 s/3 s**，不得在面板请求里做串行批量补全。

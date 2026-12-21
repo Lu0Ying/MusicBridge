@@ -63,6 +63,66 @@ public class RecognitionApiException extends RuntimeException {
                 "Mock 识别结果禁止入库", false);
     }
 
+    /**
+     * 补全阶段没有可用元数据 Provider，或全部上游失败。
+     * <p>与 {@code UNMATCHED} 语义严格区分：前者是"没能问到"，后者是"问到了但确认不是同一首"。
+     * 因此这里必须是 503 + 可重试，而不是 200 + 未匹配。</p>
+     */
+    public static RecognitionApiException metadataUnavailable() {
+        return new RecognitionApiException(HttpStatus.SERVICE_UNAVAILABLE, "METADATA_UNAVAILABLE",
+                "当前无可用元数据来源，补全暂不可用", true);
+    }
+
+    /** 任务尚未成功完成，没有可补全的候选 */
+    public static RecognitionApiException taskNotSucceeded() {
+        return new RecognitionApiException(HttpStatus.CONFLICT, "TASK_NOT_SUCCEEDED",
+                "识别任务尚未成功完成", false);
+    }
+
+    /** 同一候选在 30 秒内重复请求且上游刚刚失败过 */
+    public static RecognitionApiException rateLimited(String message) {
+        return new RecognitionApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", message, true);
+    }
+
+    /** 封面：所有来源都没有封面 */
+    public static RecognitionApiException coverNotFound() {
+        return new RecognitionApiException(HttpStatus.NOT_FOUND, "COVER_NOT_FOUND",
+                "该候选没有可用封面", false);
+    }
+
+    /** 封面：来源存在但取图失败（非 2xx / 非图片 / 超限 / 超时） */
+    public static RecognitionApiException coverUpstreamFailed(String message) {
+        return new RecognitionApiException(HttpStatus.BAD_GATEWAY, "COVER_UPSTREAM_FAILED", message, true);
+    }
+
+    /** 试听：该候选没有可用试听（正常业务结果之外的显式不可用） */
+    public static RecognitionApiException previewNotAvailable(String message) {
+        return new RecognitionApiException(HttpStatus.CONFLICT, "PREVIEW_NOT_AVAILABLE", message, false);
+    }
+
+    /** 试听描述符已过期，需要重新获取 */
+    public static RecognitionApiException previewExpired() {
+        return new RecognitionApiException(HttpStatus.GONE, "PREVIEW_EXPIRED",
+                "试听引用已过期，请重新获取", false);
+    }
+
+    /** 同一用户已有进行中的试听流 */
+    public static RecognitionApiException previewBusy() {
+        return new RecognitionApiException(HttpStatus.TOO_MANY_REQUESTS, "PREVIEW_BUSY",
+                "已有试听流在进行中", true);
+    }
+
+    /** 试听流上游返回非预期状态 */
+    public static RecognitionApiException previewUpstreamFailed(String message) {
+        return new RecognitionApiException(HttpStatus.BAD_GATEWAY, "PREVIEW_UPSTREAM_FAILED", message, true);
+    }
+
+    /** 试听流上游超时 */
+    public static RecognitionApiException previewTimeout() {
+        return new RecognitionApiException(HttpStatus.GATEWAY_TIMEOUT, "PREVIEW_TIMEOUT",
+                "试听上游响应超时", true);
+    }
+
     public HttpStatus status() {
         return status;
     }

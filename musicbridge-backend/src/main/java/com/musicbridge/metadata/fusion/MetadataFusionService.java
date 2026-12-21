@@ -29,14 +29,19 @@ public class MetadataFusionService {
 
     private static final double S1_CONFIDENCE = 0.95;
     private static final double S2_CONFIDENCE = 0.75;
-    private static final double S3_CONFIDENCE = 0.0;
+    /** UNMATCHED 不编造置信度 */
+    private static final Double S3_CONFIDENCE = null;
     private static final int DURATION_TOLERANCE_MS = 5000;
 
     private static final String MUSICBRAINZ = "MUSICBRAINZ";
     private static final String ITUNES = "ITUNES";
     private static final String CANDIDATE = "RECOGNITION_CANDIDATE";
-    private static final String REASON_PRIORITY = "PRIORITY_CONFLICT";
+    private static final String REASON_PRIORITY = "SOURCE_PRIORITY";
     private static final String REASON_IDENTIFIER = "IDENTIFIER_MISMATCH";
+
+    /** 时长以识别结果为准（时长是"这段音频多长"，识别结果最贴近）；标识符只认 MusicBrainz */
+    private static final List<String> DURATION_RANK = List.of(CANDIDATE, MUSICBRAINZ, ITUNES);
+    private static final List<String> IDENTIFIER_RANK = List.of(MUSICBRAINZ);
 
     public FusionResult fuse(CandidateMetadata candidate, MetadataRecord musicbrainz, MetadataRecord itunes) {
         Source brainz = Source.fromMetadata(MUSICBRAINZ, musicbrainz);
@@ -98,7 +103,7 @@ public class MetadataFusionService {
         return new FusionResult(MatchStatus.UNMATCHED, S3_CONFIDENCE, metadata, provenance, conflicts, List.of());
     }
 
-    private FusionResult assemble(MatchStatus status, double confidence, List<Source> order,
+    private FusionResult assemble(MatchStatus status, Double confidence, List<Source> order,
                                   List<FusionConflict> conflicts, List<FusedCover> covers) {
         Map<String, String> provenance = new LinkedHashMap<>();
         FusedMetadata metadata = pickFields(order, provenance, conflicts);
@@ -106,8 +111,10 @@ public class MetadataFusionService {
     }
 
     /**
-     * 字段级仲裁：按 order 顺序取第一个有效值；后续来源若有不同的非空值则记一条冲突。
+     * 字段级仲裁：按每个字段自己的优先顺序取第一个有效值；后续来源若有不同的非空值则记一条冲突。
      * <p>空值永远不覆盖有效值：null / 空串 / 空列表直接跳过。</p>
+     * <p>字段顺序按契约固定：标题/艺人/专辑/发行日 MB → iTunes → 候选；时长 候选 → MB → iTunes；
+     * ISRC/MBID 只认 MusicBrainz（AudD 没有 MBID，iTunes 也不提供 ISRC）。</p>
      */
     private FusedMetadata pickFields(List<Source> order, Map<String, String> provenance,
                                      List<FusionConflict> conflicts) {
@@ -115,12 +122,28 @@ public class MetadataFusionService {
         List<String> artists = pick("artists", order, source -> source.artists, provenance, conflicts);
         String album = pick("album", order, source -> source.album, provenance, conflicts);
         LocalDate releaseDate = pick("releaseDate", order, source -> source.releaseDate, provenance, conflicts);
-        Integer durationMs = pick("durationMs", order, source -> source.durationMs, provenance, conflicts);
-        String isrc = pick("isrc", order, source -> source.isrc, provenance, conflicts);
-        String recordingMbid = pick("recordingMbid", order, source -> source.recordingMbid, provenance, conflicts);
-        String releaseMbid = pick("releaseMbid", order, source -> source.releaseMbid, provenance, conflicts);
+        Integer durationMs = pick("durationMs", ranked(order, DURATION_RANK), source -> source.durationMs,
+                provenance, conflicts);
+        String isrc = pick("isrc", ranked(order, IDENTIFIER_RANK), source -> source.isrc, provenance, conflicts);
+        String recordingMbid = pick("recordingMbid", ranked(order, IDENTIFIER_RANK),
+                source -> source.recordingMbid, provenance, conflicts);
+        String releaseMbid = pick("releaseMbid", ranked(order, IDENTIFIER_RANK),
+                source -> source.releaseMbid, provenance, conflicts);
         return new FusedMetadata(title, artists == null ? List.of() : artists, album, releaseDate,
                 durationMs, isrc, recordingMbid, releaseMbid);
+    }
+
+    /** 按固定排名重排来源，未出现的来源自动忽略 */
+    private List<Source> ranked(List<Source> order, List<String> rank) {
+        List<Source> ranked = new ArrayList<>();
+        for (String name : rank) {
+            for (Source source : order) {
+                if (source.name.equals(name)) {
+                    ranked.add(source);
+                }
+            }
+        }
+        return ranked;
     }
 
     private <T> T pick(String field, List<Source> order, Function<Source, T> getter,

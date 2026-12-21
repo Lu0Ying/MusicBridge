@@ -167,9 +167,10 @@ public class ProviderManager {
      * <p>仍然走统一编排（启用/优先级/限流/熔断/预算/调用日志/缓存），只是把选路范围
      * 限制在指定 providerId 上，避免为融合另建路由层。</p>
      */
-    public MetadataRecord lookupMetadataFrom(String providerId, MetadataQuery query, RequestContext ctx) {
+    public MetadataLookup lookupMetadataFrom(String providerId, MetadataQuery query, RequestContext ctx) {
         String cacheKey = "metadata:" + providerId + ":"
                 + CacheKeys.sha256Prefix(metadataKeySource(query), 16);
+        boolean cached = cache.get(cacheKey).isPresent();
         ProviderTask<MetadataRecord> task = new ProviderTask<>(
                 "metadata:" + providerId, ProviderCapability.METADATA, null,
                 provider -> provider.id().equals(providerId) && provider instanceof MetadataProvider,
@@ -177,7 +178,7 @@ public class ProviderManager {
                 MetadataRecord::hasMatch,
                 () -> new MetadataRecord(null, null, List.of(), List.of(), List.of(), null, null),
                 cacheKey, CacheCategory.METADATA, 1);
-        return execute(task, ctx);
+        return new MetadataLookup(execute(task, ctx), cached);
     }
 
     /**

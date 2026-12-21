@@ -82,7 +82,7 @@ class MetadataFusionServiceTest {
                         List.of("周杰倫"), List.of()), null);
 
         assertEquals(MatchStatus.UNMATCHED, result.matchStatus());
-        assertEquals(0.0, result.confidence(), 0.0001);
+        assertNull(result.confidence());
         assertNull(result.metadata().recordingMbid());
         assertEquals("RECOGNITION_CANDIDATE", result.provenance().get("title"));
         assertEquals(1, result.conflicts().size());
@@ -198,7 +198,7 @@ class MetadataFusionServiceTest {
         assertEquals(MatchStatus.PARTIAL, result.matchStatus());
         assertEquals("MUSICBRAINZ", result.provenance().get("album"));
         assertEquals("MUSICBRAINZ", result.provenance().get("recordingMbid"));
-        assertEquals("MUSICBRAINZ", result.provenance().get("durationMs"));
+        assertEquals("RECOGNITION_CANDIDATE", result.provenance().get("durationMs"));
         assertFalse(result.provenance().isEmpty());
     }
 

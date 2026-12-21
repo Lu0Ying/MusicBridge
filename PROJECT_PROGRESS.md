@@ -142,6 +142,43 @@
 - **`/clips` 实现**：已冻结并实现（V4 `clip` 表、`POST /api/v1/clips`、`GET /api/v1/clips/{clipId}`、`ClipService`、`ClipCleanupScheduler`，实现提交 `480267c`）。时长探测采用方案 B `net.jthink:jaudiotagger:3.0.1`（LGPL，封装在 `AudioMetadataProbe`，业务层不直接依赖；声明见 `musicbridge-backend/THIRD-PARTY-NOTICES.md`）。服务端实测时长为权威值，客户端 `durationMs` 偏差 > 2 秒返回 400；已知限制：该库读取容器/元数据时长，不等于完整解码验证，OGG 仅验证 Vorbis。全文见 [`research/musicbridge-phase1/CLIPS_CONTRACT.md`](research/musicbridge-phase1/CLIPS_CONTRACT.md)。
 - **MIME 别名边界（已决）**：契约与 `AudioFormat` 的五格式白名单逐条一致；实现额外接受“空 Content-Type”与 `application/octet-stream`（视为客户端未声明，跳过 MIME 判定），契约已记录该归一化规则。`audio/mp3`、`audio/m4a`、`audio/x-mpeg` 等非标准别名**刻意不放行**（415），属兼容性边界而非遗漏，已写入 `CLIPS_CONTRACT.md`。
 
+## 二·补充、MVP 阶段状态与已决策（2026-12-21）
+
+**基准文档**：[`research/musicbridge-mvp/MVP_IMPLEMENTATION_PLAN.md`](research/musicbridge-mvp/MVP_IMPLEMENTATION_PLAN.md)。M1–M8 为唯一执行基准，取代校准报告 C1–C6 的排期与验收口径；`research/musicbridge-calibration/` 保留为定位决策与技术调研依据。
+
+### 阶段状态
+
+| 阶段 | 状态 | 说明 |
+| --- | --- | --- |
+| 规划（校准 + MVP） | 已完成 | 校准提交 `ad5579e`、MVP 规划提交 `93ec493`，本次同步决策 |
+| M1 呼出 + 采集 + 真实识别 | **未开始（阻塞）** | AudD Token 为阻塞前置；无 Token 只允许完成采集技术验证，**不得标记完整通过** |
+| M2 元数据 + 封面 + 试听 | 未开始 | 依赖 M1 |
+| M3 曲库 / 歌单 / 历史 / 设置 | 未开始 | 依赖 M1 |
+| M4 歌词 | 未开始 | 依赖 M3 |
+| M5 翻译 + 音译 | 未开始 | 依赖 M4；Argos 为默认 Provider |
+| M6 合法下载 | 未开始 | 依赖 M3；Jamendo `client_id` 到位后才启用 Jamendo 源 |
+| M7 歌词生成 + 错误透明化 | 未开始 | 依赖 M5；生成能力默认关闭 |
+| M8 浏览器扩展 + 免安装包 + 端到端 | 未开始 | 依赖 M1、M2 |
+
+**MVP 全程不改已冻结契约**（`/clips`、`/recognitions`、`/api/v1/library/recordings*`），新增能力一律走新增端点；第一版不需要数据库迁移。
+
+### 已决策（2026-12-21）
+
+| # | 决策 | 关键约束 |
+| --- | --- | --- |
+| 1 | **AudD Token：申请** | 真实识别为 M1 硬性要求，禁止 Mock 冒充完成；Token 走本地安全配置（环境变量或未跟踪本地文件），不入 Git、不写日志；接入后先实测额度、成功率与中文歌曲识别表现 |
+| 2 | **Jamendo Client ID：申请** | 用于 CC 授权资源；每首资源记录许可证、来源与下载权限；不得宣传为商业流行歌下载；无合法来源时显示"暂无合法下载来源"，但允许收藏歌曲信息 |
+| 3 | **翻译：Argos 离线优先，DeepL 可选** | Argos 为默认 Provider；DeepL 仅用户主动配置后启用；核心歌词功能不依赖付费 API；译文记录来源、目标语言与处理状态 |
+| 4 | **歌词生成：接受，仅草稿且默认关闭** | LRCLIB 与用户导入优先；无歌词时由用户主动触发；结果标记 AI 草稿、不得伪装原始歌词；默认关闭、不自动覆盖；需用户确认后才保存为正式歌词 |
+| 5 | **打包：Windows 免安装压缩包优先** | 解压即运行，不要求代码签名；重点验证 Electron、Java 后端、音频采集组件与运行依赖完整打包；稳定后再评估签名安装包 |
+
+### 阻塞与未验证项
+
+- **阻塞**：AudD Token 尚未接入 → M1 不得标记为完整通过，MVP 不得宣称可用。
+- **软阻塞**：Jamendo `client_id` 未到位 → M6 仅 Internet Archive 可用。
+- **未验证（不阻塞推进）**：Deezer preview 条款与地区可用性；AudD 实际额度与中文识别率；MusicBrainz 中文覆盖；LRCLIB 中文覆盖；Argos 翻译质量；歌词生成质量；扩展捕获后标签页静音；sidecar 打包完整性。
+- **事实边界不变**：真实 AudD 调用仍为 **0 次**；演示库 `musicbridge_phase15` 的「晴天」「稻香」为 SQL 测试夹具；Phase 2.1"确认 → 占位发行"无端到端证据；`musicbridge` 旧库只读。
+
 ## 三、验证与提交约定
 
 - 每次阶段交付前执行完整测试：`.\mvnw.cmd -B clean test`（需要数据库集成时设置 `MB_RUN_MYSQL_IT=true` 与 `MYSQL_TEST_*`）。
@@ -158,4 +195,8 @@
 - 真实联调准备报告：[`research/musicbridge-phase1/AUDD_LIVE_INTEGRATION_READINESS.md`](research/musicbridge-phase1/AUDD_LIVE_INTEGRATION_READINESS.md)
 - 真实 Provider 接入方案：[`research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md`](research/musicbridge-phase1/PROVIDER_INTEGRATION_PLAN.md)
 - 调研报告：[`research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md`](research/musicbridge-phase1/MusicBridge-第一阶段调研报告.md)
+- **MVP 实施规划（当前执行基准）**：[`research/musicbridge-mvp/MVP_IMPLEMENTATION_PLAN.md`](research/musicbridge-mvp/MVP_IMPLEMENTATION_PLAN.md)
+- 产品方向校准：[`research/musicbridge-calibration/PRODUCT_RECALIBRATION_AND_ROADMAP.md`](research/musicbridge-calibration/PRODUCT_RECALIBRATION_AND_ROADMAP.md)
+- 第三方 API 能力调研：[`research/musicbridge-calibration/API_CAPABILITY_SURVEY.md`](research/musicbridge-calibration/API_CAPABILITY_SURVEY.md)
+- 视频音频采集方案：[`research/musicbridge-calibration/AUDIO_CAPTURE_SURVEY.md`](research/musicbridge-calibration/AUDIO_CAPTURE_SURVEY.md)
 - 后端工程：[`musicbridge-backend/`](musicbridge-backend/)

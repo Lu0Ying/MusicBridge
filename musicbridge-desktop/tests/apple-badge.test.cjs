@@ -10,7 +10,9 @@ const panelPath = join(desktopRoot, 'src', 'panel', 'PanelApp.tsx');
 const cssPath = join(desktopRoot, 'src', 'panel', 'panel.css');
 
 test('Apple 商店徽章使用官方 iOS 17 重设计中的 iTunes Store CNSC Get it on 素材（未修改）', () => {
-  const svg = readFileSync(badgePath);
+  // Windows 默认 core.autocrlf=true，检出时会把换行转成 CRLF，字节长度与 sha256 随之改变；
+  // 官方素材在上游是 LF，所以这里只在比较前归一化换行，文件本身不改（素材必须保持官方原样）。
+  const svg = Buffer.from(readFileSync(badgePath).toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
   const sha256 = createHash('sha256').update(svg).digest('hex');
   // 官方来源：https://marketing.services.apple/itunes-identity-guidelines
   // 官方下载：https://www.apple.com/105/media/us/ipoditunes/itunes/2018/3a5387c5_1ebd_4993_9633_ff7264dc27bf/itunes-store-badges/all.zip

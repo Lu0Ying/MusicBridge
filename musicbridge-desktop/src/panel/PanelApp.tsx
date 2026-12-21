@@ -19,7 +19,12 @@ const STATE_TEXT: Record<CaptureState, string> = {
   REQUESTING: '正在建立采集会话',
   CAPTURING: '正在监听系统声音',
   UPLOADING: '片段已生成，正在上传',
-  DONE: '已完成（见下方结果）',
+  DONE: '片段已提交，等待识别',
+  RECOGNIZING: '识别中…',
+  SUCCEEDED: '识别完成',
+  NO_MATCH: '无匹配结果',
+  FAILED: '识别失败',
+  TIMEOUT: '识别超时',
   ERROR: '采集失败'
 };
 

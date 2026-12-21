@@ -282,7 +282,19 @@ export interface LibraryDetailOutcome {
   unauthorized: boolean;
 }
 
-export type CaptureState = 'IDLE' | 'REQUESTING' | 'CAPTURING' | 'UPLOADING' | 'DONE' | 'ERROR';
+/** DONE 只表示片段已上传并提交识曲，识别结论以 SUCCEEDED / NO_MATCH / FAILED（或 TIMEOUT）为准 */
+export type CaptureState =
+  | 'IDLE'
+  | 'REQUESTING'
+  | 'CAPTURING'
+  | 'UPLOADING'
+  | 'DONE'
+  | 'RECOGNIZING'
+  | 'SUCCEEDED'
+  | 'NO_MATCH'
+  | 'FAILED'
+  | 'TIMEOUT'
+  | 'ERROR';
 
 export interface CaptureClipInfo {
   clipId: string;

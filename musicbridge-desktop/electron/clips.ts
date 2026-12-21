@@ -4,6 +4,7 @@ import { basename, extname } from 'node:path';
 import { probeDurationMs } from './audio-duration';
 import { ConfigStore } from './config';
 import type { AuthManager } from './auth';
+import { consentScopeFor, type ConsentScope } from './recognition-policy';
 
 export const MAX_CLIP_BYTES = 26214400;
 const MAX_DURATION_MS = 300000;
@@ -251,7 +252,11 @@ export class ClipUploader {
     return this.selected?.info ?? null;
   }
 
-  async createConsent(retentionDays: number, purpose = CONSENT_PURPOSE): Promise<ConsentOutcome> {
+  async createConsent(
+    retentionDays: number,
+    purpose = CONSENT_PURPOSE,
+    scope: ConsentScope = consentScopeFor('import')
+  ): Promise<ConsentOutcome> {
     if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
       return {
         ok: false,
@@ -284,7 +289,7 @@ export class ClipUploader {
           'Content-Type': 'application/json',
           Accept: 'application/json'
         },
-        body: JSON.stringify({ scope: 'RAW_AUDIO', purpose, retentionDays })
+        body: JSON.stringify({ scope, purpose, retentionDays })
       });
       const text = await response.text();
 
@@ -363,9 +368,9 @@ export class ClipUploader {
     return this.uploadFile(consentId, filePath, inspectClipFile(filePath));
   }
 
-  /** 采集片段上传授权：后端对 scope 硬校验 RAW_AUDIO，因此仍走既有 /consents 契约 */
+  /** 采集片段上传授权：scope=CAPTURE_LOOPBACK，让后端区分「回环采集」与「文件导入」 */
   async createCaptureConsent(retentionDays = 1): Promise<ConsentOutcome> {
-    return this.createConsent(retentionDays, CAPTURE_PURPOSE);
+    return this.createConsent(retentionDays, CAPTURE_PURPOSE, consentScopeFor('capture'));
   }
 
   private async uploadFile(

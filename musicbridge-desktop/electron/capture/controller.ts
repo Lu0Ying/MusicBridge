@@ -5,7 +5,14 @@ import { probeDurationMs } from '../audio-duration';
 import type { AuthManager } from '../auth';
 import type { ClipUploader } from '../clips';
 import type { RecognitionClient } from '../recognitions';
-import { describeRecognitionOutcome } from '../recognition-policy';
+import {
+  captureStateForRecognition,
+  describeRecognitionOutcome,
+  isPollDeadlineReached,
+  nextPollIntervalMs,
+  POLL_DEADLINE_MS,
+  POLL_START_INTERVAL_MS
+} from '../recognition-policy';
 import type { CaptureConsentStore, CaptureConsentState } from './consent';
 import {
   analyzePcm,
@@ -17,7 +24,23 @@ import {
   type PcmStats
 } from './wav';
 
-export type CaptureState = 'IDLE' | 'REQUESTING' | 'CAPTURING' | 'UPLOADING' | 'DONE' | 'ERROR';
+/**
+ * 采集状态机：IDLE → REQUESTING → CAPTURING → UPLOADING → DONE（片段已提交）
+ * → RECOGNIZING → SUCCEEDED / NO_MATCH / FAILED，或轮询到 deadline 时为 TIMEOUT。
+ * `DONE` 只表示采集与提交结束，识别结论以识别终态为准。
+ */
+export type CaptureState =
+  | 'IDLE'
+  | 'REQUESTING'
+  | 'CAPTURING'
+  | 'UPLOADING'
+  | 'DONE'
+  | 'RECOGNIZING'
+  | 'SUCCEEDED'
+  | 'NO_MATCH'
+  | 'FAILED'
+  | 'TIMEOUT'
+  | 'ERROR';
 
 export interface CaptureClipInfo {
   clipId: string;
@@ -86,13 +109,12 @@ export interface CaptureControllerDeps {
 const CAPTURE_PARTITION = 'musicbridge-capture';
 const WORKER_READY_TIMEOUT_MS = 15000;
 const MAX_TEMP_FILES = 3;
-const POLL_INTERVAL_MS = 2000;
-const POLL_MAX_ATTEMPTS = 10;
 
 /**
  * 系统音频采集会话（主进程）。
  *
- * 状态机：IDLE → REQUESTING → CAPTURING → UPLOADING → DONE / ERROR。
+ * 状态机：IDLE → REQUESTING → CAPTURING → UPLOADING → DONE（提交完成）
+ * → RECOGNIZING → SUCCEEDED / NO_MATCH / FAILED，超时为 TIMEOUT。
  * 音频流只存在于隐藏的采集工作窗口内，主进程拿到的是 10 秒 WAV 字节；
  * 停止（手动 / 撤销授权 / 隐藏面板 / 退出）一律销毁工作窗口并清理临时文件。
  */
@@ -103,6 +125,8 @@ export class CaptureController {
   private resolveWorkerReady: (() => void) | null = null;
   private elapsedTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
+  private pollStartedAt = 0;
+  private pollIntervalMs = POLL_START_INTERVAL_MS;
   private tempFiles = new Set<string>();
   private readonly tempDir: string;
 
@@ -162,6 +186,8 @@ export class CaptureController {
     }
 
     this.clearPoll();
+    this.pollStartedAt = 0;
+    this.pollIntervalMs = POLL_START_INTERVAL_MS;
     this.patch({
       state: 'REQUESTING',
       message: '正在建立系统音频采集会话…',
@@ -511,9 +537,10 @@ export class CaptureController {
     }
 
     this.deps.log(`识曲任务已提交 recognitionId=${submit.submit.recognitionId}`);
+    // DONE 仅表示「片段已上传并提交」，识别结论要等轮询到终态
     this.patch({
       state: 'DONE',
-      message: '10 秒片段已上传并提交识曲任务',
+      message: '10 秒片段已上传并提交识曲任务，等待识别结果…',
       recognition: {
         recognitionId: submit.submit.recognitionId,
         status: submit.submit.status,
@@ -530,19 +557,42 @@ export class CaptureController {
 
   private startPolling(recognitionId: string): void {
     this.clearPoll();
-    let attempt = 0;
-    this.pollTimer = setInterval(() => {
-      attempt += 1;
+    this.pollStartedAt = Date.now();
+    this.pollIntervalMs = POLL_START_INTERVAL_MS;
+    this.schedulePoll(recognitionId);
+  }
+
+  /** 退避轮询：下一次查询间隔 1 秒起步、翻倍封顶 3 秒，到达 90 秒 deadline 即停止 */
+  private schedulePoll(recognitionId: string): void {
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
       void (async () => {
         await this.queryTaskOnce(recognitionId);
-        const status = this.status.recognition?.status;
-        const terminal =
-          status === 'SUCCEEDED' || status === 'NO_MATCH' || status === 'FAILED' || status === 'CANCELLED';
-        if (terminal || attempt >= POLL_MAX_ATTEMPTS) {
+        if (this.isRecognitionTerminal()) {
           this.clearPoll();
+          return;
         }
+        const elapsed = Date.now() - this.pollStartedAt;
+        if (isPollDeadlineReached(elapsed)) {
+          this.deps.log(
+            `识别轮询到达 deadline ${POLL_DEADLINE_MS}ms，停止轮询并保留任务 ${recognitionId} 供手动查询`
+          );
+          this.patch({
+            state: 'TIMEOUT',
+            message: `识别超时（已等待 ${Math.round(POLL_DEADLINE_MS / 1000)} 秒），可凭任务 ID 继续查询`
+          });
+          this.clearPoll();
+          return;
+        }
+        this.pollIntervalMs = nextPollIntervalMs(this.pollIntervalMs);
+        this.schedulePoll(recognitionId);
       })();
-    }, POLL_INTERVAL_MS);
+    }, this.pollIntervalMs);
+  }
+
+  private isRecognitionTerminal(): boolean {
+    const status = this.status.recognition?.status;
+    return status === 'SUCCEEDED' || status === 'NO_MATCH' || status === 'FAILED' || status === 'CANCELLED';
   }
 
   private async queryTaskOnce(recognitionId: string): Promise<void> {
@@ -555,6 +605,10 @@ export class CaptureController {
     }
     const task = outcome.task;
     const outcomeLabel = describeRecognitionOutcome(task.status, task.providerId);
+    const nextState = captureStateForRecognition(task.status);
+    const terminal = nextState !== 'RECOGNIZING';
+    // 已超时后手动刷新仍保持 TIMEOUT 提示，避免把「仍在跑」显示成识别完成
+    const keepTimeout = !terminal && this.status.state === 'TIMEOUT';
     const candidates = task.candidates.map((candidate) => ({
       title: candidate.title,
       artists: candidate.artists,
@@ -572,7 +626,12 @@ export class CaptureController {
         mockProvider: outcomeLabel.mockProvider,
         candidates
       },
-      message: outcomeLabel.message
+      state: terminal ? nextState : keepTimeout ? 'TIMEOUT' : 'RECOGNIZING',
+      message: terminal
+        ? outcomeLabel.message
+        : keepTimeout
+          ? this.status.message
+          : '识别中，正在等待后端返回结果…'
     });
     this.deps.log(
       `识曲任务状态 ${task.status} providerId=${task.providerId ?? 'N/A'} candidates=${candidates.length} error=${task.error?.code ?? 'N/A'} mock=${outcomeLabel.mockProvider}`
@@ -627,7 +686,7 @@ export class CaptureController {
 
   private clearPoll(): void {
     if (this.pollTimer) {
-      clearInterval(this.pollTimer);
+      clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
   }

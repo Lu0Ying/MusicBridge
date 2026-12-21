@@ -10,9 +10,9 @@ export interface CaptureConsentState {
 /**
  * 系统音频采集授权（本地持久化，仅主进程可读）。
  *
- * 后端 `upload_consent.scope` 存在 RAW_AUDIO 硬校验（`ClipService` 对 scope 精确匹配），
- * 因此采集授权不能复用后端 consent 记录：这里只登记「用户已明确同意采集系统声音」，
- * 真正上传片段仍使用既有 `POST /api/v1/consents`（scope=RAW_AUDIO），后端零改动。
+ * 这里登记「用户已明确同意采集系统声音」，是开始采集的前置门禁；
+ * 上传片段时另建后端授权，scope 使用 `CAPTURE_LOOPBACK`（后端 UploadScope 已支持），
+ * 与手动文件导入的 `RAW_AUDIO` 在来源层区分。
  */
 export class CaptureConsentStore {
   private readonly file: string;

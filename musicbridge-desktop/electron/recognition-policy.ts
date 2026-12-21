@@ -158,6 +158,55 @@ export function describeCaptureBlocker(blocker: CaptureStartBlocker | null): str
   }
 }
 
+/* ---------------- 采集授权的 scope 与识别轮询节奏 ---------------- */
+
+export type ConsentScope = 'RAW_AUDIO' | 'CAPTURE_LOOPBACK';
+
+/**
+ * 上传授权 scope 表达「音频来源」：系统声音回环采集与用户导入的文件必须可区分，
+ * purpose 只表达用途。后端 UploadScope 同时接受这两种取值。
+ */
+export function consentScopeFor(source: 'capture' | 'import'): ConsentScope {
+  return source === 'capture' ? 'CAPTURE_LOOPBACK' : 'RAW_AUDIO';
+}
+
+/** 后端识别任务时限 60 秒，另加 30 秒余量作为桌面端轮询总窗口 */
+export const POLL_DEADLINE_MS = 90000;
+export const POLL_START_INTERVAL_MS = 1000;
+export const POLL_MAX_INTERVAL_MS = 3000;
+
+/** 轮询退避：1 秒起步，逐次翻倍，封顶 3 秒 */
+export function nextPollIntervalMs(previousMs: number): number {
+  if (!Number.isFinite(previousMs) || previousMs < POLL_START_INTERVAL_MS) {
+    return POLL_START_INTERVAL_MS;
+  }
+  return Math.min(POLL_MAX_INTERVAL_MS, Math.round(previousMs * 2));
+}
+
+export function isPollDeadlineReached(elapsedMs: number): boolean {
+  return elapsedMs >= POLL_DEADLINE_MS;
+}
+
+export type RecognitionTerminalState = 'SUCCEEDED' | 'NO_MATCH' | 'FAILED';
+
+/**
+ * 识别任务状态 → 采集状态。
+ * 任务未终结时一律是 RECOGNIZING（不再用 DONE 表示识别完成），
+ * 只有 SUCCEEDED / NO_MATCH / 失败才进入识别终态。
+ */
+export function captureStateForRecognition(status: string): 'RECOGNIZING' | RecognitionTerminalState {
+  if (status === 'SUCCEEDED') {
+    return 'SUCCEEDED';
+  }
+  if (status === 'NO_MATCH') {
+    return 'NO_MATCH';
+  }
+  if (status === 'FAILED' || status === 'CANCELLED') {
+    return 'FAILED';
+  }
+  return 'RECOGNIZING';
+}
+
 /* ---------------- 识别 Provider 可用性 ---------------- */
 
 export type RecognizerStatus = 'READY' | 'NO_KEY' | 'UNKNOWN';

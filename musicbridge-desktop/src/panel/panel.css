@@ -64,11 +64,21 @@ body {
   animation: pulse 1.4s ease-in-out infinite;
 }
 
-.panel-dot-done {
+/* DONE 只表示片段已提交、识别尚未返回，因此与识别中同色，不冒用成功色 */
+.panel-dot-done,
+.panel-dot-recognizing {
+  background: var(--accent, #38bdf8);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.panel-dot-succeeded,
+.panel-dot-no_match {
   background: var(--ok);
 }
 
-.panel-dot-error {
+.panel-dot-error,
+.panel-dot-failed,
+.panel-dot-timeout {
   background: var(--warn);
 }
 
@@ -157,11 +167,19 @@ body {
   color: var(--danger);
 }
 
-.state-done {
+.state-succeeded,
+.state-no_match {
   color: var(--ok);
 }
 
-.state-error {
+.state-done,
+.state-recognizing {
+  color: var(--accent, #38bdf8);
+}
+
+.state-error,
+.state-failed,
+.state-timeout {
   color: var(--warn);
 }
 

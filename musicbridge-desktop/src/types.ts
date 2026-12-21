@@ -371,6 +371,99 @@ export interface AppInfo {
   panelVisible: boolean;
 }
 
+/* ---------------- M2 补全与试听（主进程投影后的视图模型） ---------------- */
+
+export interface EnrichMetadataView {
+  title: string | null;
+  artists: string[];
+  album: string | null;
+  releaseDate: string | null;
+  durationMs: number | null;
+  isrc: string | null;
+  recordingMbid: string | null;
+  releaseMbid: string | null;
+}
+
+export interface EnrichCoverView {
+  available: boolean;
+  size: number | null;
+  source: string | null;
+  reason: string | null;
+}
+
+export interface EnrichConflictView {
+  field: string;
+  chosen: string | null;
+  rejected: string | null;
+  source: string | null;
+  reason: string | null;
+}
+
+export interface EnrichView {
+  matchStatus: string;
+  confidence: number | null;
+  /** MATCHED/PARTIAL 才代表上游资料命中；UNMATCHED 只是「源可用但没匹配上」 */
+  verified: boolean;
+  metadata: EnrichMetadataView;
+  cover: EnrichCoverView;
+  provenance: Record<string, string>;
+  conflicts: EnrichConflictView[];
+  generatedAt: string | null;
+}
+
+export interface PreviewView {
+  available: boolean;
+  source: string | null;
+  region: string | null;
+  durationSeconds: number | null;
+  mimeType: string | null;
+  expiresAt: string | null;
+  expiresAtMs: number | null;
+  downloadAllowed: boolean;
+  reason: string | null;
+  retryAfterSeconds: number | null;
+}
+
+export interface PreviewErrorView {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+export interface EnrichOutcomeView {
+  ok: boolean;
+  statusCode: number | null;
+  view: EnrichView | null;
+  error: PreviewErrorView | null;
+}
+
+export interface PreviewOutcomeView {
+  ok: boolean;
+  statusCode: number | null;
+  view: PreviewView | null;
+  error: PreviewErrorView | null;
+}
+
+export interface CoverOutcomeView {
+  ok: boolean;
+  statusCode: number | null;
+  dataUrl: string | null;
+  contentType: string | null;
+  source: string | null;
+  error: PreviewErrorView | null;
+}
+
+export interface PreviewStreamUrlOutcome {
+  ok: boolean;
+  url: string | null;
+  error: PreviewErrorView | null;
+}
+
+export interface PreviewReleasedEvent {
+  reason: string;
+  releasedAt: string;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -405,6 +498,21 @@ export interface MusicBridgeApi {
   stopCapture: () => Promise<CaptureStatus>;
   refreshCaptureTask: () => Promise<CaptureStatus>;
   getRecognizerAvailability: () => Promise<RecognizerAvailability>;
+  enrichCandidate: (recognitionId: string, candidateId: string) => Promise<EnrichOutcomeView>;
+  describePreview: (
+    recognitionId: string,
+    candidateId: string,
+    force?: boolean
+  ) => Promise<PreviewOutcomeView>;
+  getPreviewStreamUrl: (candidateId: string) => Promise<PreviewStreamUrlOutcome>;
+  stopPreview: (candidateId?: string) => Promise<{ ok: boolean }>;
+  getPreviewCover: (
+    recognitionId: string,
+    candidateId: string,
+    size?: number
+  ) => Promise<CoverOutcomeView>;
+  openStorePage: (candidateId: string) => Promise<{ ok: boolean; error: string | null }>;
+  onPreviewReleased: (callback: (event: PreviewReleasedEvent) => void) => () => void;
   getAppInfo: () => Promise<AppInfo>;
   showPanel: () => Promise<void>;
   hidePanel: () => Promise<void>;

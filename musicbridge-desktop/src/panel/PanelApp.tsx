@@ -1,45 +1,38 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppInfo,
   AuthPublicStatus,
-  CaptureState,
+  CoverOutcomeView,
   CaptureStatus,
+  EnrichView,
+  PreviewView,
   RecognizerAvailability,
   RuntimeStatus
 } from '../types';
-import { formatBytes, formatElapsed } from '../lib/format';
+import { formatElapsed } from '../lib/format';
 import {
   captureStartBlocker,
   describeCaptureBlocker,
   isCaptureActive
 } from '../../electron/recognition-policy';
+import {
+  buildTrackDisplay,
+  describeResultState,
+  previewPlaybackErrorText,
+  previewReasonText,
+  shouldStartEnrich,
+  type BaseCandidate,
+  type EnrichPhase
+} from '../../electron/preview-descriptor';
 
-const STATE_TEXT: Record<CaptureState, string> = {
-  IDLE: '未监听',
-  REQUESTING: '正在建立采集会话',
-  CAPTURING: '正在监听系统声音',
-  UPLOADING: '片段已生成，正在上传',
-  DONE: '片段已提交，等待识别',
-  RECOGNIZING: '识别中…',
-  SUCCEEDED: '识别完成',
-  NO_MATCH: '无匹配结果',
-  FAILED: '识别失败',
-  TIMEOUT: '识别超时',
-  ERROR: '采集失败'
-};
-
-const RECOGNITION_TEXT: Record<string, string> = {
-  PENDING: '排队中',
-  RUNNING: '识别中',
-  SUCCEEDED: '识别成功',
-  NO_MATCH: '无匹配',
-  FAILED: '识别失败',
-  CANCELLED: '已取消'
-};
+type PreviewPhase = 'IDLE' | 'LOADING' | 'READY' | 'UNAVAILABLE' | 'FAILED';
+type PlaybackPhase = 'IDLE' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'ERROR';
 
 /**
- * 悬浮面板：只做「呼出 + 采集状态 + 结果」，
- * 采集会话、上传、识曲都在主进程执行，这里只经白名单 IPC 读投影后的状态。
+ * 悬浮面板：只做「呼出 + 采集状态 + 识别结果 + 试听」。
+ *
+ * 采集、上传、识曲、补全与试听都在主进程执行，这里只经白名单 IPC 读投影后的状态；
+ * 面板不展示 clipId、recognitionId、Provider 名称等内部标识，这些只进日志与工作台。
  */
 export function PanelApp(): JSX.Element {
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
@@ -51,12 +44,29 @@ export function PanelApp(): JSX.Element {
   const [busy, setBusy] = useState('');
   const [localError, setLocalError] = useState('');
 
+  // 结果卡与试听状态
+  const [candidateId, setCandidateId] = useState<string | null>(null);
+  const [enrich, setEnrich] = useState<EnrichView | null>(null);
+  const [enrichPhase, setEnrichPhase] = useState<EnrichPhase>('IDLE');
+  const [cover, setCover] = useState<CoverOutcomeView | null>(null);
+  const [preview, setPreview] = useState<PreviewView | null>(null);
+  const [previewPhase, setPreviewPhase] = useState<PreviewPhase>('IDLE');
+  const [previewError, setPreviewError] = useState('');
+  const [playback, setPlayback] = useState<PlaybackPhase>('IDLE');
+  const [playbackError, setPlaybackError] = useState('');
+  const [storeBusy, setStoreBusy] = useState(false);
+  const [storeError, setStoreError] = useState('');
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** 识别任务代次：异步响应回来时代次不一致即丢弃，防止旧请求覆盖新结果 */
+  const generationRef = useRef(0);
+
   const refreshRecognizer = useCallback(async () => {
     try {
       const availability = await window.musicbridge.getRecognizerAvailability();
       setRecognizer(availability);
     } catch (error) {
-      setLocalError(`读取识别 Provider 状态失败：${error instanceof Error ? error.message : String(error)}`);
+      setLocalError(`读取识别服务状态失败：${error instanceof Error ? error.message : String(error)}`);
     }
   }, []);
 
@@ -93,14 +103,252 @@ export function PanelApp(): JSX.Element {
     }
   }, [authenticated, backendReady, refreshRecognizer]);
 
-  const consentGranted = capture?.consentGranted === true;
-  const capturing = capture !== null && isCaptureActive(capture.state);
-  const blocker = captureStartBlocker({
-    consentGranted,
-    backendReady,
-    authenticated,
-    state: capture?.state ?? 'IDLE'
-  });
+  /** 清空本地播放器：暂停、移除 src 并重新加载，确保不残留缓冲与解码资源 */
+  const resetAudio = useCallback((): void => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    setPlayback('IDLE');
+    setPlaybackError('');
+  }, []);
+
+  const stopPlayback = useCallback(
+    (releaseRemote: boolean): void => {
+      resetAudio();
+      if (releaseRemote) {
+        void window.musicbridge.stopPreview().catch(() => undefined);
+      }
+    },
+    [resetAudio]
+  );
+
+  // 隐藏面板 / 开始录音 / 主进程主动释放：立即停播并清空试听状态，不自动恢复
+  useEffect(() => {
+    const off = window.musicbridge.onPreviewReleased(() => {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      }
+      setPlayback('IDLE');
+      setPlaybackError('');
+      setPreview(null);
+      setPreviewPhase('IDLE');
+    });
+    return off;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+    };
+  }, []);
+
+  const state = capture?.state ?? 'IDLE';
+  const recognition = capture?.recognition ?? null;
+  const mockBlocked = recognition?.mockProvider === true;
+  const stateText = describeResultState(state, mockBlocked);
+  const baseCandidate: BaseCandidate | null =
+    recognition && recognition.candidates.length > 0
+      ? {
+          title: recognition.candidates[0].title,
+          artists: recognition.candidates[0].artists,
+          album: recognition.candidates[0].album,
+          durationMs: null
+        }
+      : null;
+  const track = baseCandidate ? buildTrackDisplay(baseCandidate, enrich, enrichPhase) : null;
+
+  // 识别任务变化：作废旧请求、停播、清空补全/试听状态，然后在真实识别成功时补全资料
+  useEffect(() => {
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    stopPlayback(true);
+    setCandidateId(null);
+    setEnrich(null);
+    setEnrichPhase('IDLE');
+    setCover(null);
+    setPreview(null);
+    setPreviewPhase('IDLE');
+    setPreviewError('');
+    setStoreError('');
+
+    if (!recognition || !shouldStartEnrich(recognition.status, recognition.mockProvider)) {
+      return;
+    }
+    const recognitionId = recognition.recognitionId;
+
+    void (async () => {
+      try {
+        const task = await window.musicbridge.getRecognition(recognitionId);
+        if (generation !== generationRef.current) {
+          return;
+        }
+        const candidate = task.task?.candidates?.[0] ?? null;
+        if (!candidate) {
+          setEnrichPhase('IDLE');
+          return;
+        }
+        setCandidateId(candidate.candidateId);
+
+        setEnrichPhase('LOADING');
+        const enrichOutcome = await window.musicbridge.enrichCandidate(
+          recognitionId,
+          candidate.candidateId
+        );
+        if (generation !== generationRef.current) {
+          return;
+        }
+        if (!enrichOutcome.ok || !enrichOutcome.view) {
+          // 补全失败只降级资料展示，基础识别结果保留
+          setEnrich(null);
+          setEnrichPhase('FAILED');
+          return;
+        }
+        setEnrich(enrichOutcome.view);
+        setEnrichPhase('READY');
+
+        if (!enrichOutcome.view.cover.available) {
+          return;
+        }
+        const coverOutcome = await window.musicbridge.getPreviewCover(
+          recognitionId,
+          candidate.candidateId,
+          500
+        );
+        if (generation !== generationRef.current) {
+          return;
+        }
+        setCover(coverOutcome.ok && coverOutcome.dataUrl ? coverOutcome : null);
+      } catch (error) {
+        if (generation !== generationRef.current) {
+          return;
+        }
+        setEnrichPhase('FAILED');
+        setLocalError(
+          `读取曲目资料失败：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    })();
+    // 依赖识别任务本身，其他状态由内部代次校验兜底
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    recognition?.recognitionId,
+    recognition?.status,
+    recognition?.mockProvider,
+    stopPlayback
+  ]);
+
+  const startPreview = async (forceDescribe: boolean): Promise<void> => {
+    if (!recognition || !candidateId) {
+      return;
+    }
+    const generation = generationRef.current;
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    setPlaybackError('');
+    setStoreError('');
+    setPlayback('LOADING');
+
+    let descriptor = forceDescribe ? null : preview;
+    if (!descriptor || !descriptor.available) {
+      setPreviewPhase('LOADING');
+      setPreviewError('');
+      const outcome = await window.musicbridge.describePreview(
+        recognition.recognitionId,
+        candidateId,
+        forceDescribe
+      );
+      if (generation !== generationRef.current) {
+        return;
+      }
+      setPreview(outcome.view);
+      if (!outcome.ok || !outcome.view) {
+        setPreviewPhase('FAILED');
+        setPreviewError(outcome.error?.message ?? '试听信息获取失败，请稍后重试');
+        setPlayback('IDLE');
+        return;
+      }
+      descriptor = outcome.view;
+      setPreviewPhase(outcome.view.available ? 'READY' : 'UNAVAILABLE');
+      if (!outcome.view.available) {
+        setPlayback('IDLE');
+        return;
+      }
+    }
+
+    const stream = await window.musicbridge.getPreviewStreamUrl(candidateId);
+    if (generation !== generationRef.current) {
+      return;
+    }
+    if (!stream.ok || !stream.url) {
+      setPreviewPhase('FAILED');
+      setPreviewError(stream.error?.message ?? '试听链接不可用，请重新获取');
+      setPlayback('IDLE');
+      return;
+    }
+    audio.src = stream.url;
+    try {
+      await audio.play();
+    } catch {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      setPlayback('ERROR');
+      setPlaybackError(previewPlaybackErrorText('UNKNOWN'));
+    }
+  };
+
+  const togglePreview = async (): Promise<void> => {
+    const audio = audioRef.current;
+    if (playback === 'PLAYING') {
+      audio?.pause();
+      return;
+    }
+    if (playback === 'PAUSED' && audio?.src) {
+      try {
+        await audio.play();
+      } catch {
+        setPlayback('ERROR');
+        setPlaybackError(previewPlaybackErrorText('NETWORK'));
+      }
+      return;
+    }
+    await startPreview(false);
+  };
+
+  // 试听不可用 / 播放失败后的「重新获取」：强制重新申请描述符并换 nonce 重播
+  const retryPreview = async (): Promise<void> => {
+    setPreview(null);
+    setPreviewPhase('IDLE');
+    resetAudio();
+    void window.musicbridge.stopPreview().catch(() => undefined);
+    await startPreview(true);
+  };
+
+  const openStore = async (): Promise<void> => {
+    if (!candidateId) {
+      return;
+    }
+    setStoreBusy(true);
+    setStoreError('');
+    try {
+      const outcome = await window.musicbridge.openStorePage(candidateId);
+      if (!outcome.ok) {
+        setStoreError(outcome.error ?? '打开商店页失败');
+      }
+    } catch (error) {
+      setStoreError(`打开商店页失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setStoreBusy(false);
+    }
+  };
 
   const grantAndStart = async (): Promise<void> => {
     setBusy('grant');
@@ -120,6 +368,8 @@ export function PanelApp(): JSX.Element {
   const start = async (): Promise<void> => {
     setBusy('start');
     setLocalError('');
+    // 面板侧也先停播，主进程收到 capture:start 时同样会释放试听
+    stopPlayback(true);
     try {
       setCapture(await window.musicbridge.startCapture());
       void refreshRecognizer();
@@ -163,12 +413,40 @@ export function PanelApp(): JSX.Element {
     }
   };
 
-  const state = capture?.state ?? 'IDLE';
-  const recognition = capture?.recognition ?? null;
-  const clip = capture?.clip ?? null;
-  // Mock Provider 的「成功」只说明链路通了，不代表真实识曲成功
-  const mockBlocked = recognition?.mockProvider === true;
-  const stateText = mockBlocked ? '采集完成 · 识曲未真实执行（Mock）' : STATE_TEXT[state];
+  const consentGranted = capture?.consentGranted === true;
+  const capturing = capture !== null && isCaptureActive(capture.state);
+  const blocker = captureStartBlocker({
+    consentGranted,
+    backendReady,
+    authenticated,
+    state: capture?.state ?? 'IDLE'
+  });
+
+  const previewUsable = candidateId !== null && enrichPhase !== 'LOADING';
+  const previewText = ((): string => {
+    if (previewPhase === 'LOADING') {
+      return '正在获取试听…';
+    }
+    if (previewPhase === 'FAILED') {
+      return previewError || '试听信息获取失败，请稍后重试';
+    }
+    if (preview?.available) {
+      if (playback === 'PLAYING') {
+        return `${preview.durationSeconds ?? 30} 秒试听片段 · 播放中`;
+      }
+      if (playback === 'PAUSED') {
+        return `${preview.durationSeconds ?? 30} 秒试听片段 · 已暂停`;
+      }
+      if (playback === 'LOADING') {
+        return '正在加载试听…';
+      }
+      return `${preview.durationSeconds ?? 30} 秒试听片段`;
+    }
+    if (preview && !preview.available) {
+      return previewReasonText(preview.reason, preview.retryAfterSeconds);
+    }
+    return '可试听 30 秒片段';
+  })();
 
   return (
     <div className="panel">
@@ -180,14 +458,14 @@ export function PanelApp(): JSX.Element {
             {appInfo
               ? appInfo.captureShortcutRegistered
                 ? `快捷键 ${appInfo.captureShortcut} 呼出/隐藏`
-                : `快捷键注册失败，请用托盘打开`
+                : '快捷键注册失败，请用托盘打开'
               : '正在读取…'}
           </span>
         </div>
         <button
           type="button"
           className="panel-close"
-          title="隐藏面板（会停止采集）"
+          title="隐藏面板（会停止采集与试听）"
           onClick={() => void window.musicbridge.hidePanel()}
         >
           ×
@@ -218,7 +496,12 @@ export function PanelApp(): JSX.Element {
               {busy === 'stop' ? '正在停止…' : '停止监听'}
             </button>
           ) : (
-            <button type="button" className="primary" disabled={busy !== '' || blocker !== null} onClick={() => void start()}>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy !== '' || blocker !== null}
+              onClick={() => void start()}
+            >
               {busy === 'start' ? '正在开始…' : '开始监听（10 秒）'}
             </button>
           )}
@@ -251,8 +534,160 @@ export function PanelApp(): JSX.Element {
         </section>
       ) : null}
 
+      <section className="card result-card">
+        <h3>识别结果</h3>
+
+        {!recognition ? (
+          <p className="hint">
+            {state === 'DONE' || state === 'UPLOADING'
+              ? '片段已上传，等待识别结果…'
+              : '还没有识别结果，点上方按钮开始监听。'}
+          </p>
+        ) : null}
+
+        {mockBlocked ? (
+          <div className="mock-block">
+            <span className="mock">MOCK 示例（非真实识别）</span>
+            <p className="hint">
+              未配置识别密钥，本次候选为示例数据，只用于验证采集与上传链路，不作为识曲结论，
+              也不会进入真实试听流程。
+            </p>
+          </div>
+        ) : null}
+
+        {recognition && !mockBlocked ? (
+          <>
+            {track ? (
+              <div className="song">
+                <div className="song-cover">
+                  {cover?.dataUrl ? (
+                    <img src={cover.dataUrl} alt={`${track.title} 封面`} />
+                  ) : (
+                    <div className="cover-placeholder" aria-label="暂无封面">
+                      <span aria-hidden="true">♪</span>
+                    </div>
+                  )}
+                </div>
+                <div className="song-meta">
+                  <div className="song-title" title={track.title}>
+                    {track.title}
+                  </div>
+                  <div className="song-artist" title={track.artists.join(' / ')}>
+                    {track.artists.join(' / ') || '未知艺人'}
+                  </div>
+                  <div className="song-sub">
+                    {track.album ? <span title={track.album}>{track.album}</span> : <span className="dim">专辑未提供</span>}
+                    {track.releaseYear ? <span className="year">{track.releaseYear}</span> : null}
+                  </div>
+                  <span className={`match match-${track.matchTone}`}>{track.matchLabel}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="hint">识别成功，但候选信息为空。</p>
+            )}
+
+            {recognition.candidates.length > 1 ? (
+              <p className="hint">共 {recognition.candidates.length} 个候选，面板展示最匹配的一条。</p>
+            ) : null}
+
+            <div className="preview-row">
+              <button
+                type="button"
+                className="preview-play"
+                disabled={!previewUsable || playback === 'LOADING' || previewPhase === 'LOADING'}
+                onClick={() => void togglePreview()}
+              >
+                {playback === 'PLAYING'
+                  ? '暂停'
+                  : playback === 'LOADING' || previewPhase === 'LOADING'
+                    ? '加载中…'
+                    : playback === 'PAUSED'
+                      ? '继续'
+                      : '试听'}
+              </button>
+              <div className="preview-meta">
+                <span className="preview-text">{previewText}</span>
+                {preview?.available ? (
+                  <span className="preview-source">
+                    {preview.source === 'ITUNES' ? '来源 iTunes' : `来源 ${preview.source ?? '未知'}`}
+                    {preview.region ? ` · ${preview.region.toUpperCase()}` : ''}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {preview?.available ? (
+              <div className="compliance">
+                <button
+                  type="button"
+                  className="apple-badge"
+                  disabled={storeBusy}
+                  onClick={() => void openStore()}
+                >
+                  Apple Music
+                </button>
+                <p className="compliance-text">
+                  试听为 30 秒片段，由 iTunes 提供（provided courtesy of iTunes）。
+                  完整收听请在 Apple Music 商店页面查看；本应用不提供下载或保存。
+                </p>
+              </div>
+            ) : null}
+
+            {previewPhase === 'UNAVAILABLE' || previewPhase === 'FAILED' || playback === 'ERROR' ? (
+              <button type="button" className="link" onClick={() => void retryPreview()}>
+                重新获取试听
+              </button>
+            ) : null}
+
+            {playbackError ? <p className="err">{playbackError}</p> : null}
+            {storeError ? <p className="err">{storeError}</p> : null}
+
+            <button type="button" className="link" disabled={busy !== ''} onClick={() => void refreshTask()}>
+              {busy === 'task' ? '刷新中…' : '刷新识别状态'}
+            </button>
+          </>
+        ) : null}
+
+        {recognition && mockBlocked && recognition.candidates.length > 0 ? (
+          <ul className="candidates">
+            {recognition.candidates.map((candidate) => (
+              <li key={`${candidate.title}-${candidate.artists.join('-')}`}>
+                <b>{candidate.title}</b> · {candidate.artists.join(' / ') || '未知艺人'}
+                {candidate.album ? ` · ${candidate.album}` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {capture?.error ? <p className="err">{capture.error.message}</p> : null}
+
+        <audio
+          ref={audioRef}
+          className="preview-audio"
+          preload="none"
+          onPlaying={() => setPlayback('PLAYING')}
+          onPause={() => setPlayback((prev) => (prev === 'PLAYING' ? 'PAUSED' : prev))}
+          onEnded={() => {
+            resetAudio();
+            void window.musicbridge.stopPreview().catch(() => undefined);
+          }}
+          onError={() => {
+            const audio = audioRef.current;
+            if (!audio || !audio.src) {
+              return;
+            }
+            setPlayback('ERROR');
+            setPlaybackError(previewPlaybackErrorText('EXPIRED'));
+          }}
+        />
+
+        <p className="hint">
+          临时 WAV 片段上传后即删除，后端按上传授权的保留天数保存；试听音频只在内存中流式播放，不写入磁盘。
+        </p>
+      </section>
+
       <section className="card">
-        <h3>识别可用性</h3>
+        <h3>识别服务</h3>
         {!authenticated ? (
           <p className="warn">未登录：请在工作台登录后再采集与识别。</p>
         ) : null}
@@ -261,19 +696,19 @@ export function PanelApp(): JSX.Element {
         ) : null}
         {recognizer ? (
           recognizer.status === 'READY' ? (
-            <p className="ok">{recognizer.message}</p>
+            <p className="ok">识别服务已就绪</p>
           ) : recognizer.status === 'NO_KEY' ? (
             <p className="blocker">未配置识别密钥，无法进行真实识别</p>
           ) : (
-            <p className="warn">{recognizer.message}</p>
+            <p className="warn">识别服务暂不可用，请在工作台检查后端配置</p>
           )
         ) : authenticated && backendReady ? (
-          <p className="warn">正在读取识别 Provider 状态…</p>
+          <p className="warn">正在读取识别服务状态…</p>
         ) : null}
         {recognizer && recognizer.status === 'NO_KEY' ? (
           <p className="hint">
-            {recognizer.message}。采集与上传属于技术验证，可继续；但后端的 Mock Provider 会直接返回示例候选，
-            这里只标注为<b>非真实识别</b>，不作为识曲结论。
+            采集与上传属于技术验证，可继续；但后端会返回示例候选，这里只标注为<b>非真实识别</b>，
+            不作为识曲结论，也不会进入真实试听。
           </p>
         ) : null}
         <button
@@ -282,7 +717,7 @@ export function PanelApp(): JSX.Element {
           disabled={!authenticated || !backendReady || busy !== ''}
           onClick={() => void refreshRecognizer()}
         >
-          重新检查 Provider 配置
+          重新检查识别服务
         </button>
         {blocker && blocker !== 'CONSENT_REQUIRED' ? (
           <p className="warn">无法开始采集：{describeCaptureBlocker(blocker)}</p>
@@ -290,103 +725,11 @@ export function PanelApp(): JSX.Element {
         {localError ? <p className="err">{localError}</p> : null}
       </section>
 
-      <section className="card result-card">
-        <h3>上次采集结果</h3>
-        {clip ? (
-          <dl className="kv">
-            <div>
-              <dt>clipId</dt>
-              <dd>{clip.clipId}</dd>
-            </div>
-            <div>
-              <dt>片段时长</dt>
-              <dd>
-                服务端 {clip.durationMs} ms / 本地容器 {clip.localDurationMs ?? '—'} ms
-              </dd>
-            </div>
-            <div>
-              <dt>格式 / 大小</dt>
-              <dd>
-                {clip.format} · {formatBytes(clip.sizeBytes)}
-              </dd>
-            </div>
-            <div>
-              <dt>文件名</dt>
-              <dd>{clip.fileName}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="hint">还没有上传成功的片段。</p>
-        )}
-
-        {recognition ? (
-          <>
-            <dl className="kv">
-              <div>
-                <dt>识曲任务</dt>
-                <dd>{recognition.recognitionId}</dd>
-              </div>
-              <div>
-                <dt>状态</dt>
-                <dd>
-                  {mockBlocked
-                    ? '未真实执行（Mock，非真实识别）'
-                    : (RECOGNITION_TEXT[recognition.status] ?? recognition.status)}
-                  {recognition.providerId ? ` · ${recognition.providerId}` : ''}
-                </dd>
-              </div>
-              {recognition.errorCode ? (
-                <div>
-                  <dt>错误</dt>
-                  <dd className="err">
-                    {recognition.errorCode} · {recognition.errorMessage ?? '无详情'}
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-            {mockBlocked ? (
-              <p className="blocker">
-                未配置识别密钥，无法进行真实识别：本次候选由 {recognition?.providerId ?? 'Mock Provider'}{' '}
-                返回，仅用于验证采集/上传链路。
-              </p>
-            ) : null}
-            {recognition.candidates.length > 0 ? (
-              <ul className="candidates">
-                {recognition.candidates.map((candidate) => (
-                  <li key={`${candidate.title}-${candidate.artists.join('-')}`}>
-                    {candidate.mock ? <span className="mock">MOCK 示例（非真实识别）</span> : null}
-                    <b>{candidate.title}</b> · {candidate.artists.join(' / ') || '未知艺人'}
-                    {candidate.album ? ` · ${candidate.album}` : ''}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <button
-              type="button"
-              className="link"
-              disabled={busy !== ''}
-              onClick={() => void refreshTask()}
-            >
-              {busy === 'task' ? '刷新中…' : '刷新任务状态'}
-            </button>
-          </>
-        ) : null}
-
-        {capture?.error ? (
-          <p className="err">
-            {capture.error.kind} · {capture.error.message}
-          </p>
-        ) : null}
-        <p className="hint">
-          临时 WAV 片段上传后即删除，后端按上传授权的保留天数保存；当前残留临时片段 {capture?.tempFilesRemaining ?? 0} 个。
-        </p>
-      </section>
-
       <footer className="panel-foot">
         <button type="button" className="link" onClick={() => void window.musicbridge.showPanel()}>
           面板置顶中
         </button>
-        <span>关闭面板会停止采集</span>
+        <span>关闭面板会停止采集与试听</span>
       </footer>
     </div>
   );

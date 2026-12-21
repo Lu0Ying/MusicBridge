@@ -18,8 +18,15 @@ const PANEL_HEIGHT = 560;
  */
 export class PanelController {
   private panel: BrowserWindow | null = null;
+  /** 应用退出中：此时不能再拦截窗口关闭，否则 app.quit() 会被取消 */
+  private quitting = false;
 
   constructor(private readonly deps: PanelControllerDeps) {}
+
+  /** 应用退出前调用，允许面板窗口真正关闭 */
+  beginQuit(): void {
+    this.quitting = true;
+  }
 
   getWindow(): BrowserWindow | null {
     return this.panel && !this.panel.isDestroyed() ? this.panel : null;
@@ -100,12 +107,14 @@ export class PanelController {
     panel.setAlwaysOnTop(true, 'floating');
     panel.setMenuBarVisibility(false);
 
-    // 关闭按钮 / Alt+F4 一律当作「隐藏 + 停止采集」，避免采集在无可见出口的情况下继续
+    // 关闭按钮 / Alt+F4 一律当作「隐藏 + 停止采集」，避免采集在无可见出口的情况下继续；
+    // 但应用退出时必须放行，否则 quit 会被这次 preventDefault 取消。
     panel.on('close', (event) => {
-      if (!panel.isDestroyed()) {
-        event.preventDefault();
-        this.hide();
+      if (this.quitting || panel.isDestroyed()) {
+        return;
       }
+      event.preventDefault();
+      this.hide();
     });
     panel.on('closed', () => {
       this.panel = null;

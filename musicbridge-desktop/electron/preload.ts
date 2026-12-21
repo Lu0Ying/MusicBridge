@@ -36,6 +36,22 @@ const api = {
   stopCapture: () => ipcRenderer.invoke('capture:stop'),
   refreshCaptureTask: () => ipcRenderer.invoke('capture:refresh-task'),
   getRecognizerAvailability: () => ipcRenderer.invoke('capture:recognizer'),
+  // 补全与试听：渲染进程只拿投影结果与 app:// 地址，第三方 URL 与令牌都留在主进程
+  enrichCandidate: (recognitionId: string, candidateId: string) =>
+    ipcRenderer.invoke('preview:enrich', recognitionId, candidateId),
+  describePreview: (recognitionId: string, candidateId: string, force = false) =>
+    ipcRenderer.invoke('preview:describe', recognitionId, candidateId, force),
+  getPreviewStreamUrl: (candidateId: string) =>
+    ipcRenderer.invoke('preview:stream-url', candidateId),
+  stopPreview: (candidateId?: string) => ipcRenderer.invoke('preview:stop', candidateId),
+  getPreviewCover: (recognitionId: string, candidateId: string, size = 500) =>
+    ipcRenderer.invoke('preview:cover', recognitionId, candidateId, size),
+  openStorePage: (candidateId: string) => ipcRenderer.invoke('preview:open-store', candidateId),
+  onPreviewReleased: (callback: (event: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+    ipcRenderer.on('preview:released', listener);
+    return () => ipcRenderer.removeListener('preview:released', listener);
+  },
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   showPanel: () => ipcRenderer.invoke('panel:show'),
   hidePanel: () => ipcRenderer.invoke('panel:hide'),

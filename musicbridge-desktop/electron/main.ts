@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, safeStorage } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage } from 'electron';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ConfigStore } from './config';
@@ -10,7 +10,18 @@ import { CaptureConsentStore } from './capture/consent';
 import { CaptureController, type CaptureStatus } from './capture/controller';
 import { RecognizerProbe } from './providers';
 import { PanelController } from './panel';
+import { PreviewController } from './preview';
+import { PREVIEW_SCHEME } from './preview-descriptor';
 import { TrayController, type TrayState } from './tray';
+
+// 试听音频走自定义协议：必须显式声明为 standard/stream，<audio> 才能发起带 Range 的请求。
+// 该调用必须发生在 app ready 之前，因此放在模块顶层。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: PREVIEW_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true }
+  }
+]);
 
 const appRoot = resolve(__dirname, '..');
 const projectRoot = resolve(appRoot, '..');
@@ -36,6 +47,7 @@ let clipUploader: ClipUploader | null = null;
 let recognitionClient: RecognitionClient | null = null;
 let captureController: CaptureController | null = null;
 let panelController: PanelController | null = null;
+let previewController: PreviewController | null = null;
 let trayController: TrayController | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
 let firstUpCaptured = false;
@@ -77,6 +89,19 @@ function describeTrayState(status: CaptureStatus): TrayState {
 function togglePanel(): void {
   const visible = panelController?.toggle() ?? false;
   log(`快捷键 ${CAPTURE_SHORTCUT} 触发布局切换，面板可见=${visible}`);
+}
+
+/**
+ * 停止试听并通知面板。
+ * 隐藏面板、开始录音、切换候选、退出应用都走这里：既释放主进程资源，
+ * 也让面板清空 <audio>，避免再次显示时自动续播或留下后台播放。
+ */
+function releasePreview(reason: string): void {
+  previewController?.releaseAll(reason);
+  panelController?.broadcast('preview:released', {
+    reason,
+    releasedAt: new Date().toISOString()
+  });
 }
 
 function broadcast(status: RuntimeStatus): void {
@@ -162,7 +187,8 @@ function registerIpc(
   recognitionRef: RecognitionClient,
   captureRef: CaptureController,
   panelRef: PanelController,
-  recognizerRef: RecognizerProbe
+  recognizerRef: RecognizerProbe,
+  previewRef: PreviewController
 ): void {
   ipcMain.handle('config:get', () => store.get());
 
@@ -260,10 +286,57 @@ function registerIpc(
   ipcMain.handle('capture:consent', () => captureRef.getConsent());
   ipcMain.handle('capture:consent-grant', () => captureRef.grantConsent());
   ipcMain.handle('capture:consent-revoke', () => captureRef.revokeConsent());
-  ipcMain.handle('capture:start', () => captureRef.start());
+  // 开始录音前先停掉试听：否则 loopback 会把 MusicBridge 自己的声音录进片段
+  ipcMain.handle('capture:start', () => {
+    releasePreview('开始录音');
+    return captureRef.start();
+  });
   ipcMain.handle('capture:stop', () => captureRef.stop('已手动停止采集'));
   ipcMain.handle('capture:refresh-task', () => captureRef.refreshTask());
   ipcMain.handle('capture:recognizer', () => recognizerRef.describe());
+
+  // 补全与试听：参数只做类型校验，令牌与上游请求都留在主进程
+  ipcMain.handle('preview:enrich', (_event, recognitionId: unknown, candidateId: unknown) => {
+    if (typeof recognitionId !== 'string' || typeof candidateId !== 'string') {
+      throw new Error('recognitionId 与 candidateId 必须是字符串');
+    }
+    return previewRef.enrich(recognitionId, candidateId);
+  });
+  ipcMain.handle(
+    'preview:describe',
+    (_event, recognitionId: unknown, candidateId: unknown, force: unknown) => {
+      if (typeof recognitionId !== 'string' || typeof candidateId !== 'string') {
+        throw new Error('recognitionId 与 candidateId 必须是字符串');
+      }
+      return previewRef.describe(recognitionId, candidateId, force === true);
+    }
+  );
+  ipcMain.handle('preview:stream-url', (_event, candidateId: unknown) => {
+    if (typeof candidateId !== 'string') {
+      throw new Error('candidateId 必须是字符串');
+    }
+    return previewRef.streamUrl(candidateId);
+  });
+  ipcMain.handle('preview:stop', (_event, candidateId: unknown) => {
+    if (typeof candidateId === 'string') {
+      previewRef.releaseCandidate(candidateId, '切换试听');
+    } else {
+      previewRef.releaseAll('面板主动停止');
+    }
+    return { ok: true };
+  });
+  ipcMain.handle('preview:cover', (_event, recognitionId: unknown, candidateId: unknown, size: unknown) => {
+    if (typeof recognitionId !== 'string' || typeof candidateId !== 'string') {
+      throw new Error('recognitionId 与 candidateId 必须是字符串');
+    }
+    return previewRef.loadCover(recognitionId, candidateId, typeof size === 'number' ? size : 500);
+  });
+  ipcMain.handle('preview:open-store', (_event, candidateId: unknown) => {
+    if (typeof candidateId !== 'string') {
+      throw new Error('candidateId 必须是字符串');
+    }
+    return previewRef.openStorePage(candidateId);
+  });
 
   ipcMain.handle('app:info', () => ({
     captureShortcut: CAPTURE_SHORTCUT,
@@ -284,14 +357,24 @@ app.whenReady().then(() => {
   authManager.restore();
   clipUploader = new ClipUploader(store, authManager, log);
   recognitionClient = new RecognitionClient(store, authManager, log);
+  previewController = new PreviewController(store, authManager, log);
+
+  // 试听音频的自定义协议：渲染进程只看到 app://musicbridge-preview/{candidateId}
+  protocol.handle(PREVIEW_SCHEME, (request) => {
+    if (!previewController) {
+      return new Response('preview controller unavailable', { status: 503 });
+    }
+    return previewController.handleProtocolRequest(request);
+  });
 
   panelController = new PanelController({
     preloadPath: join(__dirname, 'preload.js'),
     pageUrl: panelPage,
     isDev: Boolean(RENDERER_DEV_URL),
     log,
-    // 安全默认：面板隐藏即停止采集，托盘仍是可见出口
+    // 隐藏面板即停止试听与采集，托盘仍是可见出口
     onHide: () => {
+      releasePreview('面板已隐藏');
       void captureController?.stop('面板已隐藏，采集已停止');
     }
   });
@@ -321,7 +404,8 @@ app.whenReady().then(() => {
     recognitionClient,
     captureController,
     panelController,
-    recognizerProbe
+    recognizerProbe,
+    previewController
   );
   createWindow();
   supervisor.start();
@@ -337,6 +421,7 @@ app.whenReady().then(() => {
     },
     onStartCapture: () => {
       panelController?.show();
+      releasePreview('开始录音');
       void captureController?.start();
     },
     onStopCapture: () => {
@@ -366,6 +451,7 @@ app.on('window-all-closed', () => {
     clearInterval(expiryTimer);
     expiryTimer = null;
   }
+  previewController?.dispose();
   captureController?.dispose();
   supervisor?.shutdown();
   app.quit();
@@ -377,6 +463,10 @@ app.on('before-quit', () => {
     expiryTimer = null;
   }
   globalShortcut.unregisterAll();
+  // 先让面板停止拦截窗口关闭，否则 quit 会被面板的 close 处理取消，进程留在后台
+  panelController?.beginQuit();
+  // 退出前先释放试听，避免留下仍在传输的上游连接
+  previewController?.dispose();
   captureController?.dispose();
   trayController?.destroy();
   supervisor?.shutdown();

@@ -12,9 +12,11 @@ import com.musicbridge.provider.dto.VersionType;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.manager.MetadataLookup;
 import com.musicbridge.provider.manager.ProviderManager;
+import com.musicbridge.provider.metadata.MetadataQuery;
 import com.musicbridge.provider.recognition.RecognitionInputType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
@@ -208,9 +210,32 @@ class CandidateEnrichServiceTest {
         assertEquals("MUSICBRAINZ", enrichment.provenance().get("title"));
     }
 
+    /**
+     * 缺口 2 回归：候选带 ISRC 时只发一次 ISRC 检索，MusicBrainz 明确答复没有也**不回退标题检索**。
+     * 理由（实测见 evidence/m2/mb-search.json）：MB 的标题命中是 2024 日本巡演版，
+     * 回退会用它覆盖 iTunes 已核实的专辑与发行日期，且本地限流 1 req/s 不允许紧邻二次请求。
+     */
     @Test
-    void itunesOnlyAnswerGivesPartialMatch() {
+    void isrcQueryIsSentOnceAndNotRetriedByTitle() {
         when(providerManager.lookupMetadataFrom(eq("musicbrainz"), any(), any()))
+                .thenThrow(ProviderException.noMatch("musicbrainz", "Provider 返回空结果"));
+        when(providerManager.lookupMetadataFrom(eq("itunes"), any(), any()))
+                .thenReturn(new MetadataLookup(itunesRecord("晴天", List.of("周杰倫"), 269_000), false));
+        when(coverService.probe(any())).thenReturn(new CoverService.CoverProbe(false, null, null,
+                "COVER_NOT_FOUND"));
+
+        CandidateEnrichment enrichment = service.enrich("local-user", TASK_ID, CANDIDATE_ID);
+
+        ArgumentCaptor<MetadataQuery> queries = ArgumentCaptor.forClass(MetadataQuery.class);
+        verify(providerManager, times(1)).lookupMetadataFrom(eq("musicbrainz"), queries.capture(), any());
+        assertEquals(ISRC, queries.getValue().isrc());
+        assertNull(queries.getValue().title());
+        assertEquals(MatchStatus.PARTIAL, enrichment.matchStatus());
+        assertNull(enrichment.metadata().recordingMbid());
+    }
+
+    @Test
+    void itunesOnlyAnswerGivesPartialMatch() {        when(providerManager.lookupMetadataFrom(eq("musicbrainz"), any(), any()))
                 .thenThrow(ProviderException.noMatch("musicbrainz", "Provider 返回空结果"));
         when(providerManager.lookupMetadataFrom(eq("itunes"), any(), any()))
                 .thenReturn(new MetadataLookup(itunesRecord("晴天", List.of("周杰倫"), 269_000), false));

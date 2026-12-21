@@ -7,6 +7,7 @@ import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.provider.error.ProviderErrorCode;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.http.HttpClientSupport;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -38,6 +39,11 @@ public class RestClientItunesApiClient implements ItunesApiClient {
     private final ObjectMapper objectMapper;
     private final String baseUrl;
 
+    /**
+     * 容器注入用构造器。本类另有一个包级可见的测试构造器，
+     * 两个构造器并存时 Spring 不会自动挑选，必须显式标注 @Autowired。
+     */
+    @Autowired
     public RestClientItunesApiClient(ProviderProperties properties, ObjectMapper objectMapper) {
         this(HttpClientSupport.builder(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS),
                 objectMapper, baseUrlOf(properties));

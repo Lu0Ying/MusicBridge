@@ -82,7 +82,9 @@ class PreviewServiceTest {
         assertFalse(availability.available());
         assertEquals("TERMS_UNVERIFIED", availability.reason());
         assertTrue(availability.detail().contains("STORE_PAGE_LINK_MISSING"));
-        assertTrue(availability.detail().contains("COURTESY_NOTICE_NOT_IMPLEMENTED"));
+        assertTrue(availability.detail().contains("INDEPENDENT_ENTERTAINMENT_UNCONFIRMED"));
+        assertFalse(availability.detail().contains("STORE_BADGE_NOT_IMPLEMENTED"));
+        assertFalse(availability.detail().contains("COURTESY_NOTICE_NOT_IMPLEMENTED"));
         assertFalse(availability.downloadAllowed());
         assertEquals("STREAMING_PREVIEW_ONLY", availability.license());
         verifyNoInteractions(providerManager);

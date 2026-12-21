@@ -63,7 +63,7 @@ musicbridge:
     cleanup-batch-size: 200
   preview:
     # 合规开关：未显式确认满足 Apple Promo Content 全部条件前，试听一律置为不可用（TERMS_UNVERIFIED）。
-    # 打开前请先落实：Apple 商店页面链接、商店徽章、"provided courtesy of iTunes" 标注。
+    # 打开前请先确认 PreviewCompliance.blockingConditions() 中剩余阻塞条件（如试听用途限制）均已人工确认。
     terms-verified: ${PREVIEW_TERMS_VERIFIED:false}
     # 试听引用只在进程内保留 15 分钟，不落库、不保存音频
     ttl: 15m

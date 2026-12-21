@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.musicbridge.preview.PreviewAvailability;
+import com.musicbridge.preview.PreviewCompliance;
+import com.musicbridge.preview.PreviewProperties;
 import com.musicbridge.preview.PreviewService;
 import com.musicbridge.preview.PreviewStreamService;
 import com.musicbridge.recognition.RecognitionApiException;
@@ -112,8 +114,9 @@ class CandidatePreviewApiTest {
 
     @Test
     void termsUnverifiedKeepsExplicitNullBusinessFields() throws Exception {
+        PreviewProperties defaults = new PreviewProperties();
         when(previewService.describe(any(), any(), any())).thenReturn(PreviewAvailability.unavailable(
-                "TERMS_UNVERIFIED", "未确认满足 Apple Promo Content 条件：STORE_PAGE_LINK_MISSING", null));
+                "TERMS_UNVERIFIED", new PreviewCompliance(defaults).unverifiedDetail(), null));
 
         mockMvc.perform(get(PREVIEW).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
@@ -126,7 +129,10 @@ class CandidatePreviewApiTest {
                 .andExpect(jsonPath("$.streamUrl").value(nullValue()))
                 .andExpect(jsonPath("$.expiresAt").value(nullValue()))
                 .andExpect(jsonPath("$.retryAfterSeconds").value(nullValue()))
-                .andExpect(jsonPath("$.detail").value(containsString("STORE_PAGE_LINK_MISSING")));
+                .andExpect(jsonPath("$.detail").value(containsString("STORE_PAGE_LINK_MISSING")))
+                .andExpect(jsonPath("$.detail").value(containsString("INDEPENDENT_ENTERTAINMENT_UNCONFIRMED")))
+                .andExpect(jsonPath("$.detail").value(not(containsString("STORE_BADGE_NOT_IMPLEMENTED"))))
+                .andExpect(jsonPath("$.detail").value(not(containsString("COURTESY_NOTICE_NOT_IMPLEMENTED"))));
     }
 
     @Test

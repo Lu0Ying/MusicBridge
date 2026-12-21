@@ -13,10 +13,10 @@ import java.util.List;
  * <ol>
  *   <li>仅用于推广对应 Apple 商店内容 —— 产品内只播放当前识别歌曲，满足；</li>
  *   <li>提供 Apple 商店页面链接 —— 契约 §3.3 已下发 {@code metadata.storePageUrl}（iTunes {@code trackViewUrl}），
- *   桌面端商店页入口优先打开该精确曲目页；但 {@code blockingConditions()} 里的 {@code STORE_PAGE_LINK_MISSING}
- *   本批**未移除**，因为合规判定整体仍由 {@code terms-verified} 关闭，条目增删需要单独确认；</li>
- *   <li>按需展示 Apple 商店徽章 —— 桌面端未实现，<b>不满足</b>；</li>
- *   <li>展示 "provided courtesy of iTunes" —— 桌面端未实现，<b>不满足</b>；</li>
+ *   桌面端商店页入口优先打开该精确曲目页；{@code STORE_PAGE_LINK_MISSING} 是否仍需保留不在本轮清理范围，
+ *   继续保留在阻塞条目中；</li>
+ *   <li>按需展示 Apple 商店徽章 —— 桌面端已展示 Apple 官方 iTunes Store 徽章（{@code Get it on iTunes Store}），满足；</li>
+ *   <li>展示 "provided courtesy of iTunes" —— 桌面端已在试听区域展示，满足；</li>
  *   <li>仅以流式方式使用 —— 后端只做代理转发，满足；</li>
  *   <li>不得下载/保存/缓存音频 —— 后端不落盘、不缓存音频字节并声明 {@code no-store}，满足（桌面端需同样保证）；</li>
  *   <li>不得与视频同步 —— 产品无视频功能，满足；</li>
@@ -44,8 +44,6 @@ public class PreviewCompliance {
     public List<String> blockingConditions() {
         return List.of(
                 "STORE_PAGE_LINK_MISSING",
-                "STORE_BADGE_NOT_IMPLEMENTED",
-                "COURTESY_NOTICE_NOT_IMPLEMENTED",
                 "INDEPENDENT_ENTERTAINMENT_UNCONFIRMED");
     }
 

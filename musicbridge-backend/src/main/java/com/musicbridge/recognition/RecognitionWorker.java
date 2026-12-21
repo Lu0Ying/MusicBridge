@@ -17,6 +17,7 @@ import com.musicbridge.security.AccessForbiddenException;
 import com.musicbridge.security.ConsentService;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.UploadConsentRecord;
+import com.musicbridge.security.UploadScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -153,7 +154,7 @@ public class RecognitionWorker {
         }
         try {
             UploadConsentRecord consent = consentService.requireActive(task.userId(), task.consentId());
-            if (!"RAW_AUDIO".equals(consent.scope())
+            if (!UploadScope.supports(consent.scope())
                     || !consent.id().equals(clip.get().consentId())) {
                 terminal(task, RecognitionTaskStatus.CANCELLED, "CONSENT_REVOKED",
                         "授权与片段不匹配", 0, 0);

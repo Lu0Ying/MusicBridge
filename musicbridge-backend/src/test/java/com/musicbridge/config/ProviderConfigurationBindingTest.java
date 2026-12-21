@@ -93,6 +93,34 @@ class ProviderConfigurationBindingTest {
         });
     }
 
+    @Test
+    void mvpProfileDisablesMockAndKeepsAuddOffWithoutExplicitEnable() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertFalse(properties.settingFor("mock-recognition").isEnabled(), "mvp 下 Mock 必须保持关闭");
+            assertFalse(properties.settingFor("mock-metadata").isEnabled());
+            assertFalse(properties.settingFor("mock-lyrics").isEnabled());
+            assertFalse(properties.settingFor("mock-translation").isEnabled());
+            assertFalse(properties.settingFor("mock-transliteration").isEnabled());
+            assertFalse(properties.settingFor("audd").isEnabled(),
+                    "未设置 AUDD_RECOGNITION_ENABLED 时 AudD 保持 disabled");
+        });
+    }
+
+    @Test
+    void mvpProfileEnablesAuddOnlyThroughEnvironmentFlag() {
+        runner("mvp").withPropertyValues("AUDD_RECOGNITION_ENABLED=true").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+
+            assertTrue(properties.settingFor("audd").isEnabled(), "环境变量显式启用后 AudD 为 enabled");
+            String apiKey = properties.settingFor("audd").getApiKey();
+            assertTrue(apiKey == null || apiKey.isBlank(),
+                    "未提供 AUDD_API_KEY 时必须保持缺省（空），由注册表排除选路");
+            assertFalse(properties.settingFor("mock-recognition").isEnabled(), "启用 AudD 不得顺带放行 Mock");
+        });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

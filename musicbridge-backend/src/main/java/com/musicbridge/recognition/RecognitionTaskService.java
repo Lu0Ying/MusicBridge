@@ -11,6 +11,7 @@ import com.musicbridge.security.AccessForbiddenException;
 import com.musicbridge.security.ConsentService;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.UploadConsentRecord;
+import com.musicbridge.security.UploadScope;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -176,7 +177,7 @@ public class RecognitionTaskService {
             throw new ResourceNotFoundException("片段已过期");
         }
         UploadConsentRecord consent = consentService.requireActive(userId, consentId);
-        if (!"RAW_AUDIO".equals(consent.scope())) {
+        if (!UploadScope.supports(consent.scope())) {
             throw new AccessForbiddenException("上传授权 scope 不支持识曲");
         }
         if (!consent.id().equals(clip.consentId())) {

@@ -94,6 +94,19 @@ class RecognitionTaskServiceTest {
     }
 
     @Test
+    void captureLoopbackConsentIsAcceptedForRawAudio() {
+        // 系统音频采集的授权 scope 与文件上传同权，仅来源可区分
+        when(clipRepository.findByIdAndUserId(CLIP_ID, USER)).thenReturn(Optional.of(clip()));
+        when(consentService.requireActive(USER, CONSENT_ID))
+                .thenReturn(consent(CONSENT_ID, "CAPTURE_LOOPBACK"));
+
+        RecognitionSubmitResult result = service.submit(USER, rawAudioCommand());
+
+        assertFalse(result.deduplicated());
+        assertEquals(CLIP_ID, repository.tasks.get(result.task().id()).clipId());
+    }
+
+    @Test
     void crossUserClipIsNotFoundAndNoTaskIsCreated() {
         when(clipRepository.findByIdAndUserId(CLIP_ID, USER)).thenReturn(Optional.empty());
 

@@ -33,7 +33,7 @@
 | --- | --- | --- | --- |
 | `inputType` | enum `RAW_AUDIO \| AUDIO_FINGERPRINT` | 是 | 缺失或非枚举值 → 400 `INVALID_INPUT` |
 | `clipId` | string(UUID) | 仅 `RAW_AUDIO` | 必须是当前用户、未过期、`status=STORED` 的片段；跨用户/不存在/已过期统一 404 |
-| `consentId` | string(UUID) | 仅 `RAW_AUDIO` | 必须与 `clip.consent_id` 一致，且本人、未撤销、未过期、`scope=RAW_AUDIO`；否则 403（不存在或跨用户 404） |
+| `consentId` | string(UUID) | 仅 `RAW_AUDIO` | 必须与 `clip.consent_id` 一致，且本人、未撤销、未过期、`scope` 为 `RAW_AUDIO` 或 `CAPTURE_LOOPBACK`；否则 403（不存在或跨用户 404） |
 | `fingerprint` | string | 仅 `AUDIO_FINGERPRINT` | Chromaprint 压缩指纹，Base64/Base64URL 字符集，长度 16–8192；不落库原文 |
 | `audioDurationSeconds` | integer | 仅 `AUDIO_FINGERPRINT` | `1 ≤ value ≤ 300` |
 | `languageHint` | string | 否 | ≤ 16 字符；仅当所选 Provider `supportsLanguageHint()` 为真时透传，否则忽略 |
@@ -302,9 +302,12 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 ## 八、授权与隔离
 
-### 8.1 `RAW_AUDIO`
+### 8.1 `RAW_AUDIO` / `CAPTURE_LOOPBACK`
 
-- 提交时：`clip` 必须属于当前用户且未过期（404）；`consentId` 必须等于 `clip.consent_id`，本人、未撤销、未过期、`scope=RAW_AUDIO`（403/404）。
+- 提交时：`clip` 必须属于当前用户且未过期（404）；`consentId` 必须等于 `clip.consent_id`，本人、未撤销、未过期、`scope` 为 `RAW_AUDIO` 或 `CAPTURE_LOOPBACK`（403/404）。
+- `CAPTURE_LOOPBACK` 为 M1 新增（2026-12-21），用于**系统音频回环采集**（而非麦克风/文件上传）的授权来源标记；语义与 `RAW_AUDIO` 等价：同样可用于片段上传与 `RAW_AUDIO` 识曲，不引入新的数据流或权限差异。
+- 零迁移依据：`upload_consent.scope` 在 V1 即为 `VARCHAR(32)`，无枚举/CHECK 约束；本次只把应用层白名单从单值扩到 `RAW_AUDIO|CAPTURE_LOOPBACK`（`UploadScope`），**未新增或修改任何迁移**。
+- 消费校验共三处，均改用统一白名单：片段上传（`ClipService`）、任务提交（`RecognitionTaskService`）、Worker 开始前复校验（`RecognitionWorker`）。
 - Worker 开始前**再次校验**（防撤销竞态）；失效 → `CANCELLED(CONSENT_REVOKED)`，不发起任何外部调用。
 - 撤销发生在 `RUNNING` 时：不再发起新的重试/切换；已在途的第三方调用无法撤回，允许其结束并按结果落库；任务保留期内可查。
 - 片段过期/被清理：提交时 404；已入队未开始时 `CANCELLED(CLIP_EXPIRED)`。
@@ -399,21 +402,24 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 
 ### 11.2 任务级错误（`error.code`，出现在轮询响应中）
 
-| code | 来源 | 含义 | 可重试 |
-| --- | --- | --- | --- |
-| `NO_MATCH` | 任务状态 `NO_MATCH`（`error` 为 `null`） | 200 但无候选，**不是错误** | 10 min 后 |
-| `PROVIDER_UNAVAILABLE` | `TEMPORARY_UNAVAILABLE` 重试/切换耗尽 | 临时故障 | 是 |
-| `PROVIDER_RATE_LIMITED` | `RATE_LIMITED` 且无法切换 | 第三方限流 | 是（按 `Retry-After`） |
-| `PROVIDER_QUOTA_EXCEEDED` | `QUOTA_EXCEEDED` | 配额用尽 | 否（等配额重置） |
-| `PROVIDER_AUTH_INVALID` | `AUTH_INVALID` | 401/签名错误，Provider 已停用 | 否（修配置） |
-| `PROVIDER_PERMISSION_DENIED` | `PERMISSION_DENIED` | 403 且无法切换 | 否 |
-| `PROVIDER_CONFIG_ERROR` | `CONFIG_ERROR` | 缺 key/endpoint，Provider 已停用 | 否（修配置） |
-| `BUDGET_EXCEEDED` | 单任务 5 次外部调用或 2 次切换耗尽 | 预算保护 | 是（新建任务） |
-| `TIMEOUT` | 任务总时限 60 s | 超时 | 是 |
-| `INTERRUPTED_RESTART` | 进程重启时任务处于 `RUNNING` | 状态不确定，未重放 | 是 |
-| `CONSENT_REVOKED` | 开始前授权失效 | 未发起调用 | 修正授权后 |
-| `CLIP_EXPIRED` | 开始前片段过期/删除 | 未发起调用 | 重新上传 |
+| code | 来源 | 含义 | `error.message`（用户可见中文） | 可重试 |
+| --- | --- | --- | --- | --- |
+| `PROVIDER_UNAVAILABLE` | `TEMPORARY_UNAVAILABLE` 重试/切换耗尽；或任务执行期无可用 Provider | 临时故障/无可用识别服务 | 识别服务暂不可用（可能未配置或已禁用），请稍后重试 | 是 |
+| `PROVIDER_RATE_LIMITED` | `RATE_LIMITED` 且无法切换 | 第三方限流 | 识别请求过于频繁，已被限流，请稍后重试 | 是（按 `Retry-After`） |
+| `PROVIDER_QUOTA_EXCEEDED` | `QUOTA_EXCEEDED` | 配额用尽 | 识别服务额度已用尽，请稍后重试或更换账号 | 否（等配额重置） |
+| `PROVIDER_AUTH_INVALID` | `AUTH_INVALID` | 401/签名错误，Provider 已停用 | 识别服务鉴权失败，请检查 API Key 配置 | 否（修配置） |
+| `PROVIDER_PERMISSION_DENIED` | `PERMISSION_DENIED` | 403 且无法切换 | 识别服务拒绝访问，请检查账号权限或订阅状态 | 否 |
+| `PROVIDER_CONFIG_ERROR` | `CONFIG_ERROR` | 缺 key/endpoint，Provider 已停用 | 识别服务配置不完整（缺少 API Key 或服务地址），请检查配置 | 否（修配置） |
+| `BUDGET_EXCEEDED` | 单任务 5 次外部调用或 2 次切换耗尽 | 预算保护 | 本次识别已超出调用预算，已停止对外请求 | 是（新建任务） |
+| `TIMEOUT` | 任务总时限 60 s | 超时 | 识别超时，请重试 | 是 |
+| `INTERRUPTED_RESTART` | 进程重启时任务处于 `RUNNING` | 状态不确定，未重放 | 服务重启导致识别中断，请重新提交 | 是 |
+| `CONSENT_REVOKED` | 开始前授权失效 | 未发起调用 | 上传授权已失效，请重新授权 | 修正授权后 |
+| `CLIP_EXPIRED` | 开始前片段过期/删除 | 未发起调用 | 音频片段已过期或被清理，请重新导入 | 重新上传 |
 
+- `error.code` 一律等于任务表 `error_code` 原值，**不因文案映射而改名**；映射只作用于 `error.message`（`com.musicbridge.web.recognitions.TaskErrorMessages`），未知 code 回退任务表原始 `error_message`，避免丢失诊断信息。
+- `error.retryable` 仍按 code 白名单计算（`PROVIDER_UNAVAILABLE`、`PROVIDER_RATE_LIMITED`、`BUDGET_EXCEEDED`、`TIMEOUT`、`INTERRUPTED_RESTART` 为 `true`），与文案改动无关。
+- **无匹配不是错误**：`status=NO_MATCH` 时 `error` 为 `null`，客户端按 `status` 展示"未识别到匹配结果"，不要依赖 `error.code`。（列表上方原 `NO_MATCH` 行已按此约定移除，避免客户端误当错误码解析。）
+- **提交阶段 503 `PROVIDER_UNAVAILABLE` 与任务级 `PROVIDER_UNAVAILABLE` 不同**：前者发生在 `POST /api/v1/recognitions`，不创建任务、无 `recognitionId`，错误体是 HTTP 层统一结构；后者是任务已创建后执行期失败，通过轮询响应 `error` 对象返回。
 - `ProviderErrorCode` → 任务级 code 的映射在 `RecognitionService` 完成，不修改 `ProviderErrorCode` 枚举。
 - 任何任务级错误都**不得**让 `ProviderException` 穿透到 HTTP 层（见第十四节冲突 2）。
 
@@ -457,7 +463,7 @@ PENDING ──→ RUNNING ──→ SUCCEEDED（≥1 候选，终态）         
 4. **`BUDGET_EXHAUSTED` 与 `BUDGET_EXCEEDED` 命名不一致**：`ApiExceptionHandler` 产出 `BUDGET_EXHAUSTED`，契约要求 `BUDGET_EXCEEDED`。建议在识别链路内统一为 `BUDGET_EXCEEDED`，避免影响全局异常处理与既有测试。
 5. **预算配置未生效**：`musicbridge.providers.policy.max-external-calls-per-task=5` / `max-switches-per-task=2` 可配置，但 `RequestContext.create` 固定使用常量 5/2。建议实现批次用 `RequestContext.withBudget(userId, policy...)` 覆盖。
 6. **`RecognitionRequest` 字段约束偏松**：`clipId`/`consentId` 为 `String`，`audioDuration` 为 `Duration`；契约要求 UUID 与秒。建议在 `RecognitionService` 做边界校验与转换，不改 record。
-7. **授权 scope 三处不一致**：`ConsentService` 只允许 `RAW_AUDIO`；`CLIPS_CONTRACT.md` 第六节表格列出 `AUDIO_FINGERPRINT`；调研报告 §8.2 用 `RECOGNITION_UPLOAD` 举例。建议本阶段指纹路径不建授权记录，仅在 `CLIPS_CONTRACT.md` 表中注明"预留，当前 API 不接受"，不改代码。
+7. **授权 scope 三处不一致**：`ConsentService` 只允许 `RAW_AUDIO`；`CLIPS_CONTRACT.md` 第六节表格列出 `AUDIO_FINGERPRINT`；调研报告 §8.2 用 `RECOGNITION_UPLOAD` 举例。建议本阶段指纹路径不建授权记录，仅在 `CLIPS_CONTRACT.md` 表中注明"预留，当前 API 不接受"，不改代码。（2026-12-21 M1 更新：应用层白名单已统一为 `UploadScope` 的 `RAW_AUDIO|CAPTURE_LOOPBACK`，`AUDIO_FINGERPRINT` 仍不接受。）
 8. **Mock 优先级过低**：`mock-*` 的 `priority=30`，低于 `audd=100`；若本地同时启用 Mock 与真实 Provider，Mock 会被优先选中。建议 Mock 优先级调至 `999` 或仅在 `local`/`test` 注册。
 9. **Mock 生产守卫只认 `prod`**：`ProviderRegistry` 只检查 `activeProfiles` 是否含 `prod`；`application-remote.yml` 使用 `remote` profile，显式启用 Mock 时不会启动失败。建议改为"仅 local/test 允许启用 mock-*"。
 10. **调用日志无 Mock 标记**：`provider_call_log` 无 `is_mock` 列（报告 §8.9 要求契约测试打 `mock=true`）。建议以 `provider LIKE 'mock-%'` 过滤，暂不改表。

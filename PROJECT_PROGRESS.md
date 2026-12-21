@@ -128,6 +128,16 @@
 - **Mock 防护不变**：`mock-*` 任务确认仍 403 `MOCK_RESULT_NOT_CONFIRMABLE`，且拒绝时 `release`/`release_track` 也零写入（集成测试逐表核对）。
 - **测试**：254 → **271**（+17）——确认服务 +3（占位发行字段、无专辑、空白专辑）、详情服务 +3、详情接口 +7（含 `isLocalPlaceholder` 的 true/false/缺失）、MySQL 集成 +3（占位发行四层往返与幂等、无专辑可入库且详情允许 null、非占位发行读为 false）、迁移 +1（已有数据升级到 V7 不掉行、不误标、不补造）。正向确认路径的 Provider 标识为 `audd` 字符串测试替身，**不是真实 Provider 验证**。
 
+### M1 后端配套（2026-12-21，前置批次）
+
+目标：为 M1（呼出 + 采集 + 真实识别）清掉三个后端前置障碍；**不实现试听/下载/歌词**，不改 `/clips`、`/recognitions` 已冻结语义，不接真实 AudD（真实调用仍为 **0 次**）。
+
+- **`mvp` profile**（新增 `musicbridge-backend/src/main/resources/application-mvp.yml`）：显式关闭全部 `mock-*`，并把 AudD 开关交给环境变量 `AUDD_RECOGNITION_ENABLED`（默认 `false`）。Mock 守卫本身未改——`ProviderRegistry#guardMockProviders` 仍只在**全部** active profile 均为 `local`/`test` 时放行，`mvp` 天然不在允许名单，启用即启动失败。
+- **AudD 无 Token 不参与选路**：`ProviderRegistry` 启动期新增 `disableProvidersMissingApiKey()`——`audd` 虽 `enabled=true` 但 `checkConfig()` 不 ready（缺 `AUDD_API_KEY`）时直接置为 `disabled` 并打 WARN；`enabledCandidates` 另加 `routable()` 二次过滤。效果：`AUDD_RECOGNITION_ENABLED=true` 且无 Token 时，`POST /recognitions` 不会选中 AudD，也不会发起任何真实请求（提交阶段无可用 Provider → 503 `PROVIDER_UNAVAILABLE`）。
+- **采集授权 scope `CAPTURE_LOOPBACK`（零迁移）**：`upload_consent.scope` 在 V1 即为 `VARCHAR(32)`、无枚举/CHECK，因此**新增迁移不必要**，本批未改任何迁移文件。应用层新增 `com.musicbridge.security.UploadScope`（`RAW_AUDIO` / `CAPTURE_LOOPBACK` 白名单），`ConsentService` 的 `@Pattern` 与三处消费校验（`ClipService`、`RecognitionTaskService`、`RecognitionWorker`）统一改为该白名单；`CAPTURE_LOOPBACK` 仅用于标记"系统音频回环采集"来源，语义与 `RAW_AUDIO` 等价。
+- **识别失败用户可见文案**：新增 `TaskErrorMessages`（任务级 11 个 code → 中文提示），`RecognitionTaskResponse.Error` 的 `message` 改为映射结果，`code` 与 `retryable` 语义不变；未知 code 回退任务表原始 `error_message`。`NO_MATCH` 仍为状态不是错误（`error=null`）。完整映射表见 [`research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md`](research/musicbridge-phase1/RECOGNITIONS_CONTRACT.md) §11.2。
+- **测试**：271 → **285**（+14）——`mvp` Mock 守卫 +2、`mvp` 属性绑定 +2、AudD 有 Token 可路由 +1、`CAPTURE_LOOPBACK` 授权创建 +1 / 片段 +2 / 任务 +1、任务级错误中文文案接口 +1、文案映射单元 +4。
+
 
 
 - 系统音频采集与实时识别
@@ -151,7 +161,7 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 规划（校准 + MVP） | 已完成 | 校准提交 `ad5579e`、MVP 规划提交 `93ec493`，本次同步决策 |
-| M1 呼出 + 采集 + 真实识别 | **未开始（阻塞）** | AudD Token 为阻塞前置；无 Token 只允许完成采集技术验证，**不得标记完整通过** |
+| M1 呼出 + 采集 + 真实识别 | **进行中（后端配套完成）** | AudD Token 仍为阻塞前置；本批只完成 `mvp` profile、`CAPTURE_LOOPBACK` 授权与错误文案三项后端前置，真实识别、桌面端与采集链路未验证，**不得标记完整通过** |
 | M2 元数据 + 封面 + 试听 | 未开始 | 依赖 M1 |
 | M3 曲库 / 歌单 / 历史 / 设置 | 未开始 | 依赖 M1 |
 | M4 歌词 | 未开始 | 依赖 M3 |

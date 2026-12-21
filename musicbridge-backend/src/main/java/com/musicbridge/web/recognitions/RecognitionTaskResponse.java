@@ -78,7 +78,9 @@ public record RecognitionTaskResponse(
             if (task.errorCode() == null) {
                 return null;
             }
-            return new Error(task.errorCode(), task.errorMessage(), retryable(task.errorCode()));
+            return new Error(task.errorCode(),
+                    TaskErrorMessages.message(task.errorCode(), task.errorMessage()),
+                    retryable(task.errorCode()));
         }
 
         private static boolean retryable(String code) {

@@ -4,6 +4,7 @@ import com.musicbridge.security.AccessForbiddenException;
 import com.musicbridge.security.ConsentService;
 import com.musicbridge.security.TempFragmentService;
 import com.musicbridge.security.UploadConsentRecord;
+import com.musicbridge.security.UploadScope;
 import com.musicbridge.web.InvalidRequestException;
 import com.musicbridge.web.PayloadTooLargeException;
 import com.musicbridge.security.ResourceNotFoundException;
@@ -177,7 +178,7 @@ public class ClipService {
 
     private UploadConsentRecord requireUsableConsent(String userId, String consentId) {
         UploadConsentRecord consent = consentService.requireActive(userId, consentId);
-        if (!"RAW_AUDIO".equals(consent.scope())) {
+        if (!UploadScope.supports(consent.scope())) {
             throw new AccessForbiddenException("授权范围不支持原始音频上传");
         }
         if (consent.retentionDays() < 1) {

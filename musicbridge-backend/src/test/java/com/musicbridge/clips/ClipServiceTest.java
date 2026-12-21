@@ -97,6 +97,29 @@ class ClipServiceTest {
     }
 
     @Test
+    void acceptsCaptureLoopbackConsent() {
+        // 系统音频采集使用独立 scope；上传链路与文件上传完全一致，仅来源可区分
+        when(consentService.requireActive(USER_ID, CONSENT_ID))
+                .thenReturn(consent(30, "CAPTURE_LOOPBACK"));
+
+        ClipResponse clip = upload(AudioSampleFactory.wav(1_000), "WAV", "loop.wav", "audio/wav", null);
+
+        assertEquals(1_000, clip.durationMs(), 60);
+        assertEquals("WAV", clip.format());
+        verify(repository).insert(any());
+    }
+
+    @Test
+    void rejectsUnsupportedConsentScope() {
+        when(consentService.requireActive(USER_ID, CONSENT_ID))
+                .thenReturn(consent(30, "FULL_LIBRARY"));
+
+        assertThrows(com.musicbridge.security.AccessForbiddenException.class,
+                () -> upload(AudioSampleFactory.wav(1_000), "WAV", "bad.wav", "audio/wav", null));
+        verify(repository, never()).insert(any());
+    }
+
+    @Test
     void rejectsFileLargerThan25MbByActualBytes() {
         byte[] oversized = new byte[(int) properties.getMaxSizeBytes() + 1];
         oversized[0] = 'R';
@@ -303,7 +326,11 @@ class ClipServiceTest {
     }
 
     private UploadConsentRecord consent(int retentionDays) {
-        return new UploadConsentRecord(CONSENT_ID, USER_ID, "RAW_AUDIO", "测试上传", NOW, null, null,
+        return consent(retentionDays, "RAW_AUDIO");
+    }
+
+    private UploadConsentRecord consent(int retentionDays, String scope) {
+        return new UploadConsentRecord(CONSENT_ID, USER_ID, scope, "测试上传", NOW, null, null,
                 retentionDays);
     }
 

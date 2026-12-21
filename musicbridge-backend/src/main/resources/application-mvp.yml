@@ -1,0 +1,27 @@
+# M1 运行 profile：本机 MVP（真实识别 + 系统音频采集），Mock 一律禁用
+# - Mock 守卫（ProviderRegistry.guardMockProviders）只放行 local/test，mvp 不在允许名单：
+#   一旦误开任一 mock-*，后端启动即失败，而不是静默把 Mock 结果入库。
+# - AudD 只有显式设置 AUDD_RECOGNITION_ENABLED=true 且提供 AUDD_API_KEY 才会参与选路；
+#   未配置 Token 时即使 enabled=true 也会被 ProviderRegistry 排除（不发起任何外部请求）。
+server:
+  address: 127.0.0.1
+
+musicbridge:
+  providers:
+    entries:
+      mock-recognition:
+        enabled: false
+      mock-metadata:
+        enabled: false
+      mock-lyrics:
+        enabled: false
+      mock-translation:
+        enabled: false
+      mock-transliteration:
+        enabled: false
+      audd:
+        enabled: ${AUDD_RECOGNITION_ENABLED:false}
+
+logging:
+  level:
+    com.musicbridge: INFO

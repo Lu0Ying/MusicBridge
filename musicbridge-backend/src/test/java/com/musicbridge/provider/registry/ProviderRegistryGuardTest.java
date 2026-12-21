@@ -66,6 +66,23 @@ class ProviderRegistryGuardTest {
     }
 
     @Test
+    void mvpProfileRejectsEnabledMockProvider() {
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> new ProviderRegistry(List.of(new MockRecognitionProvider()),
+                        propertiesWithMockEnabled(), environment("mvp")));
+        assertTrue(error.getMessage().contains("仅 local/test"),
+                "mvp 不在允许名单内，误开 Mock 必须启动失败");
+    }
+
+    @Test
+    void mvpProfileWithoutEnabledMockHasNoRecognitionProvider() {
+        ProviderRegistry registry = new ProviderRegistry(List.of(new MockRecognitionProvider()),
+                new ProviderProperties(), environment("mvp"));
+
+        assertTrue(registry.enabledCandidates(ProviderCapability.RECOGNITION).isEmpty());
+    }
+
+    @Test
     void remoteProfileWithoutEnabledMockHasNoRecognitionProvider() {
         ProviderRegistry registry = new ProviderRegistry(List.of(new MockRecognitionProvider()),
                 new ProviderProperties(), environment("remote"));

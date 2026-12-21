@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -71,6 +72,13 @@ class AuddProviderRoutingTest {
     private final AtomicInteger uploads = new AtomicInteger();
     private ProviderProperties properties;
     private ProviderManager manager;
+    private ProviderRegistry registry;
+
+    /** 注册表层面 AudD 是否参与识曲选路 */
+    private boolean auddRoutable() {
+        return registry.enabledCandidates(ProviderCapability.RECOGNITION).stream()
+                .anyMatch(provider -> AuddRecognitionProvider.PROVIDER_ID.equals(provider.id()));
+    }
 
     @AfterEach
     void tearDown() {
@@ -109,7 +117,7 @@ class AuddProviderRoutingTest {
     }
 
     @Test
-    void missingApiKeyDisablesAuddAndFallsBackToMock() {
+    void missingApiKeyKeepsAuddOutOfRouting() {
         properties = new ProviderProperties();
         enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0).setApiKey("");
         enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
@@ -119,8 +127,21 @@ class AuddProviderRoutingTest {
 
         assertEquals(MockRecognitionProvider.PROVIDER_ID, result.providerId());
         assertEquals(0, uploads.get(), "未配置 Token 不得发起真实调用");
-        assertTrue(runtimeState.isDisabled(AuddRecognitionProvider.PROVIDER_ID),
-                "静态配置不完整时必须停用 AudD，而不是带病调用");
+        assertFalse(properties.settingFor(AuddRecognitionProvider.PROVIDER_ID).isEnabled(),
+                "缺少 Token 时启动期即置为 disabled");
+        assertFalse(auddRoutable(), "未配置 Token 时 AudD 不得参与选路（不能带病尝试）");
+    }
+
+    @Test
+    void configuredTokenMakesAuddRoutable() {
+        properties = new ProviderProperties();
+        enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0).setApiKey(FAKE_TOKEN);
+        manager = buildManager(List.of(auddProvider()));
+
+        assertTrue(auddRoutable(), "Token 已配置时 AudD 必须参与选路");
+        RecognitionResult result = manager.recognize(rawRequest("clip-token"), taskContext("task-token"));
+        assertEquals(AuddRecognitionProvider.PROVIDER_ID, result.providerId());
+        assertEquals(1, uploads.get(), "假 HTTP 客户端只计数，不发真实请求");
     }
 
     @Test
@@ -331,7 +352,7 @@ class AuddProviderRoutingTest {
     private ProviderManager buildManager(List<MusicProvider> providers, ProviderCallLogRecorder logRecorder) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("test");
-        ProviderRegistry registry = new ProviderRegistry(providers, properties, environment);
+        registry = new ProviderRegistry(providers, properties, environment);
         CircuitBreakerRegistry circuitRegistry = new CircuitBreakerRegistry(properties, CLOCK);
         CacheProperties cacheProperties = new CacheProperties();
         return new ProviderManager(registry, properties, new CaffeineProviderQueryCache(cacheProperties),

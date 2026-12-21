@@ -21,12 +21,12 @@ public interface ClipsApi {
 
     @Operation(summary = "上传音频文件并创建片段",
             description = "multipart/form-data；服务端校验文件实际字节数、魔数/容器特征与实测时长，"
-                    + "并绑定本人的 RAW_AUDIO 授权（retentionDays ≥ 1）。")
+                    + "并绑定本人的上传授权（scope 为 RAW_AUDIO 或 CAPTURE_LOOPBACK，retentionDays ≥ 1）。")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "创建成功"),
             @ApiResponse(responseCode = "400", description = "字段校验失败或音频时长越界"),
             @ApiResponse(responseCode = "401", description = "缺少或无效的会话令牌"),
-            @ApiResponse(responseCode = "403", description = "授权已撤销/过期、scope 非 RAW_AUDIO 或 retentionDays 为 0"),
+            @ApiResponse(responseCode = "403", description = "授权已撤销/过期、scope 不受支持或 retentionDays 为 0"),
             @ApiResponse(responseCode = "404", description = "授权不存在或不属于当前用户"),
             @ApiResponse(responseCode = "413", description = "文件实际字节超过 25 MB"),
             @ApiResponse(responseCode = "415", description = "格式/MIME/扩展名不一致、魔数不匹配或无法解析时长")

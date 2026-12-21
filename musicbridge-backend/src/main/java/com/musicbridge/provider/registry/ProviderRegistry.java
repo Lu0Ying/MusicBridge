@@ -3,6 +3,9 @@ package com.musicbridge.provider.registry;
 import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.provider.MusicProvider;
 import com.musicbridge.provider.ProviderCapability;
+import com.musicbridge.provider.health.ProviderConfigStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -12,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Provider 注册表：负责注册、按能力检索与启用状态校验。
@@ -20,13 +24,41 @@ import java.util.Optional;
 @Component
 public class ProviderRegistry {
 
+    /** 必须配置 API Key 才能工作的 Provider；缺失时不得参与选路 */
+    private static final Set<String> API_KEY_REQUIRED_PROVIDERS = Set.of("audd");
+    private static final Logger logger = LoggerFactory.getLogger(ProviderRegistry.class);
+
     private final Map<String, MusicProvider> providers = new LinkedHashMap<>();
     private final ProviderProperties properties;
 
     public ProviderRegistry(List<MusicProvider> providers, ProviderProperties properties, Environment environment) {
         this.properties = properties;
         providers.forEach(this::add);
+        disableProvidersMissingApiKey();
         guardMockProviders(environment);
+    }
+
+    /**
+     * 缺少 API Key 的 Provider 在启动期即置为 disabled，避免“显示启用却必然失败”。
+     * <p>当前只有 AudD 需要 Key：未设置 {@code AUDD_API_KEY} 时即便 {@code enabled=true}
+     * （例如 MVP profile 打开了 {@code AUDD_RECOGNITION_ENABLED}）也不参与选路，
+     * 更不会发起任何真实请求。</p>
+     */
+    private void disableProvidersMissingApiKey() {
+        API_KEY_REQUIRED_PROVIDERS.forEach(providerId -> {
+            MusicProvider provider = providers.get(providerId);
+            ProviderProperties.ProviderSetting setting = properties.getEntries().get(providerId);
+            if (provider == null || setting == null || !setting.isEnabled()) {
+                return;
+            }
+            ProviderConfigStatus status = provider.checkConfig();
+            if (status.ready()) {
+                return;
+            }
+            setting.setEnabled(false);
+            logger.warn("Provider {} 配置不完整 {}，已置为 disabled（不参与选路）",
+                    providerId, status.missingItems());
+        });
     }
 
     /**
@@ -85,7 +117,22 @@ public class ProviderRegistry {
 
     public List<MusicProvider> enabledCandidates(ProviderCapability capability) {
         return candidates(capability).stream()
-                .filter(provider -> properties.settingFor(provider.id()).isEnabled())
+                .filter(this::routable)
                 .toList();
+    }
+
+    /**
+     * 可参与选路 = 配置已启用 + 静态配置完整。
+     * <p>需要 API Key 的 Provider（当前为 AudD）在未配置 Token 时即使显式 enabled=true 也不参与选路，
+     * 避免“带病调用”后才在运行时被动停用；其余 Provider 只看 enabled 开关。</p>
+     */
+    private boolean routable(MusicProvider provider) {
+        if (!properties.settingFor(provider.id()).isEnabled()) {
+            return false;
+        }
+        if (!API_KEY_REQUIRED_PROVIDERS.contains(provider.id())) {
+            return true;
+        }
+        return provider.checkConfig().ready();
     }
 }

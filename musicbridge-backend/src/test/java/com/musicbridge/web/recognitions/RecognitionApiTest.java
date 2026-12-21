@@ -215,6 +215,25 @@ class RecognitionApiTest {
     }
 
     @Test
+    void failedTaskReturnsStableCodeWithChineseMessage() throws Exception {
+        RecognitionTaskRecord task = new RecognitionTaskRecord(TASK_ID, "local-user",
+                RecognitionInputType.RAW_AUDIO, "clip-1", null, null, "d", null,
+                RecognitionTaskStatus.FAILED, "audd", 1, "PROVIDER_AUTH_INVALID",
+                "Provider 调用失败: AUTH_INVALID", 0, 0, "trace", NOW, NOW, NOW,
+                NOW.plusSeconds(86_400));
+        when(service.get("local-user", TASK_ID)).thenReturn(new RecognitionTaskView(task, List.of()));
+
+        mockMvc.perform(get("/api/v1/recognitions/" + TASK_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                // code 保持任务表原值不变，message 换成用户可读中文
+                .andExpect(jsonPath("$.error.code").value("PROVIDER_AUTH_INVALID"))
+                .andExpect(jsonPath("$.error.message").value("识别服务鉴权失败，请检查 API Key 配置"))
+                .andExpect(jsonPath("$.error.retryable").value(false));
+    }
+
+    @Test
     void otherUsersTaskReturns404() throws Exception {
         when(service.get("local-user", TASK_ID))
                 .thenThrow(new ResourceNotFoundException("识别任务不存在"));

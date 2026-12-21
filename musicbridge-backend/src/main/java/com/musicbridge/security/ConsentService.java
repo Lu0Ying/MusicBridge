@@ -104,8 +104,8 @@ public class ConsentService {
     public record ConsentCreateRequest(
             @jakarta.validation.constraints.NotBlank(message = "scope 不能为空")
             @jakarta.validation.constraints.Size(max = 32, message = "scope 长度不能超过 32")
-            @jakarta.validation.constraints.Pattern(regexp = "RAW_AUDIO",
-                    message = "scope 仅支持 RAW_AUDIO")
+            @jakarta.validation.constraints.Pattern(regexp = UploadScope.VALIDATION_PATTERN,
+                    message = "scope 仅支持 RAW_AUDIO / CAPTURE_LOOPBACK")
             String scope,
             @jakarta.validation.constraints.NotBlank(message = "purpose 不能为空")
             @jakarta.validation.constraints.Size(max = 200, message = "purpose 长度不能超过 200")

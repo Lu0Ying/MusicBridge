@@ -179,6 +179,17 @@ class ValidationApiTest {
                 .andExpect(jsonPath("$.retentionDays").value(365));
     }
 
+    @Test
+    void acceptsCaptureLoopbackScopeForSystemAudioCapture() throws Exception {
+        mockMvc.perform(post("/api/v1/consents")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(consentBody("CAPTURE_LOOPBACK", "system-audio-capture", 1, null)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.scope").value("CAPTURE_LOOPBACK"))
+                .andExpect(jsonPath("$.active").value(true));
+    }
+
     private String consentBody(String scope, String purpose, int retentionDays, String expiresAt) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("scope", scope);

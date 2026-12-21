@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, safeStorage } from 'electron';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ConfigStore } from './config';
@@ -6,6 +6,11 @@ import { BackendSupervisor, type RuntimeStatus } from './backend';
 import { AuthManager, type AuthPublicStatus } from './auth';
 import { ClipUploader } from './clips';
 import { RecognitionClient } from './recognitions';
+import { CaptureConsentStore } from './capture/consent';
+import { CaptureController, type CaptureStatus } from './capture/controller';
+import { RecognizerProbe } from './providers';
+import { PanelController } from './panel';
+import { TrayController, type TrayState } from './tray';
 
 const appRoot = resolve(__dirname, '..');
 const projectRoot = resolve(appRoot, '..');
@@ -29,12 +34,57 @@ let supervisor: BackendSupervisor | null = null;
 let authManager: AuthManager | null = null;
 let clipUploader: ClipUploader | null = null;
 let recognitionClient: RecognitionClient | null = null;
+let captureController: CaptureController | null = null;
+let panelController: PanelController | null = null;
+let trayController: TrayController | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
 let firstUpCaptured = false;
+
+const CAPTURE_SHORTCUT = 'Control+Shift+M';
+let captureShortcutRegistered = false;
+
+const RENDERER_DEV_URL = process.env.ELECTRON_RENDERER_URL;
+const panelPage = RENDERER_DEV_URL
+  ? `${RENDERER_DEV_URL}/panel.html`
+  : join(appRoot, 'dist', 'panel.html');
+const capturePage = RENDERER_DEV_URL
+  ? `${RENDERER_DEV_URL}/capture.html`
+  : join(appRoot, 'dist', 'capture.html');
+
+/** 采集状态同时广播给工作台与悬浮面板，并按状态刷新托盘 */
+function broadcastCapture(status: CaptureStatus): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('capture:status', status);
+  }
+  panelController?.broadcast('capture:status', status);
+  trayController?.update(describeTrayState(status), status.message);
+}
+
+function describeTrayState(status: CaptureStatus): TrayState {
+  if (status.state === 'ERROR') {
+    return 'ERROR';
+  }
+  if (
+    status.state === 'REQUESTING' ||
+    status.state === 'CAPTURING' ||
+    status.state === 'UPLOADING'
+  ) {
+    return 'CAPTURING';
+  }
+  return supervisor?.getStatus().state === 'UP' ? 'IDLE' : 'OFFLINE';
+}
+
+function togglePanel(): void {
+  const visible = panelController?.toggle() ?? false;
+  log(`快捷键 ${CAPTURE_SHORTCUT} 触发布局切换，面板可见=${visible}`);
+}
 
 function broadcast(status: RuntimeStatus): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('backend:status', status);
+  }
+  if (captureController) {
+    trayController?.update(describeTrayState(captureController.getStatus()), status.message);
   }
   if (status.state === 'UP' && !firstUpCaptured) {
     firstUpCaptured = true;
@@ -109,7 +159,10 @@ function registerIpc(
   supervisorRef: BackendSupervisor,
   authRef: AuthManager,
   clipsRef: ClipUploader,
-  recognitionRef: RecognitionClient
+  recognitionRef: RecognitionClient,
+  captureRef: CaptureController,
+  panelRef: PanelController,
+  recognizerRef: RecognizerProbe
 ): void {
   ipcMain.handle('config:get', () => store.get());
 
@@ -201,6 +254,24 @@ function registerIpc(
     }
     return recognitionRef.getLibraryRecording(recordingId);
   });
+
+  // 系统音频采集：状态机与采集窗口都在主进程，渲染进程只能读投影后的状态
+  ipcMain.handle('capture:status', () => captureRef.getStatus());
+  ipcMain.handle('capture:consent', () => captureRef.getConsent());
+  ipcMain.handle('capture:consent-grant', () => captureRef.grantConsent());
+  ipcMain.handle('capture:consent-revoke', () => captureRef.revokeConsent());
+  ipcMain.handle('capture:start', () => captureRef.start());
+  ipcMain.handle('capture:stop', () => captureRef.stop('已手动停止采集'));
+  ipcMain.handle('capture:refresh-task', () => captureRef.refreshTask());
+  ipcMain.handle('capture:recognizer', () => recognizerRef.describe());
+
+  ipcMain.handle('app:info', () => ({
+    captureShortcut: CAPTURE_SHORTCUT,
+    captureShortcutRegistered,
+    panelVisible: panelRef.isVisible()
+  }));
+  ipcMain.handle('panel:show', () => panelRef.show());
+  ipcMain.handle('panel:hide', () => panelRef.hide());
 }
 
 app.whenReady().then(() => {
@@ -214,10 +285,77 @@ app.whenReady().then(() => {
   clipUploader = new ClipUploader(store, authManager, log);
   recognitionClient = new RecognitionClient(store, authManager, log);
 
+  panelController = new PanelController({
+    preloadPath: join(__dirname, 'preload.js'),
+    pageUrl: panelPage,
+    isDev: Boolean(RENDERER_DEV_URL),
+    log,
+    // 安全默认：面板隐藏即停止采集，托盘仍是可见出口
+    onHide: () => {
+      void captureController?.stop('面板已隐藏，采集已停止');
+    }
+  });
+
+  const consentStore = new CaptureConsentStore(app.getPath('userData'));
+  captureController = new CaptureController({
+    consent: consentStore,
+    clips: clipUploader,
+    recognitions: recognitionClient,
+    auth: authManager,
+    log,
+    broadcast: broadcastCapture,
+    preloadPath: join(__dirname, 'capture-preload.js'),
+    pageUrl: capturePage,
+    isDev: Boolean(RENDERER_DEV_URL)
+  });
+  log(`采集授权文件 ${consentStore.getFile()} granted=${consentStore.get().granted}`);
+
+  const recognizerProbe = new RecognizerProbe(authManager, log);
+
   supervisor = new BackendSupervisor(store, appRoot, evidenceDir, broadcast, log);
-  registerIpc(store, supervisor, authManager, clipUploader, recognitionClient);
+  registerIpc(
+    store,
+    supervisor,
+    authManager,
+    clipUploader,
+    recognitionClient,
+    captureController,
+    panelController,
+    recognizerProbe
+  );
   createWindow();
   supervisor.start();
+
+  trayController = new TrayController({
+    log,
+    onOpenPanel: () => panelController?.show(),
+    onOpenWorkbench: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    },
+    onStartCapture: () => {
+      panelController?.show();
+      void captureController?.start();
+    },
+    onStopCapture: () => {
+      void captureController?.stop('已从托盘停止采集');
+    },
+    onQuit: () => app.quit()
+  });
+
+  try {
+    captureShortcutRegistered = globalShortcut.register(CAPTURE_SHORTCUT, togglePanel);
+  } catch (error) {
+    captureShortcutRegistered = false;
+    log(`全局快捷键注册异常：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!captureShortcutRegistered) {
+    log(`全局快捷键 ${CAPTURE_SHORTCUT} 注册失败：可能已被其他程序占用，请通过托盘打开面板`);
+  } else {
+    log(`全局快捷键 ${CAPTURE_SHORTCUT} 已注册`);
+  }
 
   // 每分钟检查一次到期，过期或进入 24 小时提醒由公开状态展示
   expiryTimer = setInterval(() => authManager?.checkExpiry(), 60 * 1000);
@@ -228,6 +366,7 @@ app.on('window-all-closed', () => {
     clearInterval(expiryTimer);
     expiryTimer = null;
   }
+  captureController?.dispose();
   supervisor?.shutdown();
   app.quit();
 });
@@ -237,5 +376,8 @@ app.on('before-quit', () => {
     clearInterval(expiryTimer);
     expiryTimer = null;
   }
+  globalShortcut.unregisterAll();
+  captureController?.dispose();
+  trayController?.destroy();
   supervisor?.shutdown();
 });

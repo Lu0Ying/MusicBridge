@@ -282,6 +282,83 @@ export interface LibraryDetailOutcome {
   unauthorized: boolean;
 }
 
+export type CaptureState = 'IDLE' | 'REQUESTING' | 'CAPTURING' | 'UPLOADING' | 'DONE' | 'ERROR';
+
+export interface CaptureClipInfo {
+  clipId: string;
+  durationMs: number;
+  sizeBytes: number;
+  format: string;
+  fileName: string;
+  localDurationMs: number | null;
+}
+
+export interface CaptureRecognitionInfo {
+  recognitionId: string;
+  status: string;
+  providerId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  /** 结果来自 Mock Provider：只作为链路验证，不代表真实识别成功 */
+  mockProvider: boolean;
+  candidates: Array<{
+    title: string;
+    artists: string[];
+    album: string | null;
+    confidence: number | null;
+    mock: boolean;
+  }>;
+}
+
+export interface CaptureStatus {
+  state: CaptureState;
+  consentGranted: boolean;
+  message: string;
+  error: { kind: string; message: string } | null;
+  startedAt: string | null;
+  elapsedMs: number;
+  level: number;
+  peakLevel: number;
+  clip: CaptureClipInfo | null;
+  recognition: CaptureRecognitionInfo | null;
+  tempFilesRemaining: number;
+  updatedAt: string;
+}
+
+export interface CaptureConsentState {
+  granted: boolean;
+  grantedAt: string | null;
+  updatedAt: string | null;
+}
+
+export type RecognizerStatus = 'READY' | 'NO_KEY' | 'UNKNOWN';
+
+export interface RecognizerProviderView {
+  providerId: string;
+  capability: string;
+  enabled: boolean;
+  configReady: boolean;
+  missingConfigItems: string[];
+  runtimeDisabled: boolean;
+  runtimeDisableReason: string | null;
+}
+
+export interface RecognizerAvailability {
+  status: RecognizerStatus;
+  message: string;
+  realProviderReady: boolean;
+  realProviderIds: string[];
+  mockOnly: boolean;
+  checkedAt: string | null;
+  providers: RecognizerProviderView[];
+}
+
+export interface AppInfo {
+  captureShortcut: string;
+  captureShortcutRegistered: boolean;
+  panelVisible: boolean;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -308,8 +385,20 @@ export interface MusicBridgeApi {
   ) => Promise<RecognitionConfirmOutcome>;
   listLibrary: (page: number, size: number) => Promise<LibraryOutcome>;
   getLibraryRecording: (recordingId: string) => Promise<LibraryDetailOutcome>;
+  getCaptureStatus: () => Promise<CaptureStatus>;
+  getCaptureConsent: () => Promise<CaptureConsentState>;
+  grantCaptureConsent: () => Promise<CaptureConsentState>;
+  revokeCaptureConsent: () => Promise<CaptureConsentState>;
+  startCapture: () => Promise<CaptureStatus>;
+  stopCapture: () => Promise<CaptureStatus>;
+  refreshCaptureTask: () => Promise<CaptureStatus>;
+  getRecognizerAvailability: () => Promise<RecognizerAvailability>;
+  getAppInfo: () => Promise<AppInfo>;
+  showPanel: () => Promise<void>;
+  hidePanel: () => Promise<void>;
   onStatus: (callback: (status: RuntimeStatus) => void) => () => void;
   onAuthStatus: (callback: (status: AuthPublicStatus) => void) => () => void;
+  onCaptureStatus: (callback: (status: CaptureStatus) => void) => () => void;
   versions: {
     electron: string;
     node: string;

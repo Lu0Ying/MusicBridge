@@ -2,17 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   AppConfig,
   AuthPublicStatus,
+  CaptureStatus,
   ClipRecord,
   ClipSelection,
   ConsentRecord,
+  AppInfo,
   LibraryItem,
   LibraryPage,
-  LibraryRelease,
-  ProbeResult,
   RecognitionConfirmResult,
-  RecognitionStatus,
   RecognitionSubmitResult,
   RecognitionTask,
+  RecognizerAvailability,
   RuntimeStatus
 } from './types';
 import {
@@ -24,110 +24,25 @@ import {
   canUpload,
   isMockProvider,
   isTerminalStatus,
-  shouldRestoreRecognition,
-  shouldShowStaleLibrary,
-  shouldShowStaleRecognition
+  shouldRestoreRecognition
 } from '../electron/recognition-policy';
+import {
+  POLL_MAX_ATTEMPTS,
+  POLL_MAX_DURATION_MS,
+  POLL_MAX_NETWORK_ERRORS,
+  STATE_LABEL,
+  pollDelayMs,
+  sleep
+} from './lib/format';
+import { BackendStatusSection, ConnectionConfigSection } from './components/ConnectionSections';
+import { SessionSection } from './components/SessionSection';
+import { ClipSection } from './components/ClipSection';
+import { RecognitionSection } from './components/RecognitionSection';
+import { LibrarySection } from './components/LibrarySection';
+import { BackendProcessSection } from './components/BackendProcessSection';
+import { CaptureSection } from './components/CaptureSection';
 
 const LAST_RECOGNITION_KEY = 'musicbridge.lastRecognitionId';
-const POLL_MAX_ATTEMPTS = 60;
-const POLL_MAX_DURATION_MS = 65000;
-const POLL_MAX_NETWORK_ERRORS = 3;
-
-const RECOGNITION_STATUS_LABEL: Record<RecognitionStatus, string> = {
-  PENDING: '排队中',
-  RUNNING: '识别中',
-  SUCCEEDED: '识别成功',
-  NO_MATCH: '无匹配',
-  FAILED: '失败',
-  CANCELLED: '已取消'
-};
-
-function pollDelayMs(attempt: number): number {
-  if (attempt <= 2) {
-    return 1000;
-  }
-  if (attempt <= 4) {
-    return 2000;
-  }
-  return 3000;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function formatDurationMs(ms: number | null): string {
-  if (ms === null || ms <= 0) {
-    return '—';
-  }
-  const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
-function formatConfidence(value: number | null): string {
-  return value === null ? '—' : `${Math.round(value * 100)}%`;
-}
-
-function formatExternalIds(ids: Record<string, string>): string {
-  const entries = Object.entries(ids);
-  return entries.length === 0 ? '—' : entries.map(([key, value]) => `${key}=${value}`).join(' · ');
-}
-
-function formatAlbum(release: LibraryRelease | null): string {
-  const title = release?.title?.trim();
-  return title ? title : '未知专辑';
-}
-
-const STATE_LABEL: Record<RuntimeStatus['state'], string> = {
-  STARTING: '启动中',
-  UP: '已就绪',
-  NOT_READY: '存活但未就绪',
-  DOWN: '后端未启动',
-  STOPPING: '停止中'
-};
-
-function formatTime(value: string | null): string {
-  if (!value) {
-    return '尚未检查';
-  }
-  return new Date(value).toLocaleString('zh-CN', { hour12: false });
-}
-
-function formatRemaining(ms: number | null): string {
-  if (ms === null) {
-    return '—';
-  }
-  if (ms <= 0) {
-    return '已过期';
-  }
-  const days = Math.floor(ms / 86400000);
-  const hours = Math.floor((ms % 86400000) / 3600000);
-  const minutes = Math.floor((ms % 3600000) / 60000);
-  if (days > 0) {
-    return `${days} 天 ${hours} 小时`;
-  }
-  if (hours > 0) {
-    return `${hours} 小时 ${minutes} 分钟`;
-  }
-  return `${minutes} 分钟`;
-}
-
-function describeProbe(probe: ProbeResult | null): string {
-  if (!probe) {
-    return '—';
-  }
-  return probe.ok ? `HTTP ${probe.statusCode ?? '—'}（通过）` : `HTTP ${probe.statusCode ?? '无响应'}（未通过）`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) {
-    return '0 字节';
-  }
-  return `${bytes} 字节（${(bytes / 1048576).toFixed(2)} MB）`;
-}
 
 export default function App(): JSX.Element {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -169,6 +84,9 @@ export default function App(): JSX.Element {
   const [libraryDetail, setLibraryDetail] = useState<LibraryItem | null>(null);
   const [libraryDetailLoading, setLibraryDetailLoading] = useState(false);
   const [libraryDetailError, setLibraryDetailError] = useState('');
+  const [capture, setCapture] = useState<CaptureStatus | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [recognizer, setRecognizer] = useState<RecognizerAvailability | null>(null);
   const pollTokenRef = useRef(0);
   const restoredRecognitionRef = useRef(false);
   const libraryLoadedRef = useRef(false);
@@ -223,6 +141,45 @@ export default function App(): JSX.Element {
       window.clearInterval(refresh);
     };
   }, []);
+
+  /** 读取识别 Provider 的公开状态：用于「未配置识别密钥」的阻塞提示 */
+  async function refreshRecognizer(): Promise<void> {
+    try {
+      setRecognizer(await window.musicbridge.getRecognizerAvailability());
+    } catch (error) {
+      setNotice(`读取识别 Provider 状态失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const [captureStatus, info] = await Promise.all([
+        window.musicbridge.getCaptureStatus(),
+        window.musicbridge.getAppInfo()
+      ]);
+      if (!alive) {
+        return;
+      }
+      setCapture(captureStatus);
+      setAppInfo(info);
+    })();
+    const unsubscribe = window.musicbridge.onCaptureStatus((next) => {
+      if (alive) {
+        setCapture(next);
+      }
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authenticated && backendReady) {
+      void refreshRecognizer();
+    }
+  }, [authenticated, backendReady]);
 
   // 上传成功后自动带入 clipId / consentId，仍允许手动修改（用于刷新后重新提交）
   useEffect(() => {
@@ -783,906 +740,114 @@ export default function App(): JSX.Element {
         <div className={`state state-${state.toLowerCase()}`}>{STATE_LABEL[state]}</div>
       </header>
 
-      <section>
-        <h2>连接配置</h2>
-        <div className="field">
-          <label htmlFor="api-base-url">API Base URL</label>
-          <input
-            id="api-base-url"
-            value={input}
-            spellCheck={false}
-            onChange={(event) => setInput(event.target.value)}
-            disabled={!config}
-          />
-          <button type="button" onClick={() => void handleSave()} disabled={!config || busy !== ''}>
-            {busy === 'save' ? '保存中…' : '保存并检查'}
-          </button>
-        </div>
-        <dl className="facts">
-          <div>
-            <dt>当前生效地址</dt>
-            <dd>{config?.apiBaseUrl ?? '加载中…'}</dd>
-          </div>
-          <div>
-            <dt>存活探测路径</dt>
-            <dd>{config?.healthPath ?? '加载中…'}</dd>
-          </div>
-          <div>
-            <dt>就绪探测路径</dt>
-            <dd>{config?.readyPath ?? '加载中…'}</dd>
-          </div>
-          <div>
-            <dt>请求超时 / 自动刷新</dt>
-            <dd>{config ? `${config.requestTimeoutMs} ms / ${config.healthRefreshMs} ms` : '加载中…'}</dd>
-          </div>
-        </dl>
-      </section>
+      <ConnectionConfigSection
+        config={config}
+        input={input}
+        busy={busy}
+        onInputChange={setInput}
+        onSave={() => void handleSave()}
+      />
 
-      <section>
-        <h2>后端连接状态</h2>
-        <div className="status-line">
-          <span className={`marker marker-${state.toLowerCase()}`} aria-hidden="true" />
-          <span className="status-text">{status ? status.message : '正在读取状态…'}</span>
-        </div>
-        <dl className="facts">
-          <div>
-            <dt>最近检查时间</dt>
-            <dd>{formatTime(status?.checkedAt ?? null)}</dd>
-          </div>
-        </dl>
+      <BackendStatusSection
+        config={config}
+        status={status}
+        busy={busy}
+        onRefresh={() => void handleRefresh()}
+      />
 
-        <div className="probe">
-          <h3>
-            <code>{config?.healthPath ?? '/health'}</code> 进程存活
-          </h3>
-          <dl className="facts">
-            <div>
-              <dt>结果</dt>
-              <dd>{describeProbe(health)}</dd>
-            </div>
-            <div>
-              <dt>耗时</dt>
-              <dd>{health ? `${health.durationMs} ms` : '—'}</dd>
-            </div>
-            <div>
-              <dt>请求地址</dt>
-              <dd>{health?.url ?? '—'}</dd>
-            </div>
-          </dl>
-          {health?.failure ? (
-            <p className="failure">
-              失败原因：{health.failure.kind} · {health.failure.message}
-            </p>
-          ) : null}
-        </div>
+      <CaptureSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+        capture={capture}
+        appInfo={appInfo}
+        recognizer={recognizer}
+        onOpenPanel={() => void window.musicbridge.showPanel()}
+        onRefreshRecognizer={() => void refreshRecognizer()}
+      />
 
-        <div className="probe">
-          <h3>
-            <code>{config?.readyPath ?? '/ready'}</code> 业务就绪（MySQL）
-          </h3>
-          {health && !health.ok ? (
-            <p className="skipped">未执行：存活检查未通过</p>
-          ) : (
-            <>
-              <dl className="facts">
-                <div>
-                  <dt>结果</dt>
-                  <dd>{describeProbe(ready)}</dd>
-                </div>
-                <div>
-                  <dt>耗时</dt>
-                  <dd>{ready ? `${ready.durationMs} ms` : '—'}</dd>
-                </div>
-                <div>
-                  <dt>公开状态字段</dt>
-                  <dd>{ready?.detail ?? '—'}</dd>
-                </div>
-              </dl>
-              {ready?.failure ? (
-                <p className="failure">
-                  失败原因：{ready.failure.kind} · {ready.failure.message}
-                  {ready.detail ? ` · ${ready.detail}` : ''}
-                </p>
-              ) : null}
-            </>
-          )}
-        </div>
+      <SessionSection
+        authenticated={authenticated}
+        auth={auth}
+        username={username}
+        password={password}
+        busy={busy}
+        loginError={loginError}
+        verifyResult={verifyResult}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={() => void handleLogin()}
+        onLogout={() => void handleLogout()}
+        onVerify={() => void handleVerify()}
+      />
 
-        <button type="button" onClick={() => void handleRefresh()} disabled={busy !== ''}>
-          {busy === 'refresh' ? '检查中…' : '立即检查'}
-        </button>
-      </section>
+      <ClipSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+        busy={busy}
+        clipBusy={clipBusy}
+        retentionDays={retentionDays}
+        clipSelection={clipSelection}
+        consent={consent}
+        clipResult={clipResult}
+        clipError={clipError}
+        onRetentionDaysChange={setRetentionDays}
+        onSelectClip={() => void handleSelectClip()}
+        onCreateConsent={() => void handleCreateConsent()}
+        onUploadClip={() => void handleUploadClip()}
+      />
 
-      <section>
-        <h2>本机会话</h2>
-        {!authenticated ? (
-          <>
-            <div className="field">
-              <label htmlFor="username">用户名</label>
-              <input
-                id="username"
-                value={username}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(event) => setUsername(event.target.value)}
-                disabled={busy === 'login'}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="password">密码</label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={busy === 'login'}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleLogin()}
-              disabled={busy !== '' || username.trim() === '' || password === ''}
-            >
-              {busy === 'login' ? '登录中…' : '登录'}
-            </button>
-            {loginError ? <p className="failure">登录失败：{loginError}</p> : null}
-            <p className="hint">
-              登录请求由主进程调用 <code>POST /api/v1/auth/login</code>，令牌只保存在主进程并通过
-              <code>safeStorage</code> 加密持久化；密码不会保存。若后端未配置
-              <code>MUSICBRIDGE_LOCAL_PASSWORD</code>，登录会返回「用户名或密码不正确」，此时需在启动后端前设置
-              <code>MUSICBRIDGE_LOCAL_USERNAME</code> 与 <code>MUSICBRIDGE_LOCAL_PASSWORD</code>。
-            </p>
-          </>
-        ) : (
-          <>
-            <dl className="facts">
-              <div>
-                <dt>当前用户</dt>
-                <dd>{auth?.userId ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>到期时间</dt>
-                <dd>{auth?.expiresAt ? formatTime(auth.expiresAt) : '—'}</dd>
-              </div>
-              <div>
-                <dt>剩余有效</dt>
-                <dd>{formatRemaining(auth?.expiresInMs ?? null)}</dd>
-              </div>
-              <div>
-                <dt>令牌持久化</dt>
-                <dd>
-                  {auth?.authenticated
-                    ? auth.persistence === 'encrypted'
-                      ? 'safeStorage 加密已持久化（仅主进程可读）'
-                      : '内存会话模式（未写入磁盘）'
-                    : '未登录'}
-                </dd>
-              </div>
-            </dl>
-            {auth?.authenticated && auth.persistence === 'memory' ? (
-              <p className="warning">
-                {auth.encryptionAvailable
-                  ? '内存会话模式：加密会话写入磁盘失败，重启应用后需要重新登录。'
-                  : '内存会话模式：当前系统 safeStorage 不可用，令牌仅保存在内存，重启应用后需要重新登录。'}
-              </p>
-            ) : null}
-            {auth?.expiringSoon ? (
-              <p className="warning">会话将在 24 小时内到期，请重新登录以继续使用。</p>
-            ) : null}
-            <p className="hint">会话状态：{auth?.message ?? '—'}</p>
-            <div className="actions">
-              <button type="button" onClick={() => void handleVerify()} disabled={busy !== ''}>
-                {busy === 'verify' ? '验证中…' : '验证会话（GET /api/v1/auth/me）'}
-              </button>
-              <button type="button" onClick={() => void handleLogout()} disabled={busy !== ''}>
-                {busy === 'logout' ? '注销中…' : '注销'}
-              </button>
-            </div>
-            {verifyResult ? <p className="notice">{verifyResult}</p> : null}
-            <p className="hint">令牌不进入渲染进程、localStorage、日志或前端配置，业务请求由主进程附加 Bearer 头转发。</p>
-          </>
-        )}
-      </section>
+      <RecognitionSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+        clipId={recognitionClipId}
+        consentId={recognitionConsentId}
+        taskIdInput={taskIdInput}
+        submitting={recognitionSubmitting}
+        submit={recognitionSubmit}
+        task={recognitionTask}
+        error={recognitionError}
+        notice={recognitionNotice}
+        polling={polling}
+        pollProgress={pollProgress}
+        selectedCandidateId={selectedCandidateId}
+        confirming={confirming}
+        confirmResult={confirmResult}
+        onClipIdChange={setRecognitionClipId}
+        onConsentIdChange={setRecognitionConsentId}
+        onTaskIdChange={setTaskIdInput}
+        onSubmit={() => void handleSubmitRecognition()}
+        onQueryTask={() => void handleQueryTask()}
+        onStopPolling={handleStopPolling}
+        onSelectCandidate={setSelectedCandidateId}
+        onConfirm={() => void handleConfirmCandidate()}
+      />
 
-      <section>
-        <h2>文件导入（上传前置）</h2>
-        <p className="hint">
-          仅支持 MP3 / M4A / WAV / FLAC / OGG，单文件实际字节 ≤ 25 MB、时长 ≤ 5 分钟。客户端预检只做提示，
-          不代表服务端已接受，也不代表「已可识别」；是否可用完全由服务端判定。
-        </p>
-        {!authenticated ? <p className="skipped">未登录：请先在上方「本机会话」登录后再创建授权与上传。</p> : null}
-        {!backendReady ? (
-          <p className="failure">
-            后端未连接（{STATE_LABEL[state]}）：本地文件选择与预检仍可用，但创建授权、上传与识曲需后端就绪后操作。
-          </p>
-        ) : null}
+      <LibrarySection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+        page={libraryPage}
+        error={libraryError}
+        loading={libraryLoading}
+        detailId={libraryDetailId}
+        detail={libraryDetail}
+        detailLoading={libraryDetailLoading}
+        detailError={libraryDetailError}
+        onLoadPage={(page) => void loadLibrary(page)}
+        onOpenDetail={(recordingId) => void openLibraryDetail(recordingId)}
+        onCloseDetail={closeLibraryDetail}
+      />
 
-        <div className="actions">
-          <button
-            type="button"
-            onClick={() => void handleSelectClip()}
-            disabled={busy !== '' || clipBusy !== ''}
-          >
-            {clipBusy === 'select' ? '选择中…' : '选择音频文件'}
-          </button>
-        </div>
-
-        {clipSelection ? (
-          <>
-            <dl className="facts">
-              <div>
-                <dt>文件名</dt>
-                <dd>{clipSelection.fileName}</dd>
-              </div>
-              <div>
-                <dt>格式 / 扩展名</dt>
-                <dd>
-                  {clipSelection.format ?? '不支持'} · {clipSelection.extension || '（无）'}
-                </dd>
-              </div>
-              <div>
-                <dt>文件大小</dt>
-                <dd>{formatBytes(clipSelection.sizeBytes)}（上限 25 MB）</dd>
-              </div>
-              <div>
-                <dt>容器时长（客户端）</dt>
-                <dd>
-                  {clipSelection.durationMs !== null
-                    ? `${clipSelection.durationMs} ms`
-                    : '未能读取，将不发送 durationMs'}
-                </dd>
-              </div>
-              <div>
-                <dt>客户端预检</dt>
-                <dd>{clipSelection.accepted ? '通过（仅提示，最终以服务端判定为准）' : '已拦截，不可上传'}</dd>
-              </div>
-            </dl>
-            {clipSelection.reasons.map((reason) => (
-              <p className="failure" key={reason}>
-                {reason}
-              </p>
-            ))}
-            {clipSelection.notes.map((note) => (
-              <p className="warning" key={note}>
-                {note}
-              </p>
-            ))}
-          </>
-        ) : (
-          <p className="skipped">尚未选择文件</p>
-        )}
-
-        <div className="field">
-          <label htmlFor="retention-days">保留天数</label>
-          <input
-            id="retention-days"
-            type="number"
-            min={1}
-            max={365}
-            value={retentionDays}
-            onChange={(event) => setRetentionDays(event.target.value)}
-            disabled={!authenticated || clipBusy !== ''}
-          />
-          <button
-            type="button"
-            onClick={() => void handleCreateConsent()}
-            disabled={!canCreateConsent({ backendReady, authenticated }, busy !== '', clipBusy !== '')}
-          >
-            {clipBusy === 'consent' ? '创建中…' : '创建上传授权（RAW_AUDIO）'}
-          </button>
-        </div>
-
-        {consent ? (
-          <dl className="facts">
-            <div>
-              <dt>授权 ID</dt>
-              <dd>{consent.id}</dd>
-            </div>
-            <div>
-              <dt>scope</dt>
-              <dd>{consent.scope}</dd>
-            </div>
-            <div>
-              <dt>授权有效期</dt>
-              <dd>{consent.expiresAt ? formatTime(consent.expiresAt) : '未设置到期时间（撤销前有效）'}</dd>
-            </div>
-            <div>
-              <dt>保留天数</dt>
-              <dd>{consent.retentionDays} 天</dd>
-            </div>
-            <div>
-              <dt>状态</dt>
-              <dd>{consent.active ? '有效' : '不可用'}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="skipped">尚未创建有效授权，不满足上传前置条件。</p>
-        )}
-
-        <div className="actions">
-          <button
-            type="button"
-            onClick={() => void handleUploadClip()}
-            disabled={
-              !canUpload({
-                backendReady,
-                authenticated,
-                busy: busy !== '',
-                clipBusy: clipBusy !== '',
-                consentActive: consent?.active === true,
-                selectionAccepted: clipSelection?.accepted === true
-              })
-            }
-          >
-            {clipBusy === 'upload' ? '上传中…' : '上传（POST /api/v1/clips）'}
-          </button>
-        </div>
-
-        {clipResult ? (
-          <dl className="facts">
-            <div>
-              <dt>clipId</dt>
-              <dd>{clipResult.clipId}</dd>
-            </div>
-            <div>
-              <dt>格式 / 类型</dt>
-              <dd>
-                {clipResult.format} · {clipResult.contentType}
-              </dd>
-            </div>
-            <div>
-              <dt>大小</dt>
-              <dd>{formatBytes(clipResult.sizeBytes)}</dd>
-            </div>
-            <div>
-              <dt>服务端实测时长</dt>
-              <dd>{clipResult.durationMs} ms</dd>
-            </div>
-            <div>
-              <dt>到期时间</dt>
-              <dd>{clipResult.expiresAt ? formatTime(clipResult.expiresAt) : '—'}</dd>
-            </div>
-            <div>
-              <dt>状态</dt>
-              <dd>{clipResult.status}</dd>
-            </div>
-          </dl>
-        ) : null}
-
-        {clipError ? <p className="failure">{clipError}</p> : null}
-        <p className="hint">
-          文件路径与令牌只保留在主进程；上传由主进程以 multipart/form-data 转发并附加 Bearer 头，
-          `durationMs` 为可选的容器时长提示，读取失败时不传。若后端尚未提供该接口，界面会如实提示「未上传」。
-        </p>
-      </section>
-
-      <section>
-        <h2>识曲（Phase 1.4）</h2>
-        <p className="hint">
-          用上一步上传得到的 clipId 与有效 consentId 提交识曲任务，随后由渲染进程发起<b>有界轮询</b>（最多 60 次 /
-          65 秒，终态或连续网络错误即停止）。真实识曲 Provider 尚未接入，本地联调结果来自 Mock Provider，
-          界面会明确标注「Mock 结果」。
-        </p>
-        {!authenticated ? <p className="skipped">未登录：请先在上方「本机会话」登录。</p> : null}
-        {!backendReady ? (
-          <p className="failure">
-            后端未连接（{STATE_LABEL[state]}）：识曲提交与任务查询入口已停用，请先启动后端并等待「已就绪」。
-          </p>
-        ) : null}
-
-        <div className="field">
-          <label htmlFor="recognition-clip-id">clipId</label>
-          <input
-            id="recognition-clip-id"
-            value={recognitionClipId}
-            spellCheck={false}
-            onChange={(event) => setRecognitionClipId(event.target.value)}
-            disabled={!authenticated || !backendReady || polling}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="recognition-consent-id">consentId</label>
-          <input
-            id="recognition-consent-id"
-            value={recognitionConsentId}
-            spellCheck={false}
-            onChange={(event) => setRecognitionConsentId(event.target.value)}
-            disabled={!authenticated || !backendReady || polling}
-          />
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            onClick={() => void handleSubmitRecognition()}
-            disabled={
-              !canSubmitRecognition({
-                backendReady,
-                authenticated,
-                submitting: recognitionSubmitting,
-                polling,
-                clipId: recognitionClipId,
-                consentId: recognitionConsentId
-              })
-            }
-          >
-            {recognitionSubmitting ? '提交中…' : '提交识曲（POST /api/v1/recognitions）'}
-          </button>
-        </div>
-
-        <div className="field">
-          <label htmlFor="recognition-task-id">任务 ID</label>
-          <input
-            id="recognition-task-id"
-            value={taskIdInput}
-            spellCheck={false}
-            placeholder="recognitionId"
-            onChange={(event) => setTaskIdInput(event.target.value)}
-            disabled={!authenticated || !backendReady || polling}
-          />
-          <button
-            type="button"
-            onClick={() => void handleQueryTask()}
-            disabled={!canQueryTask({ backendReady, authenticated }, taskIdInput, polling)}
-          >
-            查询已有任务
-          </button>
-        </div>
-        <p className="hint">
-          最近一次任务 ID 保存在本机 localStorage（不含令牌），刷新页面或重开应用后会自动凭它查询已有任务。
-        </p>
-
-        {recognitionSubmit ? (
-          <dl className="facts">
-            <div>
-              <dt>本次提交</dt>
-              <dd>
-                {recognitionSubmit.status} · deduplicated={String(recognitionSubmit.deduplicated)} · 建议轮询{' '}
-                {recognitionSubmit.pollAfterMs} ms
-              </dd>
-            </div>
-            <div>
-              <dt>任务请求时间</dt>
-              <dd>{recognitionSubmit.requestedAt ? formatTime(recognitionSubmit.requestedAt) : '—'}</dd>
-            </div>
-            <div>
-              <dt>任务到期时间</dt>
-              <dd>{recognitionSubmit.expiresAt ? formatTime(recognitionSubmit.expiresAt) : '—'}</dd>
-            </div>
-          </dl>
-        ) : null}
-
-        {recognitionTask ? (
-          <div className="probe">
-            {shouldShowStaleRecognition(backendReady, recognitionTask !== null) ? (
-              <p className="failure">
-                后端未连接：以下是断开前的查询结果，不代表当前任务状态，也不会自动刷新。
-              </p>
-            ) : null}
-            <h3>
-              任务状态 <span className={`status-pill status-${recognitionTask.status.toLowerCase()}`}>
-                {RECOGNITION_STATUS_LABEL[recognitionTask.status]}
-              </span>
-            </h3>
-            {mockTask ? (
-              <p className="failure">
-                Mock 示例数据（providerId = {recognitionTask.providerId}）：以下候选是 MockRecognitionProvider
-                返回的固定示例，与上传音频内容无关，<b>不是真实识曲结果</b>，不可作为识曲效果验收。
-              </p>
-            ) : null}
-            <dl className="facts">
-              <div>
-                <dt>recognitionId</dt>
-                <dd>{recognitionTask.recognitionId}</dd>
-              </div>
-              <div>
-                <dt>providerId</dt>
-                <dd>{recognitionTask.providerId ?? '无（无候选或缓存回退）'}</dd>
-              </div>
-              <div>
-                <dt>inputType / 缓存</dt>
-                <dd>
-                  {recognitionTask.inputType} · cacheHit={String(recognitionTask.cacheHit)} · stale=
-                  {String(recognitionTask.stale)}
-                </dd>
-              </div>
-              <div>
-                <dt>外部调用 / 切换</dt>
-                <dd>
-                  {recognitionTask.externalCalls} / {recognitionTask.switches}
-                </dd>
-              </div>
-              <div>
-                <dt>请求 / 开始 / 结束</dt>
-                <dd>
-                  {recognitionTask.requestedAt ? formatTime(recognitionTask.requestedAt) : '—'} ·{' '}
-                  {recognitionTask.startedAt ? formatTime(recognitionTask.startedAt) : '—'} ·{' '}
-                  {recognitionTask.finishedAt ? formatTime(recognitionTask.finishedAt) : '—'}
-                </dd>
-              </div>
-            </dl>
-
-            {polling ? (
-              <p className="skipped">
-                处理中… 已发起第 {pollProgress} 次查询（上限 {POLL_MAX_ATTEMPTS} 次 /{' '}
-                {POLL_MAX_DURATION_MS / 1000} 秒）
-                <button type="button" className="inline-button" onClick={handleStopPolling}>
-                  停止轮询
-                </button>
-              </p>
-            ) : null}
-
-            {recognitionTask.status === 'NO_MATCH' ? (
-              <p className="skipped">
-                无匹配：Provider 未返回任何候选。这是终态而非错误（error 为空），10 分钟后可重新提交识别。
-              </p>
-            ) : null}
-
-            {recognitionTask.status === 'FAILED' || recognitionTask.status === 'CANCELLED' ? (
-              recognitionTask.error ? (
-                <p className="failure">
-                  任务失败：{recognitionTask.error.code} · {recognitionTask.error.message}
-                  {recognitionTask.error.retryable ? '（可重试）' : '（不可重试）'}
-                </p>
-              ) : (
-                <p className="failure">任务已结束：{RECOGNITION_STATUS_LABEL[recognitionTask.status]}，无错误详情。</p>
-              )
-            ) : null}
-
-            {recognitionTask.status === 'SUCCEEDED' ? (
-              recognitionTask.candidates.length === 0 ? (
-                <p className="warning">任务为 SUCCEEDED 但未返回候选，数据异常，已按原样展示，不做补造。</p>
-              ) : (
-                <div className="candidates">
-                  <h4>候选结果（{recognitionTask.candidates.length}）</h4>
-                  {recognitionTask.candidates.map((candidate) => (
-                    <label
-                      key={candidate.candidateId}
-                      className={`candidate${
-                        selectedCandidateId === candidate.candidateId ? ' candidate-selected' : ''
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="recognition-candidate"
-                        checked={selectedCandidateId === candidate.candidateId}
-                        onChange={() => setSelectedCandidateId(candidate.candidateId)}
-                      />
-                      <span className="candidate-body">
-                        <span className="candidate-title">
-                          {mockTask ? <span className="mock-badge">MOCK 示例</span> : null}
-                          {candidate.title}
-                          {candidate.recordingId ? '（已关联 Recording）' : ''}
-                        </span>
-                        <span className={`candidate-meta${mockTask ? ' candidate-mock-meta' : ''}`}>
-                          {mockTask ? '示例数据，非真实识别 · ' : ''}艺人：
-                          {candidate.artists.length > 0 ? candidate.artists.join(' / ') : '—'} · 专辑：
-                          {candidate.album ?? '—'} · 时长：{formatDurationMs(candidate.durationMs)}
-                        </span>
-                        <span className="candidate-meta">
-                          匹配度：{formatConfidence(candidate.confidence)} · 发行提示：
-                          {candidate.candidateReleaseHint ?? '—'}
-                        </span>
-                        <span className="candidate-meta">外部标识：{formatExternalIds(candidate.externalIds)}</span>
-                        <span className="candidate-meta">candidateId：{candidate.candidateId}</span>
-                      </span>
-                    </label>
-                  ))}
-                  <div className="actions">
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmCandidate()}
-                      disabled={
-                        !canConfirmCandidate({
-                          backendReady,
-                          status: recognitionTask.status,
-                          providerId: recognitionTask.providerId,
-                          selectedCandidateId,
-                          confirming,
-                          alreadyConfirmed
-                        })
-                      }
-                    >
-                      {confirming
-                        ? '确认中…'
-                        : mockTask
-                          ? 'Mock 结果禁止入库'
-                          : alreadyConfirmed
-                            ? '该候选已确认'
-                            : '确认并加入曲库'}
-                    </button>
-                  </div>
-                  {mockTask ? (
-                    <p className="failure">
-                      Mock 示例结果默认禁止确认入库，避免示例数据污染正式曲库；如需验证确认流程，请使用隔离测试账号或真实
-                      Provider。
-                    </p>
-                  ) : null}
-                  <p className="hint">
-                    确认由主进程调用 <code>POST /api/v1/recognitions/{'{recognitionId}'}/confirm</code>；
-                    确认期间按钮禁用，后端对重复确认幂等返回同一 recordingId，不会重复入库。
-                  </p>
-                </div>
-              )
-            ) : null}
-
-            {confirmResult ? (
-              <dl className="facts">
-                <div>
-                  <dt>确认结果</dt>
-                  <dd>
-                    recordingId={confirmResult.recordingId} · addedToLibrary=
-                    {String(confirmResult.addedToLibrary)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>确认时间</dt>
-                  <dd>{confirmResult.confirmedAt ? formatTime(confirmResult.confirmedAt) : '—'}</dd>
-                </div>
-              </dl>
-            ) : null}
-          </div>
-        ) : (
-          <p className="skipped">尚未提交或查询识曲任务。</p>
-        )}
-
-        {recognitionNotice ? <p className="notice">{recognitionNotice}</p> : null}
-        {recognitionError ? <p className="failure">{recognitionError}</p> : null}
-      </section>
-
-      <section>
-        <h2>个人曲库（只读）</h2>
-        <p className="hint">
-          数据来自后端 <code>GET /api/v1/library/recordings</code>（按 addedAt 倒序分页）。四层实体中
-          Recording / Work 必有，ReleaseTrack / Release 允许为空；前端不构造任何演示数据。
-        </p>
-        {!backendReady ? (
-          <p className="failure">
-            后端未连接（{STATE_LABEL[state]}）：曲库加载已停用；如仍有内容，均为断开前的旧结果。
-          </p>
-        ) : null}
-        {!authenticated ? (
-          <p className="skipped">未登录：请先登录。</p>
-        ) : (
-          <>
-            <div className="actions">
-              <button
-                type="button"
-                onClick={() => void loadLibrary(libraryPage?.page ?? 0)}
-                disabled={!canRefreshLibrary({ backendReady, authenticated }, libraryLoading)}
-              >
-                {libraryLoading ? '加载中…' : '刷新曲库'}
-              </button>
-            </div>
-
-            {libraryError ? <p className="failure">{libraryError}</p> : null}
-
-            {libraryPage ? (
-              <>
-                {shouldShowStaleLibrary(backendReady, libraryPage !== null) ? (
-                  <p className="failure">后端未连接：以下是断开前加载的旧数据，不代表当前曲库状态。</p>
-                ) : null}
-                <p className="hint">
-                  共 {libraryPage.totalElements} 条 · 第 {libraryPage.page + 1} /{' '}
-                  {Math.max(libraryPage.totalPages, 1)} 页 · 每页 {libraryPage.size}
-                </p>
-                {libraryPage.items.length === 0 ? (
-                  <p className="skipped">曲库为空：后端返回空列表（未在前端构造演示数据）。</p>
-                ) : (
-                  <div className="library">
-                    {libraryPage.items.map((item) => (
-                      <article
-                        className="library-item library-card"
-                        key={item.recording.recordingId}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`查看 ${item.recording.title} 详情`}
-                        onClick={() => void openLibraryDetail(item.recording.recordingId)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            void openLibraryDetail(item.recording.recordingId);
-                          }
-                        }}
-                      >
-                        <header className="library-head">
-                          <span className="library-title">{item.recording.title}</span>
-                          {item.favorite ? <span className="tag">收藏</span> : null}
-                          <span className="tag">{item.source ?? '来源未知'}</span>
-                        </header>
-                        <p className="library-artists">
-                          艺人：
-                          {item.recording.artists.length > 0
-                            ? item.recording.artists.join(' / ')
-                            : '未知艺人'}
-                        </p>
-                        <p className="library-album">
-                          专辑：{formatAlbum(item.release)}
-                          {item.release?.isLocalPlaceholder ? (
-                            <span className="local-badge">本地占位</span>
-                          ) : null}
-                        </p>
-                        <p className="hint">
-                          加入时间：{item.addedAt ? formatTime(item.addedAt) : '—'} · 查看详情 ›
-                        </p>
-                      </article>
-                    ))}
-                  </div>
-                )}
-                <div className="actions">
-                  <button
-                    type="button"
-                    onClick={() => void loadLibrary(libraryPage.page - 1)}
-                    disabled={
-                      !canRefreshLibrary({ backendReady, authenticated }, libraryLoading) ||
-                      libraryPage.page <= 0
-                    }
-                  >
-                    上一页
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void loadLibrary(libraryPage.page + 1)}
-                    disabled={
-                      !canRefreshLibrary({ backendReady, authenticated }, libraryLoading) ||
-                      libraryPage.page + 1 >= libraryPage.totalPages
-                    }
-                  >
-                    下一页
-                  </button>
-                </div>
-              </>
-            ) : !libraryLoading && !libraryError ? (
-              <p className="skipped">尚未加载曲库。</p>
-            ) : null}
-          </>
-        )}
-      </section>
-
-      {libraryDetailId ? (
-        <div className="detail-overlay" role="presentation" onClick={closeLibraryDetail}>
-          <div
-            className="detail-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label="曲目详情"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <header className="detail-head">
-              <h3>曲目详情</h3>
-              <button type="button" className="detail-close" onClick={closeLibraryDetail}>
-                关闭
-              </button>
-            </header>
-            {!backendReady && libraryDetail ? (
-              <p className="failure">后端未连接：以下为断开前读取的详情，可能已过期。</p>
-            ) : null}
-            {libraryDetailLoading ? <p className="skipped">详情加载中…</p> : null}
-            {libraryDetailError ? <p className="failure">{libraryDetailError}</p> : null}
-            {libraryDetail ? (
-              <>
-                <p className="detail-album-line">
-                  专辑：<strong>{formatAlbum(libraryDetail.release)}</strong>
-                  {libraryDetail.release?.isLocalPlaceholder ? (
-                    <span className="local-badge">本地占位</span>
-                  ) : null}
-                </p>
-                {libraryDetail.release?.isLocalPlaceholder ? (
-                  <p className="hint">该专辑为本地占位发行，仅由识别候选推导，未经外部权威核实。</p>
-                ) : null}
-                <dl className="facts detail-facts">
-                  <div>
-                    <dt>Recording</dt>
-                    <dd>{libraryDetail.recording.title}</dd>
-                  </div>
-                  <div>
-                    <dt>Recording ID</dt>
-                    <dd>{libraryDetail.recording.recordingId}</dd>
-                  </div>
-                  <div>
-                    <dt>艺人</dt>
-                    <dd>
-                      {libraryDetail.recording.artists.length > 0
-                        ? libraryDetail.recording.artists.join(' / ')
-                        : '未知艺人'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>时长</dt>
-                    <dd>{formatDurationMs(libraryDetail.recording.durationMs)}</dd>
-                  </div>
-                  <div>
-                    <dt>版本类型</dt>
-                    <dd>{libraryDetail.recording.versionType || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>外部标识</dt>
-                    <dd>{formatExternalIds(libraryDetail.recording.externalIds)}</dd>
-                  </div>
-                  <div>
-                    <dt>Work</dt>
-                    <dd>
-                      {libraryDetail.work.title} · {libraryDetail.work.language ?? '语言未知'}
-                      {libraryDetail.work.localPlaceholder ? ' · 本地占位' : ''}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Work ID</dt>
-                    <dd>{libraryDetail.work.workId}</dd>
-                  </div>
-                  <div>
-                    <dt>ReleaseTrack</dt>
-                    <dd>
-                      {libraryDetail.releaseTrack
-                        ? `Disc ${libraryDetail.releaseTrack.discNumber} · Track ${libraryDetail.releaseTrack.trackNumber} · 位置 ${libraryDetail.releaseTrack.position} · ${formatDurationMs(
-                            libraryDetail.releaseTrack.durationMs
-                          )}`
-                        : '无关联发行曲目（null）'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Release</dt>
-                    <dd>
-                      {libraryDetail.release
-                        ? `${libraryDetail.release.title} · 发行日期 ${
-                            libraryDetail.release.releaseDate ?? '—'
-                          } · 地区 ${libraryDetail.release.country ?? '—'} · 状态 ${
-                            libraryDetail.release.status ?? '—'
-                          } · 介质 ${libraryDetail.release.mediumFormat ?? '—'}${
-                            libraryDetail.release.isLocalPlaceholder ? ' · 本地占位发行' : ''
-                          }`
-                        : '无关联发行（null）'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>加入时间</dt>
-                    <dd>{libraryDetail.addedAt ? formatTime(libraryDetail.addedAt) : '—'}</dd>
-                  </div>
-                  <div>
-                    <dt>来源 / 收藏</dt>
-                    <dd>
-                      {libraryDetail.source ?? '来源未知'} ·{' '}
-                      {libraryDetail.favorite ? '已收藏' : '未收藏'}
-                    </dd>
-                  </div>
-                </dl>
-              </>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      <section>
-        <h2>后端进程</h2>
-        <dl className="facts">
-          <div>
-            <dt>进程归属</dt>
-            <dd>{status?.managedByApp ? `本应用启动（PID ${status.pid ?? '未知'}）` : '非本应用启动'}</dd>
-          </div>
-          <div>
-            <dt>进程状态</dt>
-            <dd>{STATE_LABEL[state]}</dd>
-          </div>
-        </dl>
-        <div className="actions">
-          <button type="button" onClick={() => void handleStart()} disabled={busy !== '' || state === 'STARTING'}>
-            {busy === 'start' ? '启动中…' : '启动本机后端'}
-          </button>
-          <button type="button" onClick={() => void handleStop()} disabled={busy !== '' || !status?.managedByApp}>
-            {busy === 'stop' ? '停止中…' : '停止后端'}
-          </button>
-          <button type="button" onClick={() => void handleCapture()} disabled={busy !== ''}>
-            {busy === 'capture' ? '截图中…' : '保存窗口截图'}
-          </button>
-        </div>
-        <p className="hint">
-          手动启动指引：在 <code>musicbridge-backend</code> 目录设置 <code>MB_SERVER_PORT</code>、
-          <code>MYSQL_USER</code>、<code>MYSQL_PASSWORD</code>、<code>MUSICBRIDGE_LOCAL_USERNAME</code>、
-          <code>MUSICBRIDGE_LOCAL_PASSWORD</code> 后执行 <code>.\mvnw.cmd spring-boot:run</code>。应用内启动读取本地未跟踪配置{' '}
-          <code>.local/backend.env.json</code>。
-        </p>
-      </section>
+      <BackendProcessSection
+        status={status}
+        busy={busy}
+        onStart={() => void handleStart()}
+        onStop={() => void handleStop()}
+        onCapture={() => void handleCapture()}
+      />
 
       <footer>
         {notice ? <p className="notice">{notice}</p> : null}

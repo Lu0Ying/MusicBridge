@@ -27,6 +27,18 @@ const api = {
     ipcRenderer.invoke('recognition:confirm', recognitionId, candidateId, addToLibrary),
   listLibrary: (page: number, size: number) => ipcRenderer.invoke('library:list', page, size),
   getLibraryRecording: (recordingId: string) => ipcRenderer.invoke('library:get', recordingId),
+  // 系统音频采集：状态、授权与启停都在主进程执行，渲染进程只读投影后的状态
+  getCaptureStatus: () => ipcRenderer.invoke('capture:status'),
+  getCaptureConsent: () => ipcRenderer.invoke('capture:consent'),
+  grantCaptureConsent: () => ipcRenderer.invoke('capture:consent-grant'),
+  revokeCaptureConsent: () => ipcRenderer.invoke('capture:consent-revoke'),
+  startCapture: () => ipcRenderer.invoke('capture:start'),
+  stopCapture: () => ipcRenderer.invoke('capture:stop'),
+  refreshCaptureTask: () => ipcRenderer.invoke('capture:refresh-task'),
+  getRecognizerAvailability: () => ipcRenderer.invoke('capture:recognizer'),
+  getAppInfo: () => ipcRenderer.invoke('app:info'),
+  showPanel: () => ipcRenderer.invoke('panel:show'),
+  hidePanel: () => ipcRenderer.invoke('panel:hide'),
   onStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('backend:status', listener);
@@ -36,6 +48,11 @@ const api = {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('auth:status', listener);
     return () => ipcRenderer.removeListener('auth:status', listener);
+  },
+  onCaptureStatus: (callback: (status: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
+    ipcRenderer.on('capture:status', listener);
+    return () => ipcRenderer.removeListener('capture:status', listener);
   },
   versions: {
     electron: process.versions.electron,

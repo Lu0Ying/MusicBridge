@@ -106,3 +106,177 @@ export function isTerminalStatus(status: string): boolean {
     status === 'SUCCEEDED' || status === 'NO_MATCH' || status === 'FAILED' || status === 'CANCELLED'
   );
 }
+
+/* ---------------- 系统音频采集（M1） ---------------- */
+
+export type CaptureStartBlocker =
+  | 'CONSENT_REQUIRED'
+  | 'UNAUTHENTICATED'
+  | 'BACKEND_NOT_READY'
+  | 'ALREADY_ACTIVE';
+
+export interface CaptureGate {
+  consentGranted: boolean;
+  backendReady: boolean;
+  authenticated: boolean;
+  state: string;
+}
+
+/** 采集属于「上传 + 识别」链路的一环：未授权、未登录或后端未就绪时一律不允许开始 */
+export function captureStartBlocker(gate: CaptureGate): CaptureStartBlocker | null {
+  if (!gate.consentGranted) {
+    return 'CONSENT_REQUIRED';
+  }
+  if (!gate.backendReady) {
+    return 'BACKEND_NOT_READY';
+  }
+  if (!gate.authenticated) {
+    return 'UNAUTHENTICATED';
+  }
+  if (isCaptureActive(gate.state)) {
+    return 'ALREADY_ACTIVE';
+  }
+  return null;
+}
+
+export function isCaptureActive(state: string): boolean {
+  return state === 'REQUESTING' || state === 'CAPTURING' || state === 'UPLOADING';
+}
+
+export function describeCaptureBlocker(blocker: CaptureStartBlocker | null): string {
+  switch (blocker) {
+    case 'CONSENT_REQUIRED':
+      return '尚未授权采集系统声音：请先明确同意后再开始。';
+    case 'UNAUTHENTICATED':
+      return '未登录：采集片段需要上传并识别，请先在工作台登录。';
+    case 'BACKEND_NOT_READY':
+      return '后端未就绪：采集片段需要上传并识别，请等待后端「已就绪」。';
+    case 'ALREADY_ACTIVE':
+      return '采集已在进行中，请先停止当前会话。';
+    default:
+      return '';
+  }
+}
+
+/* ---------------- 识别 Provider 可用性 ---------------- */
+
+export type RecognizerStatus = 'READY' | 'NO_KEY' | 'UNKNOWN';
+
+export interface RecognizerProviderView {
+  providerId: string;
+  capability: string;
+  enabled: boolean;
+  configReady: boolean;
+  missingConfigItems: string[];
+  runtimeDisabled: boolean;
+  runtimeDisableReason: string | null;
+}
+
+export interface RecognizerSummary {
+  status: RecognizerStatus;
+  message: string;
+  /** 是否存在已启用且配置完成的真实（非 Mock）识别 Provider */
+  realProviderReady: boolean;
+  realProviderIds: string[];
+  /** 仅用于展示的「Mock 可用」提示，任何情况下都不得当作真实识别 */
+  mockOnly: boolean;
+}
+
+/**
+ * 依据管理端 Provider 状态判断「是否可能真实识别」。
+ * 未配置密钥时给出明确阻塞文案，禁止用 Mock 结果冒充真实识别。
+ */
+export function summarizeRecognizer(providers: RecognizerProviderView[]): RecognizerSummary {
+  const recognitionProviders = providers.filter((item) => item.capability === 'RECOGNITION');
+  if (recognitionProviders.length === 0) {
+    return {
+      status: 'UNKNOWN',
+      message: '后端未报告任何识曲 Provider，真实识别不可用。',
+      realProviderReady: false,
+      realProviderIds: [],
+      mockOnly: false
+    };
+  }
+
+  const real = recognitionProviders.filter((item) => !isMockProvider(item.providerId));
+  const ready = real.filter((item) => item.enabled && item.configReady && !item.runtimeDisabled);
+  if (ready.length > 0) {
+    return {
+      status: 'READY',
+      message: `已配置真实识别 Provider：${ready.map((item) => item.providerId).join(' / ')}`,
+      realProviderReady: true,
+      realProviderIds: ready.map((item) => item.providerId),
+      mockOnly: false
+    };
+  }
+
+  const missing = new Set<string>();
+  let disabledCount = 0;
+  for (const item of real) {
+    if (!item.enabled) {
+      disabledCount += 1;
+      continue;
+    }
+    if (!item.configReady) {
+      for (const key of item.missingConfigItems) {
+        missing.add(key);
+      }
+      if (item.missingConfigItems.length === 0) {
+        missing.add('配置项');
+      }
+    }
+  }
+  const mockOnly = recognitionProviders.some((item) => isMockProvider(item.providerId) && item.enabled);
+  const reason =
+    missing.size > 0
+      ? `缺少配置：${Array.from(missing).join(' / ')}`
+      : disabledCount === real.length
+        ? '所有真实识别 Provider 均未启用'
+        : '真实识别 Provider 未就绪';
+  return {
+    status: 'NO_KEY',
+    message: `未配置识别密钥，无法进行真实识别（${reason}）${mockOnly ? '；Mock Provider 结果不得冒充真实识别' : ''}`,
+    realProviderReady: false,
+    realProviderIds: [],
+    mockOnly
+  };
+}
+
+export interface RecognitionOutcome {
+  /** 结果是否由 Mock Provider 产出：为 true 时不得作为真实识别结论展示 */
+  mockProvider: boolean;
+  /** 结果是否被阻断（Mock 结果视为未完成真实识别） */
+  blocked: boolean;
+  message: string;
+}
+
+/**
+ * 把识曲任务状态翻译成界面上的一句话结论。
+ * Mock Provider 返回的 SUCCEEDED 只是链路验证，必须显式标注为「非真实识别」，
+ * 否则未配置 AudD 密钥时会被误读成真实识别成功。
+ */
+export function describeRecognitionOutcome(
+  status: string,
+  providerId: string | null
+): RecognitionOutcome {
+  const mockProvider = isMockProvider(providerId);
+  if (status === 'SUCCEEDED' && mockProvider) {
+    return {
+      mockProvider,
+      blocked: true,
+      message: `识曲由 Mock Provider（${providerId}）返回：未配置识别密钥，无法进行真实识别`
+    };
+  }
+  switch (status) {
+    case 'SUCCEEDED':
+      return { mockProvider, blocked: false, message: '识曲任务已成功返回候选' };
+    case 'NO_MATCH':
+      return { mockProvider, blocked: false, message: '识曲任务无匹配结果' };
+    case 'FAILED':
+      return { mockProvider, blocked: false, message: '识曲任务失败（见错误码）' };
+    case 'CANCELLED':
+      return { mockProvider, blocked: false, message: '识曲任务已取消' };
+    default:
+      return { mockProvider, blocked: false, message: '识曲任务处理中…' };
+  }
+}

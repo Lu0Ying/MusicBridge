@@ -9,6 +9,7 @@ export const MAX_CLIP_BYTES = 26214400;
 const MAX_DURATION_MS = 300000;
 const MIN_DURATION_MS = 500;
 const CONSENT_PURPOSE = '本机文件导入：上传原始音频用于识曲';
+const CAPTURE_PURPOSE = '系统声音采集：上传 10 秒系统音频片段用于识曲';
 
 export type ClipFormat = 'MP3' | 'M4A' | 'WAV' | 'FLAC' | 'OGG';
 
@@ -250,7 +251,7 @@ export class ClipUploader {
     return this.selected?.info ?? null;
   }
 
-  async createConsent(retentionDays: number): Promise<ConsentOutcome> {
+  async createConsent(retentionDays: number, purpose = CONSENT_PURPOSE): Promise<ConsentOutcome> {
     if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
       return {
         ok: false,
@@ -283,7 +284,7 @@ export class ClipUploader {
           'Content-Type': 'application/json',
           Accept: 'application/json'
         },
-        body: JSON.stringify({ scope: 'RAW_AUDIO', purpose: CONSENT_PURPOSE, retentionDays })
+        body: JSON.stringify({ scope: 'RAW_AUDIO', purpose, retentionDays })
       });
       const text = await response.text();
 
@@ -354,6 +355,24 @@ export class ClipUploader {
   }
 
   async uploadClip(consentId: string): Promise<ClipUploadOutcome> {
+    return this.uploadFile(consentId, this.selected?.path ?? null, this.selected?.info ?? null);
+  }
+
+  /** 采集片段直接以临时文件路径上传：复用同一套客户端预检、授权校验与 multipart 逻辑 */
+  async uploadClipFile(consentId: string, filePath: string): Promise<ClipUploadOutcome> {
+    return this.uploadFile(consentId, filePath, inspectClipFile(filePath));
+  }
+
+  /** 采集片段上传授权：后端对 scope 硬校验 RAW_AUDIO，因此仍走既有 /consents 契约 */
+  async createCaptureConsent(retentionDays = 1): Promise<ConsentOutcome> {
+    return this.createConsent(retentionDays, CAPTURE_PURPOSE);
+  }
+
+  private async uploadFile(
+    consentId: string,
+    filePath: string | null,
+    info: ClipSelection | null
+  ): Promise<ClipUploadOutcome> {
     const startedAt = Date.now();
     const fail = (error: ClipError, statusCode: number | null, unauthorized = false, endpointMissing = false): ClipUploadOutcome => ({
       ok: false,
@@ -368,14 +387,13 @@ export class ClipUploader {
     if (!UUID_PATTERN.test(consentId)) {
       return fail({ kind: 'VALIDATION_FAILED', message: '授权 ID 格式非法' }, null);
     }
-    if (!this.selected || !this.selected.info.accepted) {
+    if (!filePath || !info || !info.accepted) {
       return fail({ kind: 'PRECHECK_FAILED', message: '请先选择通过客户端预检的音频文件' }, null);
     }
     const token = this.auth.getAccessToken();
     if (!token) {
       return fail({ kind: 'UNAUTHENTICATED', message: '请先登录' }, 401, true);
     }
-    const info = this.selected.info;
 
     // 上传前先向服务端确认授权仍有效，避免把 404 误判成「接口未上线」
     const verify = await this.verifyConsent(token, consentId);
@@ -388,7 +406,7 @@ export class ClipUploader {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const buffer = readFileSync(this.selected.path);
+      const buffer = readFileSync(filePath);
       const form = new FormData();
       // 文本字段显式声明 text/plain：后端用 @RequestPart 读取，缺省 Content-Type 会被判为不支持而返回 415
       const textPart = (value: string): Blob => new Blob([value], { type: 'text/plain' });

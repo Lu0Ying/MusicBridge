@@ -61,6 +61,30 @@ const ALLOWED_ROUTES: Array<{
         expiresAt: typeof parsed?.expiresAt === 'string' ? parsed.expiresAt : null
       };
     }
+  },
+  {
+    // 只投影「是否已启用 / 是否缺配置」等公开字段，不含任何密钥内容
+    method: 'GET',
+    path: '/api/v1/admin/providers',
+    project: (body) => {
+      const list = Array.isArray(body) ? body : [];
+      return list.map((raw) => {
+        const item = (raw ?? {}) as Record<string, unknown>;
+        const missing = Array.isArray(item.missingConfigItems)
+          ? item.missingConfigItems.filter((value): value is string => typeof value === 'string')
+          : [];
+        return {
+          providerId: typeof item.providerId === 'string' ? item.providerId : 'unknown',
+          capability: typeof item.capability === 'string' ? item.capability : 'UNKNOWN',
+          enabled: item.enabled === true,
+          configReady: item.configReady === true,
+          missingConfigItems: missing,
+          runtimeDisabled: item.runtimeDisabled === true,
+          runtimeDisableReason:
+            typeof item.runtimeDisableReason === 'string' ? item.runtimeDisableReason : null
+        };
+      });
+    }
   }
 ];
 

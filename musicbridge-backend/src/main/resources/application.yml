@@ -61,8 +61,7 @@ musicbridge:
     no-match-reuse-window: 10m
     cleanup-cron: "0 30 3 * * *"
     cleanup-batch-size: 200
-  preview:
-    # 合规开关：未显式确认满足 Apple Promo Content 全部条件前，试听一律置为不可用（TERMS_UNVERIFIED）。
+  preview:    # 合规开关：未显式确认满足 Apple Promo Content 全部条件前，试听一律置为不可用（TERMS_UNVERIFIED）。
     # 打开前请先确认 PreviewCompliance.blockingConditions() 中剩余阻塞条件（如试听用途限制）均已人工确认。
     terms-verified: ${PREVIEW_TERMS_VERIFIED:false}
     # 试听引用只在进程内保留 15 分钟，不落库、不保存音频
@@ -70,6 +69,12 @@ musicbridge:
     max-bytes: 2097152
     connect-timeout-ms: 8000
     read-timeout-ms: 20000
+  download:
+    # M6 完整文件：仅转发字节流，不把完整音乐文件写入数据库或后端持久化目录
+    max-file-bytes: ${DOWNLOAD_MAX_FILE_BYTES:314572800}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 15000
+    source-ttl: 15m
   cache:
     # 缓存 TTL 矩阵（外置配置，未配置项回落到 CacheCategory 默认值）
     max-retention: 200d
@@ -185,6 +190,15 @@ musicbridge:
         burst-capacity: 1
         cost-per-unit: 0
         base-url: ${LRCLIB_BASE_URL:https://lrclib.net/api}
+      archiveorg:
+        # M6 完整下载主源：仅公开且带有明确 CC/公有领域许可的 Internet Archive 音频条目；免费无 Key
+        enabled: ${ARCHIVE_ORG_ENABLED:true}
+        priority: 100
+        timeout-ms: 25000
+        requests-per-second: 0.5
+        burst-capacity: 2
+        cost-per-unit: 0
+        base-url: ${ARCHIVE_ORG_BASE_URL:https://archive.org}
       argos:
         # M5 翻译默认主路径：本地 Argos 侧车（离线、无需 Key）；可用 ARGOS_ENABLED 关闭
         enabled: ${ARGOS_ENABLED:true}

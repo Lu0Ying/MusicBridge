@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage, shell } from 'electron';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ConfigStore } from './config';
@@ -13,6 +13,10 @@ import { PanelController } from './panel';
 import { PreviewController } from './preview';
 import { PREVIEW_SCHEME } from './preview-descriptor';
 import { TrayController, type TrayState } from './tray';
+import { LocalMusicStore } from './local-music-store';
+import { LocalMusicService } from './local-music';
+import { DownloadManager } from './downloads';
+import type { DownloadUpdateEvent } from './local-music-policy';
 
 // 试听音频走自定义协议：必须显式声明为 standard/stream，<audio> 才能发起带 Range 的请求。
 // 该调用必须发生在 app ready 之前，因此放在模块顶层。
@@ -49,6 +53,9 @@ let captureController: CaptureController | null = null;
 let panelController: PanelController | null = null;
 let previewController: PreviewController | null = null;
 let trayController: TrayController | null = null;
+let localMusicStore: LocalMusicStore | null = null;
+let localMusicService: LocalMusicService | null = null;
+let downloadManager: DownloadManager | null = null;
 let expiryTimer: NodeJS.Timeout | null = null;
 let firstUpCaptured = false;
 
@@ -188,7 +195,10 @@ function registerIpc(
   captureRef: CaptureController,
   panelRef: PanelController,
   recognizerRef: RecognizerProbe,
-  previewRef: PreviewController
+  previewRef: PreviewController,
+  localMusicRef: LocalMusicService,
+  localStoreRef: LocalMusicStore,
+  downloadRef: DownloadManager
 ): void {
   ipcMain.handle('config:get', () => store.get());
 
@@ -486,6 +496,100 @@ function registerIpc(
     return previewRef.openStorePage(candidateId);
   });
 
+  // M6 来源、下载任务与本地音乐：文件系统操作只在主进程执行，渲染进程只传受控 ID/参数
+  ipcMain.handle('source:open-page', async (_event, rawUrl: unknown) => {
+    if (typeof rawUrl !== 'string') {
+      throw new Error('url 必须是字符串');
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return { ok: false, error: '链接格式非法' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const allowedHost = host === 'archive.org' || host.endsWith('.archive.org')
+      || host === 'music.apple.com' || host === 'itunes.apple.com'
+      || host === 'creativecommons.org' || host === 'www.creativecommons.org';
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !allowedHost) {
+      return { ok: false, error: '该链接不是允许打开的公开来源页面' };
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true, error: null };
+  });
+  ipcMain.handle('source:list', (_event, recordingId: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return recognitionRef.getRecordingSources(recordingId);
+  });
+  ipcMain.handle('download:start', (_event, recordingId: unknown, sourceId: unknown,
+                                    title: unknown, artists: unknown) => {
+    if (typeof recordingId !== 'string' || typeof sourceId !== 'string') {
+      throw new Error('recordingId 与 sourceId 必须是字符串');
+    }
+    if (typeof title !== 'string') {
+      throw new Error('title 必须是字符串');
+    }
+    if (!Array.isArray(artists) || artists.some((item) => typeof item !== 'string')) {
+      throw new Error('artists 必须是字符串数组');
+    }
+    return downloadRef.start(recordingId, sourceId, title, artists as string[]);
+  });
+  ipcMain.handle('download:cancel', (_event, taskId: unknown) => {
+    if (typeof taskId !== 'string') {
+      throw new Error('taskId 必须是字符串');
+    }
+    return downloadRef.cancel(taskId);
+  });
+  ipcMain.handle('download:list', (_event, page: unknown, size: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    return downloadRef.list(page, size);
+  });
+  ipcMain.handle('download:get', (_event, taskId: unknown) => {
+    if (typeof taskId !== 'string') {
+      throw new Error('taskId 必须是字符串');
+    }
+    return downloadRef.get(taskId);
+  });
+  ipcMain.handle('local-music:get-settings', () => localMusicRef.getSettings());
+  ipcMain.handle('local-music:choose-directory', () => localMusicRef.chooseDirectory(mainWindow));
+  ipcMain.handle('local-music:update-settings', (_event, downloadDirectory: unknown) => {
+    if (typeof downloadDirectory !== 'string') {
+      throw new Error('downloadDirectory 必须是字符串');
+    }
+    return localMusicRef.updateDirectory(downloadDirectory);
+  });
+  ipcMain.handle('local-music:list-files', (_event, recordingId: unknown) => {
+    if (recordingId !== undefined && recordingId !== null && typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return localMusicRef.listFiles(typeof recordingId === 'string' ? recordingId : null);
+  });
+  ipcMain.handle('local-music:import', (_event, recordingId: unknown, title: unknown, artists: unknown) => {
+    if (typeof recordingId !== 'string' || typeof title !== 'string') {
+      throw new Error('recordingId 与 title 必须是字符串');
+    }
+    if (!Array.isArray(artists) || artists.some((item) => typeof item !== 'string')) {
+      throw new Error('artists 必须是字符串数组');
+    }
+    return localMusicRef.importExisting(mainWindow, recordingId, title, artists as string[]);
+  });
+  ipcMain.handle('local-music:open-folder', (_event, fileId: unknown) => {
+    if (typeof fileId !== 'string') {
+      throw new Error('fileId 必须是字符串');
+    }
+    return localMusicRef.openContainingFolder(fileId);
+  });
+  ipcMain.handle('local-music:remove', (_event, fileId: unknown, deleteFile: unknown) => {
+    if (typeof fileId !== 'string' || typeof deleteFile !== 'boolean') {
+      throw new Error('fileId 必须是字符串且 deleteFile 必须是布尔值');
+    }
+    return localMusicRef.removeFile(fileId, deleteFile);
+  });
+
   ipcMain.handle('app:info', () => ({
     captureShortcut: CAPTURE_SHORTCUT,
     captureShortcutRegistered,
@@ -506,6 +610,23 @@ app.whenReady().then(() => {
   clipUploader = new ClipUploader(store, authManager, log);
   recognitionClient = new RecognitionClient(store, authManager, log);
   previewController = new PreviewController(store, authManager, log);
+  localMusicStore = new LocalMusicStore(app.getPath('userData'));
+  localMusicService = new LocalMusicService(localMusicStore,
+    join(app.getPath('music'), 'MusicBridge'), log);
+  localMusicService.cleanupStaleParts();
+  downloadManager = new DownloadManager({
+    store,
+    auth: authManager,
+    client: recognitionClient,
+    localMusic: localMusicService,
+    localStore: localMusicStore,
+    log,
+    onUpdate: (event: DownloadUpdateEvent) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('download:update', event);
+      }
+    }
+  });
 
   // 试听音频的自定义协议：渲染进程只看到 app://musicbridge-preview/{candidateId}
   protocol.handle(PREVIEW_SCHEME, (request) => {
@@ -553,7 +674,10 @@ app.whenReady().then(() => {
     captureController,
     panelController,
     recognizerProbe,
-    previewController
+    previewController,
+    localMusicService,
+    localMusicStore,
+    downloadManager
   );
   createWindow();
   supervisor.start();

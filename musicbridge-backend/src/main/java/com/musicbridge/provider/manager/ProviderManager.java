@@ -14,6 +14,9 @@ import com.musicbridge.provider.cache.SingleFlight;
 import com.musicbridge.provider.circuit.CircuitBreaker;
 import com.musicbridge.provider.circuit.CircuitBreakerRegistry;
 import com.musicbridge.provider.circuit.CircuitState;
+import com.musicbridge.provider.download.DownloadProvider;
+import com.musicbridge.provider.download.DownloadQuery;
+import com.musicbridge.provider.download.DownloadSourceDescriptor;
 import com.musicbridge.provider.dto.MetadataRecord;
 import com.musicbridge.provider.dto.SourceRef;
 import com.musicbridge.provider.error.ProviderErrorCode;
@@ -212,6 +215,36 @@ public class ProviderManager {
                 () -> PreviewDescriptor.unavailable(PreviewUnavailableReason.NO_PREVIEW_FOUND, "NO_PROVIDER_RESULT"),
                 null, null, 1);
         return execute(task, ctx);
+    }
+
+    /**
+     * M6 合法完整下载来源查询：只使用声明 DOWNLOAD 能力的 Provider。
+     * <p>Provider 返回空列表表示没有明确许可的可用文件，不伪造来源；结果缓存 1 小时避免重复检索。</p>
+     */
+    public List<DownloadSourceDescriptor> searchDownloadSources(DownloadQuery query, RequestContext ctx) {
+        String cacheKey = "download-search:" + CacheKeys.sha256Prefix(
+                query.title() + "|" + String.join(",", query.artists()) + "|" + query.album()
+                        + "|" + query.durationMs(), 16);
+        ProviderTask<List<DownloadSourceDescriptor>> task = new ProviderTask<>(
+                "download-search", ProviderCapability.DOWNLOAD, null,
+                provider -> provider instanceof DownloadProvider,
+                (provider, context) -> ((DownloadProvider) provider).search(query, context),
+                sources -> sources != null && !sources.isEmpty(),
+                List::of,
+                cacheKey, CacheCategory.SEARCH, 1);
+        return execute(task, ctx);
+    }
+
+    /** 下载来源能力预检：不发起外部调用 */
+    public boolean hasAvailableDownloadProvider() {
+        ProviderTask<List<DownloadSourceDescriptor>> probe = new ProviderTask<>(
+                "download-preflight", ProviderCapability.DOWNLOAD, null,
+                provider -> provider instanceof DownloadProvider,
+                (provider, context) -> null,
+                value -> false,
+                () -> null,
+                null, null, 1);
+        return !selectCandidates(probe, clock.instant()).isEmpty();
     }
 
     public LyricsDTO fetchLyrics(LyricsQuery query, RequestContext ctx) {

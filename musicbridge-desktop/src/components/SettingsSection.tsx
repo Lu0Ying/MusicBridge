@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ProviderConfigView, RuntimeStatus } from '../types';
+import type { LocalMusicSettings, ProviderConfigView, RuntimeStatus } from '../types';
 import { STATE_LABEL } from '../lib/format';
 
 export interface SettingsSectionProps {
@@ -21,6 +21,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [localSettings, setLocalSettings] = useState<LocalMusicSettings | null>(null);
+  const [localDirectory, setLocalDirectory] = useState('');
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const ready = authenticated && backendReady;
@@ -57,6 +62,63 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       void load();
     }
   }, [ready, load]);
+
+  useEffect(() => {
+    window.musicbridge.getLocalMusicSettings()
+      .then((settings) => {
+        setLocalSettings(settings);
+        setLocalDirectory(settings.downloadDirectory);
+      })
+      .catch((err: unknown) =>
+        setLocalError(`本地音乐目录加载失败：${err instanceof Error ? err.message : String(err)}`));
+  }, []);
+
+  async function chooseLocalDirectory(): Promise<void> {
+    setLocalBusy(true);
+    setLocalError('');
+    setLocalNotice('');
+    try {
+      const outcome = await window.musicbridge.chooseLocalMusicDirectory();
+      if (outcome.settings) {
+        setLocalSettings(outcome.settings);
+        setLocalDirectory(outcome.settings.downloadDirectory);
+      }
+      if (outcome.canceled) {
+        return;
+      }
+      if (!outcome.ok) {
+        setLocalError(outcome.error ?? '选择目录失败');
+        return;
+      }
+      setLocalNotice('本地音乐保存目录已更新并持久化，重启后仍会保留。');
+    } catch (err) {
+      setLocalError(`选择目录异常：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function saveLocalDirectory(): Promise<void> {
+    setLocalBusy(true);
+    setLocalError('');
+    setLocalNotice('');
+    try {
+      const outcome = await window.musicbridge.updateLocalMusicSettings(localDirectory);
+      if (outcome.settings) {
+        setLocalSettings(outcome.settings);
+        setLocalDirectory(outcome.settings.downloadDirectory);
+      }
+      if (!outcome.ok) {
+        setLocalError(outcome.error ?? '保存目录失败');
+        return;
+      }
+      setLocalNotice('本地音乐保存目录已保存到本机配置，重启后仍会保留。');
+    } catch (err) {
+      setLocalError(`保存目录异常：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLocalBusy(false);
+    }
+  }
 
   async function save(): Promise<void> {
     if (!ready) {
@@ -196,6 +258,37 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
         />
         启用 DeepL 在线翻译（默认关闭；需同时配置 API Key 并选择 DeepL 作为翻译 Provider）
       </label>
+
+      <h3>本地音乐</h3>
+      <p className="hint">
+        保存目录仅保存在 Electron 本机用户配置中，不写入后端数据库；下载与文件保存只在主进程执行。
+      </p>
+      {localError ? <p className="failure">{localError}</p> : null}
+      {localNotice ? <p className="notice">{localNotice}</p> : null}
+      <div className="field">
+        <label htmlFor="settings-local-music-directory">本地音乐保存目录</label>
+        <input
+          id="settings-local-music-directory"
+          value={localDirectory}
+          maxLength={512}
+          placeholder={localSettings?.defaultDirectory ?? '选择或输入绝对路径'}
+          disabled={localBusy}
+          onChange={(event) => setLocalDirectory(event.target.value)}
+        />
+        <p className="hint">
+          {localSettings
+            ? `${localSettings.configured ? '已自定义保存目录' : '当前使用默认目录'} · 默认：${localSettings.defaultDirectory}`
+            : '尚未加载目录设置。'}
+        </p>
+      </div>
+      <div className="actions">
+        <button type="button" disabled={localBusy} onClick={() => void chooseLocalDirectory()}>
+          选择目录
+        </button>
+        <button type="button" disabled={localBusy || !localDirectory.trim()} onClick={() => void saveLocalDirectory()}>
+          保存目录设置
+        </button>
+      </div>
 
       <h3>Provider 配置</h3>
       {!loaded && !loading ? <p className="skipped">尚未加载设置。</p> : null}

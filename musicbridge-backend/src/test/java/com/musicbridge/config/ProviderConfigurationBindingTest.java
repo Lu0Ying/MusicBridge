@@ -180,6 +180,15 @@ class ProviderConfigurationBindingTest {
         });
     }
 
+    @Test
+    void m6ArchiveOrgDownloadProviderDefaultConfig() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+            assertTrue(properties.settingFor("archiveorg").isEnabled(), "Internet Archive 公开接口免费无 Key，默认启用");
+            assertEquals("https://archive.org", properties.settingFor("archiveorg").getBaseUrl());
+        });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

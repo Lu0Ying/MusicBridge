@@ -13,5 +13,11 @@ public enum ProviderCapability {
      * 试听能力（M2）：只描述"能否给出 30 秒试听片段"，
      * 与 METADATA 共用同一套启用/优先级/限流/熔断/预算治理，不绕过 Registry。
      */
-    PREVIEW
+    PREVIEW,
+
+    /**
+     * 合法完整文件获取能力（M6）：Provider 只有在许可与文件公开可下载均确认时才返回来源。
+     * 试听、商店页与完整下载是不同能力，不能互相冒充。
+     */
+    DOWNLOAD
 }

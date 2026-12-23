@@ -1,6 +1,7 @@
 import type { LibraryItem, LibraryPage, RuntimeStatus } from '../types';
 import { formatAlbum, formatDurationMs, formatExternalIds, formatTime, STATE_LABEL } from '../lib/format';
 import { canRefreshLibrary, shouldShowStaleLibrary } from '../../electron/recognition-policy';
+import { SongAcquisitionPanel } from './SongAcquisitionPanel';
 
 export interface LibrarySectionProps {
   authenticated: boolean;
@@ -300,6 +301,13 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                     </dd>
                   </div>
                 </dl>
+                <SongAcquisitionPanel
+                  recordingId={detail.recording.recordingId}
+                  title={detail.recording.title}
+                  artists={detail.recording.artists}
+                  authenticated={authenticated}
+                  backendReady={backendReady}
+                />
               </>
             ) : null}
           </div>

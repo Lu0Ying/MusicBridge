@@ -53,6 +53,29 @@ const api = {
     ipcRenderer.invoke('lyrics:translate', recordingId, targetLanguage ?? null),
   transliterateLyrics: (recordingId: string) =>
     ipcRenderer.invoke('lyrics:transliterate', recordingId),
+  listRecordingSources: (recordingId: string) => ipcRenderer.invoke('source:list', recordingId),
+  openSourcePage: (url: string) => ipcRenderer.invoke('source:open-page', url),
+  startDownload: (recordingId: string, sourceId: string, title: string, artists: string[]) =>
+    ipcRenderer.invoke('download:start', recordingId, sourceId, title, artists),
+  cancelDownload: (taskId: string) => ipcRenderer.invoke('download:cancel', taskId),
+  listDownloads: (page: number, size: number) => ipcRenderer.invoke('download:list', page, size),
+  getDownload: (taskId: string) => ipcRenderer.invoke('download:get', taskId),
+  getLocalMusicSettings: () => ipcRenderer.invoke('local-music:get-settings'),
+  chooseLocalMusicDirectory: () => ipcRenderer.invoke('local-music:choose-directory'),
+  updateLocalMusicSettings: (directory: string) =>
+    ipcRenderer.invoke('local-music:update-settings', directory),
+  listLocalFiles: (recordingId?: string | null) =>
+    ipcRenderer.invoke('local-music:list-files', recordingId ?? null),
+  importLocalFile: (recordingId: string, title: string, artists: string[]) =>
+    ipcRenderer.invoke('local-music:import', recordingId, title, artists),
+  openLocalFileFolder: (fileId: string) => ipcRenderer.invoke('local-music:open-folder', fileId),
+  removeLocalFile: (fileId: string, deleteFile: boolean) =>
+    ipcRenderer.invoke('local-music:remove', fileId, deleteFile),
+  onDownloadUpdate: (callback: (event: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+    ipcRenderer.on('download:update', listener);
+    return () => ipcRenderer.removeListener('download:update', listener);
+  },
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown) =>
     ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null),

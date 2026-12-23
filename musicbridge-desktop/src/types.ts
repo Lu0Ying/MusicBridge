@@ -665,6 +665,173 @@ export interface PreviewReleasedEvent {
   releasedAt: string;
 }
 
+/* ---------------- M6 音乐获取与本地文件 ---------------- */
+
+export interface RecordingSourceCapability {
+  capability: string;
+  available: boolean;
+  reason: string | null;
+  detail: string | null;
+  url: string | null;
+}
+
+export interface RecordingDownloadSource {
+  sourceId: string;
+  providerId: string;
+  providerName: string;
+  capability: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  fileName: string;
+  format: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  quality: string | null;
+  license: string | null;
+  licenseUrl: string | null;
+  pageUrl: string | null;
+}
+
+export interface RecordingSourcesView {
+  recordingId: string;
+  downloadAvailable: boolean;
+  downloadUnavailableReason: string | null;
+  downloadUnavailableDetail: string | null;
+  retryAfterSeconds: number | null;
+  downloadSources: RecordingDownloadSource[];
+  capabilities: RecordingSourceCapability[];
+}
+
+export interface RecordingSourcesOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  sources: RecordingSourcesView | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadTaskView {
+  taskId: string;
+  recordingId: string;
+  providerId: string;
+  sourceId: string;
+  fileName: string;
+  format: string;
+  mimeType: string | null;
+  expectedSizeBytes: number | null;
+  bytesDownloaded: number;
+  totalBytes: number | null;
+  license: string | null;
+  licenseUrl: string | null;
+  pageUrl: string | null;
+  status: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  deduplicated: boolean;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface DownloadTaskOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  task: DownloadTaskView | null;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadStartOutcome {
+  ok: boolean;
+  task: DownloadTaskView | null;
+  started: boolean;
+  error: string | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadCancelOutcome {
+  ok: boolean;
+  task: DownloadTaskView | null;
+  error: string | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadListOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  items: DownloadTaskView[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface LocalFileView {
+  id: string;
+  recordingId: string;
+  title: string;
+  artists: string[];
+  fileName: string;
+  filePath: string;
+  format: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  sourceProvider: string;
+  license: string | null;
+  licenseUrl: string | null;
+  pageUrl: string | null;
+  taskId: string | null;
+  addedAt: string;
+  managed: boolean;
+  exists: boolean;
+  sizeMatches: boolean;
+  status: 'OK' | 'MISSING' | 'MODIFIED';
+}
+
+export interface LocalMusicSettings {
+  downloadDirectory: string;
+  defaultDirectory: string;
+  configured: boolean;
+}
+
+export interface LocalMusicSettingsOutcome {
+  ok: boolean;
+  error: string | null;
+  settings: LocalMusicSettings | null;
+  canceled: boolean;
+}
+
+export interface LocalFileOutcome {
+  ok: boolean;
+  error: string | null;
+  file: LocalFileView | null;
+}
+
+export interface LocalFileListOutcome {
+  ok: boolean;
+  error: string | null;
+  files: LocalFileView[];
+}
+
+export interface LocalFileRemoveOutcome {
+  ok: boolean;
+  error: string | null;
+  deletedFile: boolean;
+}
+
+export interface DownloadUpdateEvent {
+  task: DownloadTaskView;
+  phase: 'READY' | 'RUNNING' | 'SAVED' | 'FAILED' | 'CANCELLED';
+  localFile: LocalFileView | null;
+  error: string | null;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -709,6 +876,21 @@ export interface MusicBridgeApi {
   ) => Promise<PlaylistItemsOutcome>;
   addPlaylistItem: (playlistId: string, recordingId: string) => Promise<PlaylistAddOutcome>;
   removePlaylistItem: (playlistId: string, recordingId: string) => Promise<SimpleOutcome>;
+  listRecordingSources: (recordingId: string) => Promise<RecordingSourcesOutcome>;
+  openSourcePage: (url: string) => Promise<{ ok: boolean; error: string | null }>;
+  startDownload: (recordingId: string, sourceId: string, title: string, artists: string[]) =>
+    Promise<DownloadStartOutcome>;
+  cancelDownload: (taskId: string) => Promise<DownloadCancelOutcome>;
+  listDownloads: (page: number, size: number) => Promise<DownloadListOutcome>;
+  getDownload: (taskId: string) => Promise<DownloadTaskOutcome>;
+  getLocalMusicSettings: () => Promise<LocalMusicSettings>;
+  chooseLocalMusicDirectory: () => Promise<LocalMusicSettingsOutcome>;
+  updateLocalMusicSettings: (directory: string) => Promise<LocalMusicSettingsOutcome>;
+  listLocalFiles: (recordingId?: string | null) => Promise<LocalFileListOutcome>;
+  importLocalFile: (recordingId: string, title: string, artists: string[]) => Promise<LocalFileOutcome>;
+  openLocalFileFolder: (fileId: string) => Promise<{ ok: boolean; error: string | null }>;
+  removeLocalFile: (fileId: string, deleteFile: boolean) => Promise<LocalFileRemoveOutcome>;
+  onDownloadUpdate: (callback: (event: DownloadUpdateEvent) => void) => () => void;
   getSettings: () => Promise<SettingsOutcome>;
   updateSettings: (
     lyrics: LyricsPreference,

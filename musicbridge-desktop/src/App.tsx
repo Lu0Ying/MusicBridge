@@ -43,6 +43,7 @@ import { PlaylistSection } from './components/PlaylistSection';
 import { RecognitionHistorySection } from './components/RecognitionHistorySection';
 import { SettingsSection } from './components/SettingsSection';
 import { LyricsViewer } from './components/LyricsViewer';
+import { LocalMusicSection } from './components/LocalMusicSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { CaptureSection } from './components/CaptureSection';
 
@@ -890,6 +891,11 @@ export default function App(): JSX.Element {
         onLoadPage={(page) => void loadLibrary(page)}
         onOpenDetail={(recordingId) => void openLibraryDetail(recordingId)}
         onCloseDetail={closeLibraryDetail}
+      />
+
+      <LocalMusicSection
+        authenticated={authenticated}
+        backendReady={backendReady}
       />
 
       <PlaylistSection

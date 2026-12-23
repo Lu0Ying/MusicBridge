@@ -1,5 +1,6 @@
 package com.musicbridge.web;
 
+import com.musicbridge.download.DownloadApiException;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
 import com.musicbridge.recognition.RecognitionApiException;
@@ -41,6 +42,13 @@ public class ApiExceptionHandler {
         };
         return ResponseEntity.status(status)
                 .body(new ApiError(exception.errorCode().name(), exception.getMessage(), exception.providerId()));
+    }
+
+    /** M6 下载任务业务异常：保留任务冲突/禁止状态码与业务错误码 */
+    @ExceptionHandler(DownloadApiException.class)
+    public ResponseEntity<ApiError> handleDownloadApi(DownloadApiException exception) {
+        return ResponseEntity.status(exception.status())
+                .body(new ApiError(exception.code(), exception.getMessage(), null));
     }
 
     @ExceptionHandler(ProviderBudgetExhaustedException.class)

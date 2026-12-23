@@ -1,5 +1,6 @@
 import { ConfigStore } from './config';
 import type { AuthManager } from './auth';
+import type { DownloadTaskView } from './local-music-policy';
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const RECOGNITION_PATH = '/api/v1/recognitions';
@@ -160,6 +161,73 @@ export interface LibraryDetailOutcome {
   statusCode: number | null;
   durationMs: number;
   item: LibraryItem | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface RecordingSourceCapability {
+  capability: string;
+  available: boolean;
+  reason: string | null;
+  detail: string | null;
+  url: string | null;
+}
+
+export interface RecordingDownloadSource {
+  sourceId: string;
+  providerId: string;
+  providerName: string;
+  capability: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  fileName: string;
+  format: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  quality: string | null;
+  license: string | null;
+  licenseUrl: string | null;
+  pageUrl: string | null;
+}
+
+export interface RecordingSourcesView {
+  recordingId: string;
+  downloadAvailable: boolean;
+  downloadUnavailableReason: string | null;
+  downloadUnavailableDetail: string | null;
+  retryAfterSeconds: number | null;
+  downloadSources: RecordingDownloadSource[];
+  capabilities: RecordingSourceCapability[];
+}
+
+export interface RecordingSourcesOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  sources: RecordingSourcesView | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadTaskOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  task: DownloadTaskView | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface DownloadTaskListOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  items: DownloadTaskView[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
   error: RecognitionError | null;
   unauthorized: boolean;
 }
@@ -647,6 +715,100 @@ function parseSettings(value: unknown): SettingsView | null {
     lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
     translation,
     providers
+  };
+}
+
+function parseRecordingSources(value: unknown): RecordingSourcesView | null {
+  const record = asRecord(value);
+  const recordingId = str(record?.recordingId);
+  if (!record || !recordingId) {
+    return null;
+  }
+  const rawSources = Array.isArray(record.downloadSources) ? record.downloadSources : [];
+  const downloadSources: RecordingDownloadSource[] = [];
+  for (const raw of rawSources) {
+    const source = asRecord(raw);
+    const sourceId = str(source?.sourceId);
+    const providerId = str(source?.providerId);
+    const fileName = str(source?.fileName);
+    const format = str(source?.format);
+    if (!source || !sourceId || !providerId || !fileName || !format) {
+      return null;
+    }
+    downloadSources.push({
+      sourceId,
+      providerId,
+      providerName: str(source.providerName, providerId),
+      capability: str(source.capability, 'DOWNLOAD'),
+      title: str(source.title, '（无标题）'),
+      artists: strArray(source.artists),
+      album: optStr(source.album),
+      fileName,
+      format,
+      mimeType: optStr(source.mimeType),
+      sizeBytes: optNum(source.sizeBytes),
+      quality: optStr(source.quality),
+      license: optStr(source.license),
+      licenseUrl: optStr(source.licenseUrl),
+      pageUrl: optStr(source.pageUrl)
+    });
+  }
+  const rawCapabilities = Array.isArray(record.capabilities) ? record.capabilities : [];
+  const capabilities: RecordingSourceCapability[] = [];
+  for (const raw of rawCapabilities) {
+    const capability = asRecord(raw);
+    const name = str(capability?.capability);
+    if (!capability || !name) {
+      return null;
+    }
+    capabilities.push({
+      capability: name,
+      available: bool(capability.available),
+      reason: optStr(capability.reason),
+      detail: optStr(capability.detail),
+      url: optStr(capability.url)
+    });
+  }
+  return {
+    recordingId,
+    downloadAvailable: bool(record.downloadAvailable),
+    downloadUnavailableReason: optStr(record.downloadUnavailableReason),
+    downloadUnavailableDetail: optStr(record.downloadUnavailableDetail),
+    retryAfterSeconds: optNum(record.retryAfterSeconds),
+    downloadSources,
+    capabilities
+  };
+}
+
+function parseDownloadTask(value: unknown): DownloadTaskView | null {
+  const record = asRecord(value);
+  const taskId = str(record?.taskId);
+  const recordingId = str(record?.recordingId);
+  const status = str(record?.status);
+  if (!record || !taskId || !recordingId || !status) {
+    return null;
+  }
+  return {
+    taskId,
+    recordingId,
+    providerId: str(record.providerId),
+    sourceId: str(record.sourceId),
+    fileName: str(record.fileName),
+    format: str(record.format),
+    mimeType: optStr(record.mimeType),
+    expectedSizeBytes: optNum(record.expectedSizeBytes),
+    bytesDownloaded: num(record.bytesDownloaded),
+    totalBytes: optNum(record.totalBytes),
+    license: optStr(record.license),
+    licenseUrl: optStr(record.licenseUrl),
+    pageUrl: optStr(record.pageUrl),
+    status,
+    errorCode: optStr(record.errorCode),
+    errorMessage: optStr(record.errorMessage),
+    deduplicated: bool(record.deduplicated),
+    createdAt: optStr(record.createdAt),
+    startedAt: optStr(record.startedAt),
+    finishedAt: optStr(record.finishedAt)
   };
 }
 
@@ -1463,6 +1625,136 @@ export class RecognitionClient {
     }
     return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
       error: null, unauthorized: false };
+  }
+
+  async getRecordingSources(recordingId: string): Promise<RecordingSourcesOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(recordingId)) {
+      return {
+        ok: false, statusCode: null, durationMs: Date.now() - startedAt, sources: null,
+        error: { kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' }, unauthorized: false
+      };
+    }
+    const result = await this.requestJson('GET', `/api/v1/recordings/${recordingId}/sources`);
+    if (!result.ok) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, sources: null,
+        error: result.error ?? { kind: 'UNKNOWN', message: '请求失败' }, unauthorized: result.unauthorized
+      };
+    }
+    const sources = parseRecordingSources(result.body);
+    if (!sources) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, sources: null,
+        error: { kind: 'INVALID_RESPONSE', message: '来源响应格式非法' }, unauthorized: false
+      };
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      sources, error: null, unauthorized: false
+    };
+  }
+
+  async createDownloadTask(recordingId: string, sourceId: string): Promise<DownloadTaskOutcome> {
+    if (!UUID_PATTERN.test(recordingId) || typeof sourceId !== 'string' || !sourceId.trim()) {
+      return this.downloadTaskFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 或 sourceId 不合法' }, null, 0);
+    }
+    const result = await this.requestJson('POST',
+      `/api/v1/recordings/${recordingId}/downloads`, { sourceId: sourceId.trim() });
+    return this.downloadTaskOutcome(result);
+  }
+
+  async getDownloadTask(taskId: string): Promise<DownloadTaskOutcome> {
+    if (!UUID_PATTERN.test(taskId)) {
+      return this.downloadTaskFail({ kind: 'VALIDATION_FAILED', message: 'taskId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('GET', `/api/v1/downloads/${taskId}`);
+    return this.downloadTaskOutcome(result);
+  }
+
+  async listDownloadTasks(page: number, size: number): Promise<DownloadTaskListOutcome> {
+    if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) {
+      return {
+        ok: false, statusCode: null, durationMs: 0, items: [], page, size, totalElements: 0, totalPages: 0,
+        error: { kind: 'VALIDATION_FAILED', message: '分页参数非法' }, unauthorized: false
+      };
+    }
+    const result = await this.requestJson('GET', `/api/v1/downloads?page=${page}&size=${size}`);
+    if (!result.ok) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, items: [],
+        page, size, totalElements: 0, totalPages: 0,
+        error: result.error ?? { kind: 'UNKNOWN', message: '请求失败' }, unauthorized: result.unauthorized
+      };
+    }
+    const rawItems = Array.isArray(result.body?.items) ? result.body.items : null;
+    if (!rawItems) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, items: [],
+        page, size, totalElements: 0, totalPages: 0,
+        error: { kind: 'INVALID_RESPONSE', message: '下载任务响应缺少 items 数组' }, unauthorized: false
+      };
+    }
+    const items: DownloadTaskView[] = [];
+    for (const raw of rawItems) {
+      const task = parseDownloadTask(raw);
+      if (!task) {
+        return {
+          ok: false, statusCode: result.statusCode, durationMs: result.durationMs, items: [],
+          page, size, totalElements: 0, totalPages: 0,
+          error: { kind: 'INVALID_RESPONSE', message: '下载任务条目字段不完整' }, unauthorized: false
+        };
+      }
+      items.push(task);
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs, items,
+      page: num(result.body?.page, page), size: num(result.body?.size, size),
+      totalElements: num(result.body?.totalElements, items.length),
+      totalPages: num(result.body?.totalPages, items.length > 0 ? 1 : 0),
+      error: null, unauthorized: false
+    };
+  }
+
+  async cancelDownloadTask(taskId: string): Promise<DownloadTaskOutcome> {
+    if (!UUID_PATTERN.test(taskId)) {
+      return this.downloadTaskFail({ kind: 'VALIDATION_FAILED', message: 'taskId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('POST', `/api/v1/downloads/${taskId}/cancel`);
+    return this.downloadTaskOutcome(result);
+  }
+
+  async reportDownloadFailure(taskId: string, errorCode: string,
+                              errorMessage: string): Promise<DownloadTaskOutcome> {
+    if (!UUID_PATTERN.test(taskId)) {
+      return this.downloadTaskFail({ kind: 'VALIDATION_FAILED', message: 'taskId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('POST', `/api/v1/downloads/${taskId}/failure`, {
+      errorCode: errorCode.trim().slice(0, 64) || 'LOCAL_SAVE_FAILED',
+      errorMessage: errorMessage.trim().slice(0, 255) || '本地保存或校验失败'
+    });
+    return this.downloadTaskOutcome(result);
+  }
+
+  private downloadTaskOutcome(result: JsonRequestResult): DownloadTaskOutcome {
+    if (!result.ok) {
+      return this.downloadTaskFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    const task = parseDownloadTask(result.body);
+    if (!task) {
+      return this.downloadTaskFail({ kind: 'INVALID_RESPONSE', message: '下载任务响应格式非法' },
+        result.statusCode, result.durationMs);
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      task, error: null, unauthorized: false
+    };
+  }
+
+  private downloadTaskFail(error: RecognitionError, statusCode: number | null,
+                           durationMs: number, unauthorized = false): DownloadTaskOutcome {
+    return { ok: false, statusCode, durationMs, task: null, error, unauthorized };
   }
 
   async getSettings(): Promise<SettingsOutcome> {

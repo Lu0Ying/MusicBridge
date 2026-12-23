@@ -242,12 +242,49 @@ public class ProviderManager {
         return execute(task, ctx);
     }
 
+    /**
+     * 指定翻译 Provider 调用：用户选定 Provider 后不得静默切换到其他 Provider。
+     * <p>缓存键显式包含 Provider，切换 Provider 不会复用旧 Provider 的结果。</p>
+     */
+    public TranslationResult translateFrom(String providerId, TranslationRequest request, RequestContext ctx) {
+        String cacheKey = "translation:" + providerId + ":" + CacheKeys.sha256Prefix(
+                String.join("\n", request.lines()) + "|" + request.sourceLanguage() + "|"
+                        + request.targetLanguage() + "|" + request.modelVersion() + "|" + providerId, 16);
+        ProviderTask<TranslationResult> task = new ProviderTask<>(
+                "translate:" + providerId, ProviderCapability.TRANSLATION, null,
+                provider -> provider.id().equals(providerId) && provider instanceof TranslationProvider,
+                (provider, context) -> ((TranslationProvider) provider).translate(request, context),
+                TranslationResult::hasMatch,
+                () -> new TranslationResult(List.of(), request.sourceLanguage(), request.targetLanguage(),
+                        "none", null),
+                cacheKey, CacheCategory.TRANSLATION, request.lines().size());
+        return execute(task, ctx);
+    }
+
     public TransliterationResult transliterate(TransliterationRequest request, RequestContext ctx) {
         String cacheKey = "transliteration:" + CacheKeys.sha256Prefix(
                 String.join("\n", request.lines()) + "|" + request.sourceLanguage() + "|" + request.scheme(), 16);
         ProviderTask<TransliterationResult> task = new ProviderTask<>(
                 "transliterate", ProviderCapability.TRANSLITERATION, null,
                 provider -> provider instanceof TransliterationProvider,
+                (provider, context) -> ((TransliterationProvider) provider).transliterate(request, context),
+                TransliterationResult::hasMatch,
+                () -> new TransliterationResult(List.of(), request.scheme(), "none", null),
+                cacheKey, CacheCategory.TRANSLITERATION, request.lines().size());
+        return execute(task, ctx);
+    }
+
+    /**
+     * 指定音译 Provider 调用：按方案选择实现，缓存键包含 Provider 与方案。
+     */
+    public TransliterationResult transliterateFrom(String providerId, TransliterationRequest request,
+                                                   RequestContext ctx) {
+        String cacheKey = "transliteration:" + providerId + ":" + CacheKeys.sha256Prefix(
+                String.join("\n", request.lines()) + "|" + request.sourceLanguage() + "|"
+                        + request.scheme() + "|" + providerId, 16);
+        ProviderTask<TransliterationResult> task = new ProviderTask<>(
+                "transliterate:" + providerId, ProviderCapability.TRANSLITERATION, null,
+                provider -> provider.id().equals(providerId) && provider instanceof TransliterationProvider,
                 (provider, context) -> ((TransliterationProvider) provider).transliterate(request, context),
                 TransliterationResult::hasMatch,
                 () -> new TransliterationResult(List.of(), request.scheme(), "none", null),

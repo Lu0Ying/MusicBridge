@@ -19,22 +19,26 @@ public class JdbcSettingsRepository implements SettingsRepository {
 
     @Override
     public Optional<UserSettingRecord> findUserSetting(String userId) {
-        return jdbcTemplate.query("SELECT user_id, lyrics_language, lyrics_prefer_synced "
-                        + "FROM user_setting WHERE user_id = ?",
+        return jdbcTemplate.query("SELECT user_id, lyrics_language, lyrics_prefer_synced, "
+                        + "translation_provider, translation_language FROM user_setting WHERE user_id = ?",
                 (rs, rowNum) -> new UserSettingRecord(
                         rs.getString("user_id"),
                         rs.getString("lyrics_language"),
-                        rs.getBoolean("lyrics_prefer_synced")),
+                        rs.getBoolean("lyrics_prefer_synced"),
+                        rs.getString("translation_provider"),
+                        rs.getString("translation_language")),
                 userId).stream().findFirst();
     }
 
     @Override
-    public void upsertUserSetting(String userId, String lyricsLanguage, boolean lyricsPreferSynced) {
-        jdbcTemplate.update("INSERT INTO user_setting (user_id, lyrics_language, lyrics_prefer_synced) "
-                        + "VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE "
-                        + "lyrics_language = ?, lyrics_prefer_synced = ?",
-                userId, lyricsLanguage, lyricsPreferSynced ? 1 : 0,
-                lyricsLanguage, lyricsPreferSynced ? 1 : 0);
+    public void upsertUserSetting(String userId, String lyricsLanguage, boolean lyricsPreferSynced,
+                                  String translationProvider, String translationLanguage) {
+        jdbcTemplate.update("INSERT INTO user_setting (user_id, lyrics_language, lyrics_prefer_synced, "
+                        + "translation_provider, translation_language) VALUES (?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE lyrics_language = ?, lyrics_prefer_synced = ?, "
+                        + "translation_provider = ?, translation_language = ?",
+                userId, lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage,
+                lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage);
     }
 
     @Override

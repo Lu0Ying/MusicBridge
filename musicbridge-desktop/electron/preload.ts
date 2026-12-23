@@ -47,9 +47,15 @@ const api = {
     ipcRenderer.invoke('playlist:item-remove', playlistId, recordingId),
   getLyrics: (recordingId: string, language?: string | null, preferSynced?: boolean | null) =>
     ipcRenderer.invoke('lyrics:get', recordingId, language ?? null, preferSynced ?? null),
+  getLyricsVariants: (recordingId: string, targetLanguage?: string | null) =>
+    ipcRenderer.invoke('lyrics:variants', recordingId, targetLanguage ?? null),
+  translateLyrics: (recordingId: string, targetLanguage?: string | null) =>
+    ipcRenderer.invoke('lyrics:translate', recordingId, targetLanguage ?? null),
+  transliterateLyrics: (recordingId: string) =>
+    ipcRenderer.invoke('lyrics:transliterate', recordingId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  updateSettings: (lyrics: unknown, providers: unknown) =>
-    ipcRenderer.invoke('settings:update', lyrics, providers),
+  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown) =>
+    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null),
   // 系统音频采集：状态、授权与启停都在主进程执行，渲染进程只读投影后的状态
   getCaptureStatus: () => ipcRenderer.invoke('capture:status'),
   getCaptureConsent: () => ipcRenderer.invoke('capture:consent'),

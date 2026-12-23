@@ -167,6 +167,19 @@ class ProviderConfigurationBindingTest {
         });
     }
 
+    @Test
+    void m5TranslationAndTransliterationProvidersDefaultConfig() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+            assertTrue(properties.settingFor("argos").isEnabled(), "Argos 为默认离线翻译主路径");
+            assertFalse(properties.settingFor("deepl").isEnabled(), "DeepL 默认关闭");
+            assertEquals("https://api-free.deepl.com", properties.settingFor("deepl").getBaseUrl());
+            assertFalse(properties.settingFor("deepl").getApiKey() != null
+                    && !properties.settingFor("deepl").getApiKey().isBlank(), "DeepL 默认无 Key");
+            assertTrue(properties.settingFor("icu4j").isEnabled(), "本地音译 Provider 默认启用");
+        });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

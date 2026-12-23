@@ -7,6 +7,7 @@ import com.musicbridge.provider.ProviderCapability;
 import com.musicbridge.provider.admin.ProviderAdminService;
 import com.musicbridge.provider.admin.ProviderStatusDTO;
 import com.musicbridge.provider.circuit.CircuitState;
+import com.musicbridge.provider.manager.ProviderRuntimeState;
 import com.musicbridge.provider.registry.ProviderRegistry;
 import com.musicbridge.web.InvalidRequestException;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +53,7 @@ class SettingsServiceTest {
                 "audd", ProviderCapability.RECOGNITION, false, 100, false, List.of("api-key"),
                 CircuitState.CLOSED, false, null, null, null)));
         service = new SettingsService(repository, adminService, registry, providerProperties,
-                new ObjectMapper(), environment);
+                new ObjectMapper(), environment, new ProviderRuntimeState());
     }
 
     @Test
@@ -75,7 +76,7 @@ class SettingsServiceTest {
         service.update("user-1", new SettingsService.SettingsUpdateRequest(
                 new SettingsService.LyricsUpdate("zh-TW", false), null));
 
-        verify(repository).upsertUserSetting("user-1", "zh-TW", false);
+        verify(repository).upsertUserSetting("user-1", "zh-TW", false, "argos", "zh-CN");
         verify(repository, never()).upsertAppSetting(anyString(), anyString());
     }
 
@@ -101,7 +102,8 @@ class SettingsServiceTest {
         assertThrows(InvalidRequestException.class, () -> service.update("user-1",
                 new SettingsService.SettingsUpdateRequest(null,
                         List.of(new SettingsService.ProviderUpdate("audd", true, 0)))));
-        verify(repository, never()).upsertUserSetting(anyString(), anyString(), anyBoolean());
+        verify(repository, never()).upsertUserSetting(anyString(), anyString(), anyBoolean(),
+                anyString(), anyString());
     }
 
     @Test
@@ -124,5 +126,58 @@ class SettingsServiceTest {
 
         assertTrue(providerProperties.settingFor("audd").isEnabled());
         assertEquals(80, providerProperties.settingFor("audd").getPriority());
+    }
+
+    @Test
+    void updateTranslationPersistsProviderAndTargetLanguage() {
+        when(repository.findUserSetting("user-1"))
+                .thenReturn(Optional.of(new UserSettingRecord("user-1", "zh-CN", true, "argos", "en")),
+                        Optional.of(new UserSettingRecord("user-1", "zh-CN", true, "deepl", "ja-JP")));
+
+        SettingsService.SettingsView view = service.update("user-1", new SettingsService.SettingsUpdateRequest(
+                null, null, new SettingsService.TranslationUpdate("deepl", "ja-JP", null)));
+
+        verify(repository).upsertUserSetting("user-1", "zh-CN", true, "deepl", "ja-JP");
+        assertEquals("deepl", view.translation().provider());
+        assertEquals("ja-JP", view.translation().targetLanguage());
+        assertFalse(view.translation().deeplKeyConfigured());
+    }
+
+    @Test
+    void deeplKeyIsWriteOnlyAndAppliedToProviderProperties() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.empty());
+
+        SettingsService.SettingsView view = service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null,
+                        new SettingsService.TranslationUpdate("deepl", "zh-CN", "test-secret-key")));
+
+        verify(repository).upsertAppSetting(org.mockito.ArgumentMatchers.eq(SettingsService.DEEPL_API_KEY_APP_SETTING),
+                anyString());
+        assertEquals("test-secret-key", providerProperties.settingFor("deepl").getApiKey());
+        assertTrue(view.translation().deeplKeyConfigured());
+        assertFalse(view.toString().contains("test-secret-key"));
+    }
+
+    @Test
+    void rejectsInvalidTranslationSettings() {
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null,
+                        new SettingsService.TranslationUpdate("mock-translation", "en", null))));
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null,
+                        new SettingsService.TranslationUpdate("argos", " ", null))));
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null,
+                        new SettingsService.TranslationUpdate("deepl", "en", "bad\nkey"))));
+    }
+
+    @Test
+    void storedDeeplKeyIsRestoredOnBootstrap() {
+        when(repository.findAppSetting(SettingsService.DEEPL_API_KEY_APP_SETTING))
+                .thenReturn(Optional.of("\"stored-deepl-key\""));
+
+        service.applyStoredProviderOverrides();
+
+        assertEquals("stored-deepl-key", providerProperties.settingFor("deepl").getApiKey());
     }
 }

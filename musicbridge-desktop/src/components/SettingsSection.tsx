@@ -8,11 +8,15 @@ export interface SettingsSectionProps {
   state: RuntimeStatus['state'];
 }
 
-/** 设置：歌词偏好 + Provider 非密钥配置（enabled/priority），密钥只在后端环境变量中配置 */
+/** 设置：歌词偏好、翻译 Provider/目标语言、DeepL 配置与 Provider 非密钥配置 */
 export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const { authenticated, backendReady, state } = props;
   const [language, setLanguage] = useState('zh-CN');
   const [preferSynced, setPreferSynced] = useState(true);
+  const [translationProvider, setTranslationProvider] = useState('argos');
+  const [translationTarget, setTranslationTarget] = useState('zh-CN');
+  const [deeplKeyConfigured, setDeeplKeyConfigured] = useState(false);
+  const [deeplApiKey, setDeeplApiKey] = useState('');
   const [providers, setProviders] = useState<ProviderConfigView[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -36,6 +40,9 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       }
       setLanguage(outcome.settings.lyrics.language);
       setPreferSynced(outcome.settings.lyrics.preferSynced);
+      setTranslationProvider(outcome.settings.translation.provider);
+      setTranslationTarget(outcome.settings.translation.targetLanguage);
+      setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
       setProviders(outcome.settings.providers);
       setLoaded(true);
     } catch (err) {
@@ -59,13 +66,25 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
     setError('');
     setNotice('');
     try {
+      const translationUpdate: {
+        provider: string;
+        targetLanguage: string;
+        deeplApiKey?: string;
+      } = {
+        provider: translationProvider,
+        targetLanguage: translationTarget.trim()
+      };
+      if (deeplApiKey.trim()) {
+        translationUpdate.deeplApiKey = deeplApiKey.trim();
+      }
       const outcome = await window.musicbridge.updateSettings(
         { language: language.trim(), preferSynced },
         providers.map((provider) => ({
           providerId: provider.providerId,
           enabled: provider.enabled,
           priority: provider.priority
-        }))
+        })),
+        translationUpdate
       );
       if (!outcome.ok || !outcome.settings) {
         setError(`设置保存失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
@@ -73,6 +92,10 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       }
       setLanguage(outcome.settings.lyrics.language);
       setPreferSynced(outcome.settings.lyrics.preferSynced);
+      setTranslationProvider(outcome.settings.translation.provider);
+      setTranslationTarget(outcome.settings.translation.targetLanguage);
+      setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
+      setDeeplApiKey('');
       setProviders(outcome.settings.providers);
       setNotice('设置已保存，重启后仍会保留。');
     } catch (err) {
@@ -88,12 +111,15 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
     ));
   }
 
+  const deeplProvider = providers.find((provider) => provider.providerId === 'deepl');
+
   return (
     <section>
       <h2>设置</h2>
       <p className="hint">
-        歌词偏好保存在后端并按用户隔离；Provider 配置复用现有 Provider 体系，只允许调整启用开关与优先级，
-        API 密钥仅由后端环境变量配置，桌面端不读取也不显示。
+        歌词偏好与翻译设置保存在后端并按用户隔离；Provider 配置复用现有 Provider 体系。
+        Argos 为默认离线翻译，DeepL 默认关闭，必须由用户主动启用并配置 API Key 后才会发起在线请求。
+        API Key 仅提交给后端内存/本地数据库保存，接口不会回传，也不会写入日志。
       </p>
       {!authenticated ? <p className="skipped">未登录：请先登录。</p> : null}
       {!backendReady ? <p className="failure">后端未连接（{STATE_LABEL[state]}）：设置加载与保存已停用。</p> : null}
@@ -119,6 +145,56 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
           onChange={(event) => setPreferSynced(event.target.checked)}
         />
         优先使用逐行同步歌词（preferSynced）
+      </label>
+
+      <h3>翻译设置</h3>
+      <div className="field">
+        <label htmlFor="settings-translation-provider">翻译 Provider</label>
+        <select
+          id="settings-translation-provider"
+          value={translationProvider}
+          disabled={!ready || loading || saving}
+          onChange={(event) => setTranslationProvider(event.target.value)}
+        >
+          <option value="argos">Argos（本地离线，默认）</option>
+          <option value="deepl">DeepL（在线，需主动启用并配置 Key）</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="settings-translation-language">目标翻译语言</label>
+        <input
+          id="settings-translation-language"
+          value={translationTarget}
+          maxLength={16}
+          placeholder="例如 zh-CN / zh-TW / en / ja"
+          disabled={!ready || loading || saving}
+          onChange={(event) => setTranslationTarget(event.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="settings-deepl-key">DeepL API Key（可选，仅后端保存）</label>
+        <input
+          id="settings-deepl-key"
+          type="password"
+          autoComplete="off"
+          value={deeplApiKey}
+          maxLength={256}
+          placeholder={deeplKeyConfigured ? '已配置（留空保持不变）' : '未配置，输入后保存到后端'}
+          disabled={!ready || loading || saving}
+          onChange={(event) => setDeeplApiKey(event.target.value)}
+        />
+        <p className="hint">
+          {deeplKeyConfigured ? '后端已配置 DeepL Key（不会回显）。' : '尚未配置 DeepL Key。'}
+        </p>
+      </div>
+      <label className="ack">
+        <input
+          type="checkbox"
+          checked={deeplProvider?.enabled ?? false}
+          disabled={!ready || saving || !deeplProvider}
+          onChange={(event) => updateProvider('deepl', { enabled: event.target.checked })}
+        />
+        启用 DeepL 在线翻译（默认关闭；需同时配置 API Key 并选择 DeepL 作为翻译 Provider）
       </label>
 
       <h3>Provider 配置</h3>
@@ -161,7 +237,7 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                 </label>
               </div>
               {provider.missingConfigItems.length > 0 ? (
-                <p className="hint">缺少配置项：{provider.missingConfigItems.join('、')}（请在本地环境变量中配置）</p>
+                <p className="hint">缺少配置项：{provider.missingConfigItems.join('、')}（请在设置或本地环境变量中配置）</p>
               ) : null}
               {provider.runtimeDisableReason ? (
                 <p className="hint">运行时停用原因：{provider.runtimeDisableReason}</p>
@@ -175,7 +251,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
         <button type="button" disabled={!ready || loading || saving} onClick={() => void load()}>
           {loading ? '加载中…' : '重新加载设置'}
         </button>
-        <button type="button" disabled={!ready || loading || saving || !language.trim()} onClick={() => void save()}>
+        <button
+          type="button"
+          disabled={!ready || loading || saving || !language.trim() || !translationTarget.trim()}
+          onClick={() => void save()}
+        >
           {saving ? '保存中…' : '保存设置'}
         </button>
       </div>

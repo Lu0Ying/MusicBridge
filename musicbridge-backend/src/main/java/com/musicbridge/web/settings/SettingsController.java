@@ -34,7 +34,7 @@ public class SettingsController {
     }
 
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "保存歌词偏好与 Provider 配置（仅 enabled/priority，不接收密钥）")
+    @Operation(summary = "保存歌词/翻译偏好与 Provider 配置（DeepL Key 只写入不返回）")
     public SettingsService.SettingsView update(
             @RequestAttribute(AuthContext.REQUEST_ATTRIBUTE) AuthContext authContext,
             @RequestBody SettingsService.SettingsUpdateRequest request) {

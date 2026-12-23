@@ -386,8 +386,21 @@ export interface ProviderConfigView {
   runtimeDisableReason: string | null;
 }
 
+export interface TranslationSettingsView {
+  provider: string;
+  targetLanguage: string;
+  deeplKeyConfigured: boolean;
+}
+
+export interface TranslationSettingsUpdate {
+  provider?: string;
+  targetLanguage?: string;
+  deeplApiKey?: string;
+}
+
 export interface SettingsView {
   lyrics: LyricsPreference;
+  translation: TranslationSettingsView;
   providers: ProviderConfigView[];
 }
 
@@ -427,6 +440,45 @@ export interface LyricsView {
 
 export interface LyricsOutcome extends SimpleOutcome {
   lyrics: LyricsView | null;
+}
+
+export interface VariantLyricLine {
+  lineNo: number;
+  startMs: number | null;
+  endMs: number | null;
+  text: string;
+}
+
+export interface LyricsVariantView {
+  available: boolean;
+  recordingId: string;
+  kind: string;
+  language: string | null;
+  provider: string | null;
+  scheme: string | null;
+  sourceLyricsId: string | null;
+  plainText: string | null;
+  synced: boolean;
+  lines: VariantLyricLine[];
+  partial: boolean;
+  failedLineNos: number[];
+  reason: string | null;
+  detail: string | null;
+  retryAfterSeconds: number | null;
+  cached: boolean;
+}
+
+export interface LyricsVariantOutcome extends SimpleOutcome {
+  variant: LyricsVariantView | null;
+}
+
+export interface LyricsVariantsView {
+  translation: LyricsVariantView | null;
+  transliteration: LyricsVariantView | null;
+}
+
+export interface LyricsVariantsOutcome extends SimpleOutcome {
+  variants: LyricsVariantsView | null;
 }
 
 /** DONE 只表示片段已上传并提交识曲，识别结论以 SUCCEEDED / NO_MATCH / FAILED（或 TIMEOUT）为准 */
@@ -660,13 +712,23 @@ export interface MusicBridgeApi {
   getSettings: () => Promise<SettingsOutcome>;
   updateSettings: (
     lyrics: LyricsPreference,
-    providers: ProviderConfigUpdate[]
+    providers: ProviderConfigUpdate[],
+    translation?: TranslationSettingsUpdate
   ) => Promise<SettingsOutcome>;
   getLyrics: (
     recordingId: string,
     language?: string | null,
     preferSynced?: boolean | null
   ) => Promise<LyricsOutcome>;
+  getLyricsVariants: (
+    recordingId: string,
+    targetLanguage?: string | null
+  ) => Promise<LyricsVariantsOutcome>;
+  translateLyrics: (
+    recordingId: string,
+    targetLanguage?: string | null
+  ) => Promise<LyricsVariantOutcome>;
+  transliterateLyrics: (recordingId: string) => Promise<LyricsVariantOutcome>;
   getCaptureStatus: () => Promise<CaptureStatus>;
   getCaptureConsent: () => Promise<CaptureConsentState>;
   grantCaptureConsent: () => Promise<CaptureConsentState>;

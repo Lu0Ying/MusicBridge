@@ -29,13 +29,18 @@ public class LyricsConsistencyService {
 
     public String createLyrics(String recordingId, String kind, String language, String providerId,
                                String plainText, List<LyricLineInput> lines) {
+        return createLyrics(recordingId, null, kind, language, providerId, plainText, lines);
+    }
+
+    public String createLyrics(String recordingId, String sourceLyricsId, String kind, String language,
+                               String providerId, String plainText, List<LyricLineInput> lines) {
         List<LyricLineInput> actualLines = lines == null ? List.of() : lines;
         return transactionTemplate.execute(status -> {
             String lyricsId = UUID.randomUUID().toString();
             jdbcTemplate.update(
-                    "INSERT INTO lyrics (id, recording_id, kind, language, provider_id, plain_text) "
-                            + "VALUES (?, ?, ?, ?, ?, ?)",
-                    lyricsId, recordingId, kind, language, providerId, plainText);
+                    "INSERT INTO lyrics (id, recording_id, source_lyrics_id, kind, language, provider_id, plain_text) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    lyricsId, recordingId, sourceLyricsId, kind, language, providerId, plainText);
             for (LyricLineInput line : actualLines) {
                 insertLine(lyricsId, line);
             }

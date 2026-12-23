@@ -544,6 +544,70 @@ function parsePlaylistItem(value: unknown): PlaylistSongItem | null {
   };
 }
 
+function parseVariantLines(value: unknown): VariantLyricLine[] | null {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const lines: VariantLyricLine[] = [];
+  for (const raw of value) {
+    const line = asRecord(raw);
+    if (!line || typeof line.text !== 'string' || typeof line.lineNo !== 'number') {
+      return null;
+    }
+    const start = line.startMs;
+    const end = line.endMs;
+    if (start !== null && start !== undefined && typeof start !== 'number') {
+      return null;
+    }
+    if (end !== null && end !== undefined && typeof end !== 'number') {
+      return null;
+    }
+    lines.push({
+      lineNo: line.lineNo,
+      startMs: typeof start === 'number' ? start : null,
+      endMs: typeof end === 'number' ? end : null,
+      text: line.text
+    });
+  }
+  return lines;
+}
+
+function parseLyricsVariant(value: unknown): LyricsVariantView | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const recordingId = str(record.recordingId);
+  const kind = str(record.kind);
+  if (!recordingId || !kind || typeof record.available !== 'boolean') {
+    return null;
+  }
+  const lines = parseVariantLines(record.lines);
+  if (!lines) {
+    return null;
+  }
+  return {
+    available: record.available,
+    recordingId,
+    kind,
+    language: optStr(record.language),
+    provider: optStr(record.provider),
+    scheme: optStr(record.scheme),
+    sourceLyricsId: optStr(record.sourceLyricsId),
+    plainText: optStr(record.plainText),
+    synced: bool(record.synced),
+    lines,
+    partial: bool(record.partial),
+    failedLineNos: Array.isArray(record.failedLineNos)
+      ? record.failedLineNos.filter((item): item is number => typeof item === 'number')
+      : [],
+    reason: optStr(record.reason),
+    detail: optStr(record.detail),
+    retryAfterSeconds: optNum(record.retryAfterSeconds),
+    cached: bool(record.cached)
+  };
+}
+
 function parseSettings(value: unknown): SettingsView | null {
   const record = asRecord(value);
   const lyrics = asRecord(record?.lyrics);
@@ -573,8 +637,15 @@ function parseSettings(value: unknown): SettingsView | null {
       runtimeDisableReason: optStr(provider.runtimeDisableReason)
     });
   }
+  const rawTranslation = asRecord(record.translation);
+  const translation: TranslationSettingsView = {
+    provider: str(rawTranslation?.provider, 'argos') || 'argos',
+    targetLanguage: str(rawTranslation?.targetLanguage, 'zh-CN') || 'zh-CN',
+    deeplKeyConfigured: bool(rawTranslation?.deeplKeyConfigured)
+  };
   return {
     lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
+    translation,
     providers
   };
 }
@@ -725,8 +796,21 @@ export interface ProviderConfigView {
   runtimeDisableReason: string | null;
 }
 
+export interface TranslationSettingsView {
+  provider: string;
+  targetLanguage: string;
+  deeplKeyConfigured: boolean;
+}
+
+export interface TranslationSettingsUpdate {
+  provider?: string;
+  targetLanguage?: string;
+  deeplApiKey?: string;
+}
+
 export interface SettingsView {
   lyrics: LyricsPreference;
+  translation: TranslationSettingsView;
   providers: ProviderConfigView[];
 }
 
@@ -764,6 +848,45 @@ export interface LyricsView {
 
 export interface LyricsOutcome extends SimpleOutcome {
   lyrics: LyricsView | null;
+}
+
+export interface VariantLyricLine {
+  lineNo: number;
+  startMs: number | null;
+  endMs: number | null;
+  text: string;
+}
+
+export interface LyricsVariantView {
+  available: boolean;
+  recordingId: string;
+  kind: string;
+  language: string | null;
+  provider: string | null;
+  scheme: string | null;
+  sourceLyricsId: string | null;
+  plainText: string | null;
+  synced: boolean;
+  lines: VariantLyricLine[];
+  partial: boolean;
+  failedLineNos: number[];
+  reason: string | null;
+  detail: string | null;
+  retryAfterSeconds: number | null;
+  cached: boolean;
+}
+
+export interface LyricsVariantOutcome extends SimpleOutcome {
+  variant: LyricsVariantView | null;
+}
+
+export interface LyricsVariantsView {
+  translation: LyricsVariantView | null;
+  transliteration: LyricsVariantView | null;
+}
+
+export interface LyricsVariantsOutcome extends SimpleOutcome {
+  variants: LyricsVariantsView | null;
 }
 
 /**
@@ -1348,8 +1471,13 @@ export class RecognitionClient {
   }
 
   async updateSettings(lyrics: LyricsPreference,
-                       providers: ProviderConfigUpdate[]): Promise<SettingsOutcome> {
-    const result = await this.requestJson('PUT', '/api/v1/settings', { lyrics, providers });
+                       providers: ProviderConfigUpdate[],
+                       translation?: TranslationSettingsUpdate): Promise<SettingsOutcome> {
+    const payload: Record<string, unknown> = { lyrics, providers };
+    if (translation) {
+      payload.translation = translation;
+    }
+    const result = await this.requestJson('PUT', '/api/v1/settings', payload);
     return this.settingsOutcome(result);
   }
 
@@ -1380,6 +1508,71 @@ export class RecognitionClient {
     return {
       ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
       lyrics, error: null, unauthorized: false
+    };
+  }
+
+  async getLyricsVariants(recordingId: string, targetLanguage?: string | null): Promise<LyricsVariantsOutcome> {
+    if (!UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null, 0), variants: null };
+    }
+    const query = targetLanguage && targetLanguage.trim()
+      ? `?targetLanguage=${encodeURIComponent(targetLanguage.trim())}` : '';
+    const result = await this.requestJson('GET',
+      `/api/v1/recordings/${recordingId}/lyrics/variants${query}`);
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), variants: null };
+    }
+    const translation = result.body?.translation == null
+      ? null : parseLyricsVariant(result.body.translation);
+    const transliteration = result.body?.transliteration == null
+      ? null : parseLyricsVariant(result.body.transliteration);
+    if ((result.body?.translation != null && !translation)
+        || (result.body?.transliteration != null && !transliteration)) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词变体响应格式非法' },
+        result.statusCode, result.durationMs), variants: null };
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      variants: { translation, transliteration }, error: null, unauthorized: false
+    };
+  }
+
+  async translateLyrics(recordingId: string, targetLanguage?: string | null): Promise<LyricsVariantOutcome> {
+    if (!UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null, 0), variant: null };
+    }
+    const result = await this.requestJson('POST',
+      `/api/v1/recordings/${recordingId}/lyrics/translate`,
+      targetLanguage ? { targetLanguage } : {});
+    return this.variantOutcome(result);
+  }
+
+  async transliterateLyrics(recordingId: string): Promise<LyricsVariantOutcome> {
+    if (!UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null, 0), variant: null };
+    }
+    const result = await this.requestJson('POST',
+      `/api/v1/recordings/${recordingId}/lyrics/transliterate`, {});
+    return this.variantOutcome(result);
+  }
+
+  private variantOutcome(result: JsonRequestResult): LyricsVariantOutcome {
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), variant: null };
+    }
+    const variant = parseLyricsVariant(result.body);
+    if (!variant) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词变体响应格式非法' },
+        result.statusCode, result.durationMs), variant: null };
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      variant, error: null, unauthorized: false
     };
   }
 

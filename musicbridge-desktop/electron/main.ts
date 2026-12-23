@@ -351,8 +351,34 @@ function registerIpc(
     return recognitionRef.getLyrics(recordingId, typeof language === 'string' ? language : null,
       typeof preferSynced === 'boolean' ? preferSynced : null);
   });
+  ipcMain.handle('lyrics:variants', (_event, recordingId: unknown, targetLanguage: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    if (targetLanguage !== undefined && targetLanguage !== null && typeof targetLanguage !== 'string') {
+      throw new Error('targetLanguage 必须是字符串');
+    }
+    return recognitionRef.getLyricsVariants(recordingId,
+      typeof targetLanguage === 'string' ? targetLanguage : null);
+  });
+  ipcMain.handle('lyrics:translate', (_event, recordingId: unknown, targetLanguage: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    if (targetLanguage !== undefined && targetLanguage !== null && typeof targetLanguage !== 'string') {
+      throw new Error('targetLanguage 必须是字符串');
+    }
+    return recognitionRef.translateLyrics(recordingId,
+      typeof targetLanguage === 'string' ? targetLanguage : null);
+  });
+  ipcMain.handle('lyrics:transliterate', (_event, recordingId: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return recognitionRef.transliterateLyrics(recordingId);
+  });
   ipcMain.handle('settings:get', () => recognitionRef.getSettings());
-  ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown) => {
+  ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown, translation: unknown) => {
     const lyricsRecord = typeof lyrics === 'object' && lyrics !== null
       ? lyrics as Record<string, unknown> : null;
     if (!lyricsRecord || typeof lyricsRecord.language !== 'string'
@@ -370,9 +396,36 @@ function registerIpc(
       }
       return { providerId: record.providerId, enabled: record.enabled, priority: record.priority };
     });
+    let translationUpdate: { provider?: string; targetLanguage?: string; deeplApiKey?: string } | undefined;
+    if (translation !== undefined && translation !== null) {
+      const record = typeof translation === 'object' ? translation as Record<string, unknown> : null;
+      if (!record) {
+        throw new Error('translation 必须是对象');
+      }
+      translationUpdate = {};
+      if (record.provider !== undefined) {
+        if (typeof record.provider !== 'string') {
+          throw new Error('translation.provider 必须是字符串');
+        }
+        translationUpdate.provider = record.provider;
+      }
+      if (record.targetLanguage !== undefined) {
+        if (typeof record.targetLanguage !== 'string') {
+          throw new Error('translation.targetLanguage 必须是字符串');
+        }
+        translationUpdate.targetLanguage = record.targetLanguage;
+      }
+      if (record.deeplApiKey !== undefined) {
+        if (typeof record.deeplApiKey !== 'string') {
+          throw new Error('translation.deeplApiKey 必须是字符串');
+        }
+        translationUpdate.deeplApiKey = record.deeplApiKey;
+      }
+    }
     return recognitionRef.updateSettings(
       { language: lyricsRecord.language, preferSynced: lyricsRecord.preferSynced },
-      updates
+      updates,
+      translationUpdate
     );
   });
 

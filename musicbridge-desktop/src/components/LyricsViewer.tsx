@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LyricsView } from '../types';
+import type { LyricsVariantView, LyricsView } from '../types';
 import { findActiveLyricIndex, lyricsTimelineEndMs } from '../../electron/lyrics-timeline';
+import {
+  alignLyricRows,
+  lyricUnavailableMessage,
+  lyricVariantSummary
+} from '../../electron/lyrics-layout';
 
 export interface LyricsViewerProps {
   recordingId: string;
@@ -16,22 +21,7 @@ function formatMs(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-function unavailableText(reason: string | null, detail: string | null, retryAfterSeconds: number | null): string {
-  switch (reason) {
-    case 'NO_LYRICS':
-      return '未找到匹配歌词。';
-    case 'UPSTREAM_LIMITED':
-      return `歌词来源限流，请稍后重试${retryAfterSeconds ? `（约 ${retryAfterSeconds} 秒）` : ''}。`;
-    case 'PROVIDER_UNAVAILABLE':
-      return '歌词来源暂不可用，请稍后重试。';
-    case 'MOCK_RESULT_NOT_USABLE':
-      return '示例歌词不可用，不作为正式结果展示。';
-    default:
-      return detail || '暂无可显示的歌词。';
-  }
-}
-
-/** 歌词查看弹层：普通歌词直接展示，时间轴歌词用最小时间轴进度控制同步高亮 */
+/** 歌词查看弹层：原文/翻译/音译逐行对照 + 时间轴同步高亮（复用 M4 时间轴控制） */
 export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   const { recordingId, title, durationMs, onClose } = props;
   const [lyrics, setLyrics] = useState<LyricsView | null>(null);
@@ -40,6 +30,15 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   const [retryKey, setRetryKey] = useState(0);
   const [positionMs, setPositionMs] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [translation, setTranslation] = useState<LyricsVariantView | null>(null);
+  const [transliteration, setTransliteration] = useState<LyricsVariantView | null>(null);
+  const [translationLoading, setTranslationLoading] = useState(false);
+  const [transliterationLoading, setTransliterationLoading] = useState(false);
+  const [translationError, setTranslationError] = useState('');
+  const [transliterationError, setTransliterationError] = useState('');
+  const [showOriginal, setShowOriginal] = useState(true);
+  const [showTranslation, setShowTranslation] = useState(true);
+  const [showTransliteration, setShowTransliteration] = useState(true);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -47,6 +46,13 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     setLoading(true);
     setError('');
     setLyrics(null);
+    setTranslation(null);
+    setTransliteration(null);
+    setTranslationError('');
+    setTransliterationError('');
+    setShowOriginal(true);
+    setShowTranslation(true);
+    setShowTransliteration(true);
     void (async () => {
       try {
         const outcome = await window.musicbridge.getLyrics(recordingId);
@@ -60,6 +66,18 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
           return;
         }
         setLyrics(outcome.lyrics);
+        if (outcome.lyrics.available) {
+          // 只读取已保存变体，不自动触发翻译/音译 Provider 调用
+          try {
+            const variantsOutcome = await window.musicbridge.getLyricsVariants(recordingId);
+            if (!cancelled && variantsOutcome.ok && variantsOutcome.variants) {
+              setTranslation(variantsOutcome.variants.translation);
+              setTransliteration(variantsOutcome.variants.transliteration);
+            }
+          } catch {
+            // 读取已缓存变体失败不影响原文歌词展示
+          }
+        }
       } catch (err) {
         if (!cancelled) {
           setError(`歌词加载异常：${err instanceof Error ? err.message : String(err)}`);
@@ -75,9 +93,23 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     };
   }, [recordingId, retryKey]);
 
-  const lines = lyrics?.available ? lyrics.lines : [];
-  const endMs = lyricsTimelineEndMs(lines, durationMs);
-  const activeIndex = findActiveLyricIndex(lines, positionMs);
+  const originalLines = lyrics?.available ? lyrics.lines : [];
+  const synced = originalLines.length > 0;
+  const endMs = lyricsTimelineEndMs(originalLines, durationMs);
+  const activeIndex = findActiveLyricIndex(originalLines, positionMs);
+  const rows = lyrics?.available
+    ? alignLyricRows(
+        originalLines.map((line) => ({
+          lineNo: line.lineNo,
+          startMs: line.startMs,
+          endMs: line.endMs,
+          text: line.text
+        })),
+        lyrics.plainText,
+        translation?.available ? translation.lines : null,
+        transliteration?.available ? transliteration.lines : null
+      )
+    : [];
 
   useEffect(() => {
     setPositionMs(0);
@@ -85,7 +117,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   }, [lyrics?.lyricsId, lyrics?.recordingId]);
 
   useEffect(() => {
-    if (!playing || lines.length === 0 || endMs <= 0) {
+    if (!playing || !synced || endMs <= 0) {
       return;
     }
     let last = Date.now();
@@ -96,7 +128,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
       setPositionMs((prev) => Math.min(endMs, prev + delta));
     }, 200);
     return () => clearInterval(timer);
-  }, [playing, lines.length, endMs]);
+  }, [playing, synced, endMs]);
 
   useEffect(() => {
     if (playing && endMs > 0 && positionMs >= endMs) {
@@ -107,6 +139,56 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   useEffect(() => {
     activeLineRef.current?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
+
+  async function handleTranslate(): Promise<void> {
+    if (translationLoading) {
+      return;
+    }
+    setTranslationLoading(true);
+    setTranslationError('');
+    try {
+      const outcome = await window.musicbridge.translateLyrics(recordingId);
+      if (!outcome.ok || !outcome.variant) {
+        setTranslationError(
+          `翻译请求失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+        );
+        return;
+      }
+      setTranslation(outcome.variant);
+      if (outcome.variant.available) {
+        setShowTranslation(true);
+      }
+    } catch (err) {
+      setTranslationError(`翻译请求异常：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTranslationLoading(false);
+    }
+  }
+
+  async function handleTransliterate(): Promise<void> {
+    if (transliterationLoading) {
+      return;
+    }
+    setTransliterationLoading(true);
+    setTransliterationError('');
+    try {
+      const outcome = await window.musicbridge.transliterateLyrics(recordingId);
+      if (!outcome.ok || !outcome.variant) {
+        setTransliterationError(
+          `音译请求失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+        );
+        return;
+      }
+      setTransliteration(outcome.variant);
+      if (outcome.variant.available) {
+        setShowTransliteration(true);
+      }
+    } catch (err) {
+      setTransliterationError(`音译请求异常：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTransliterationLoading(false);
+    }
+  }
 
   return (
     <div className="detail-overlay" role="presentation" onClick={onClose}>
@@ -137,7 +219,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
         {!loading && !error && lyrics && !lyrics.available ? (
           <div>
             <p className="skipped">
-              {unavailableText(lyrics.reason, lyrics.detail, lyrics.retryAfterSeconds)}
+              {lyricUnavailableMessage(lyrics.reason, lyrics.detail, lyrics.retryAfterSeconds)}
             </p>
             {lyrics.reason !== 'NO_LYRICS' ? (
               <button type="button" onClick={() => setRetryKey((value) => value + 1)}>
@@ -150,10 +232,69 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
         {!loading && !error && lyrics?.available ? (
           <>
             <p className="hint">
-              来源：{lyrics.source ?? '未知'} · {lyrics.lines.length > 0 ? '时间轴歌词' : '普通歌词'}
+              原文来源：{lyrics.source ?? '未知'} · {synced ? '时间轴歌词' : '普通歌词'}
               {lyrics.language ? ` · 语言 ${lyrics.language}` : ''}
             </p>
-            {lyrics.lines.length > 0 ? (
+
+            <div className="actions lyrics-variant-actions">
+              <button type="button" disabled={translationLoading} onClick={() => void handleTranslate()}>
+                {translationLoading ? '翻译中…' : translation?.available ? '重新读取翻译' : '翻译'}
+              </button>
+              <button
+                type="button"
+                disabled={transliterationLoading}
+                onClick={() => void handleTransliterate()}
+              >
+                {transliterationLoading ? '音译中…' : transliteration?.available ? '重新读取音译' : '音译'}
+              </button>
+              <label className="ack">
+                <input
+                  type="checkbox"
+                  checked={showOriginal}
+                  onChange={(event) => setShowOriginal(event.target.checked)}
+                />
+                原文
+              </label>
+              <label className="ack">
+                <input
+                  type="checkbox"
+                  checked={showTranslation}
+                  disabled={!translation?.available}
+                  onChange={(event) => setShowTranslation(event.target.checked)}
+                />
+                翻译
+              </label>
+              <label className="ack">
+                <input
+                  type="checkbox"
+                  checked={showTransliteration}
+                  disabled={!transliteration?.available}
+                  onChange={(event) => setShowTransliteration(event.target.checked)}
+                />
+                音译
+              </label>
+            </div>
+
+            {translationLoading ? <p className="skipped">正在请求翻译…</p> : null}
+            {translationError ? <p className="failure">{translationError}</p> : null}
+            {translation && !translation.available ? (
+              <p className="failure">
+                翻译不可用：{lyricUnavailableMessage(translation.reason, translation.detail, translation.retryAfterSeconds)}
+              </p>
+            ) : null}
+            {translation?.available ? <p className="hint">{lyricVariantSummary(translation)}</p> : null}
+
+            {transliterationLoading ? <p className="skipped">正在请求音译…</p> : null}
+            {transliterationError ? <p className="failure">{transliterationError}</p> : null}
+            {transliteration && !transliteration.available ? (
+              <p className="failure">
+                音译不可用：
+                {lyricUnavailableMessage(transliteration.reason, transliteration.detail, transliteration.retryAfterSeconds)}
+              </p>
+            ) : null}
+            {transliteration?.available ? <p className="hint">{lyricVariantSummary(transliteration)}</p> : null}
+
+            {synced ? (
               <>
                 <div className="lyrics-controls">
                   <button
@@ -181,22 +322,45 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
                   </span>
                 </div>
                 <p className="hint">
-                  当前无音频播放引擎：使用时间轴进度控制同步高亮（可拖动或点击歌词跳转）。
+                  当前无音频播放引擎：使用时间轴进度控制同步高亮（可拖动或点击歌词行跳转）。
                 </p>
-                <div className="lyrics-lines">
-                  {lyrics.lines.map((line, index) => (
-                    <div
-                      key={`${line.lineNo}-${line.startMs}-${index}`}
-                      ref={index === activeIndex ? activeLineRef : null}
-                      className={`lyric-line${index === activeIndex ? ' lyric-line-active' : ''}`}
-                      onClick={() => setPositionMs(line.startMs)}
-                    >
-                      <span className="lyric-time">{formatMs(line.startMs)}</span>
-                      <span className="lyric-text">{line.text}</span>
-                    </div>
-                  ))}
-                </div>
               </>
+            ) : null}
+
+            {rows.length > 0 ? (
+              <div className={`lyrics-lines${synced ? '' : ' lyrics-lines-plain'}`}>
+                {rows.map((row, index) => (
+                  <div
+                    key={`${row.lineNo}-${index}`}
+                    ref={synced && index === activeIndex ? activeLineRef : null}
+                    className={`lyric-row${synced && index === activeIndex ? ' lyric-line-active' : ''}`}
+                    onClick={() => {
+                      if (synced && row.startMs !== null) {
+                        setPositionMs(row.startMs);
+                      }
+                    }}
+                  >
+                    {showOriginal ? (
+                      <div className="lyric-original">
+                        {synced && row.startMs !== null ? (
+                          <span className="lyric-time">{formatMs(row.startMs)}</span>
+                        ) : null}
+                        <span className="lyric-text">{row.original}</span>
+                      </div>
+                    ) : null}
+                    {showTranslation && translation?.available ? (
+                      <div className="lyric-translation">
+                        {row.translation ?? (row.translationMissing ? '（此行未翻译）' : '')}
+                      </div>
+                    ) : null}
+                    {showTransliteration && transliteration?.available ? (
+                      <div className="lyric-transliteration">
+                        {row.transliteration ?? (row.transliterationMissing ? '（此行未音译）' : '')}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
             ) : lyrics.plainText ? (
               <pre className="lyrics-plain">{lyrics.plainText}</pre>
             ) : (

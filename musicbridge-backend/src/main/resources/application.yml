@@ -186,14 +186,27 @@ musicbridge:
         cost-per-unit: 0
         base-url: ${LRCLIB_BASE_URL:https://lrclib.net/api}
       argos:
-        enabled: false
+        # M5 翻译默认主路径：本地 Argos 侧车（离线、无需 Key）；可用 ARGOS_ENABLED 关闭
+        enabled: ${ARGOS_ENABLED:true}
         priority: 100
+        timeout-ms: 30000
         requests-per-second: 5
         burst-capacity: 5
         cost-per-unit: 0
         base-url: ${ARGOS_BASE_URL:}
-      pypinyin:
-        enabled: false
+      deepl:
+        # DeepL 为可选在线 Provider：默认关闭，必须由用户主动配置 Key 并启用
+        enabled: ${DEEPL_ENABLED:false}
+        priority: 200
+        timeout-ms: 15000
+        requests-per-second: 2
+        burst-capacity: 2
+        cost-per-unit: 0
+        api-key: ${DEEPL_API_KEY:}
+        base-url: ${DEEPL_BASE_URL:https://api-free.deepl.com}
+      icu4j:
+        # M5 本地音译：中文 ICU4J Han-Latin，日文 Kuromoji + ICU4J Katakana-Latin
+        enabled: true
         priority: 100
         requests-per-second: 10
         burst-capacity: 10

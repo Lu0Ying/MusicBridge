@@ -8,6 +8,7 @@ import com.musicbridge.library.LibraryEntry;
 import com.musicbridge.library.LibraryPage;
 import com.musicbridge.library.LibraryService;
 import com.musicbridge.provider.recognition.RecognitionInputType;
+import com.musicbridge.recognition.JdbcRecognitionHistoryRepository;
 import com.musicbridge.recognition.JdbcRecognitionRepository;
 import com.musicbridge.recognition.MusicEventWriter;
 import com.musicbridge.recognition.RecognitionApiException;
@@ -15,6 +16,7 @@ import com.musicbridge.recognition.RecognitionCandidateRecord;
 import com.musicbridge.recognition.RecognitionConfirmCommand;
 import com.musicbridge.recognition.RecognitionConfirmResult;
 import com.musicbridge.recognition.RecognitionConfirmService;
+import com.musicbridge.recognition.RecognitionHistoryService;
 import com.musicbridge.recognition.RecognitionTaskRecord;
 import com.musicbridge.recognition.RecognitionTaskStatus;
 import com.musicbridge.security.ResourceNotFoundException;
@@ -82,13 +84,16 @@ class LibraryConfirmMySqlTest {
         recognitionRepository = new JdbcRecognitionRepository(jdbcTemplate, objectMapper);
         JdbcCatalogRepository catalogRepository = new JdbcCatalogRepository(jdbcTemplate, objectMapper);
         MusicEventWriter eventWriter = new MusicEventWriter(jdbcTemplate, objectMapper, clock);
+        RecognitionHistoryService historyService = new RecognitionHistoryService(
+                new JdbcRecognitionHistoryRepository(jdbcTemplate, objectMapper), clock);
         confirmService = new RecognitionConfirmService(recognitionRepository, catalogRepository,
-                eventWriter, clock);
+                eventWriter, historyService, clock);
         libraryService = new LibraryService(new JdbcLibraryRepository(jdbcTemplate, objectMapper));
     }
 
     @BeforeEach
     void resetData() {
+        jdbcTemplate.update("DELETE FROM recognition_history");
         jdbcTemplate.update("DELETE FROM music_event");
         jdbcTemplate.update("DELETE FROM recognition_candidate");
         jdbcTemplate.update("DELETE FROM recognition_task");

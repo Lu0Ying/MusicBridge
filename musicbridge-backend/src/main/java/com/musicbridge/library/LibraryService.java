@@ -27,6 +27,25 @@ public class LibraryService {
     }
 
     public LibraryPage page(String userId, Integer page, Integer size) {
+        return page(userId, page, size, false);
+    }
+
+    /** 收藏列表：与曲库分页使用同一响应结构，只保留 favorite=true 的当前用户条目 */
+    public LibraryPage favorites(String userId, Integer page, Integer size) {
+        return page(userId, page, size, true);
+    }
+
+    public boolean updateFavorite(String userId, String recordingId, boolean favorite) {
+        if (recordingId == null || !UUID_PATTERN.matcher(recordingId).matches()) {
+            throw new InvalidRequestException("recordingId 格式非法");
+        }
+        if (!repository.updateFavorite(userId, recordingId, favorite)) {
+            throw new ResourceNotFoundException("曲目不存在");
+        }
+        return favorite;
+    }
+
+    private LibraryPage page(String userId, Integer page, Integer size, boolean onlyFavorites) {
         int resolvedPage = page == null ? 0 : page;
         int resolvedSize = size == null ? DEFAULT_SIZE : size;
         if (resolvedPage < 0) {
@@ -40,10 +59,12 @@ public class LibraryService {
             throw new InvalidRequestException("page 超出允许范围");
         }
 
-        long total = repository.count(userId);
+        long total = onlyFavorites ? repository.countFavorites(userId) : repository.count(userId);
         List<LibraryRecordingRow> rows = total == 0
                 ? List.of()
-                : repository.findPage(userId, (int) offset, resolvedSize);
+                : (onlyFavorites
+                ? repository.findFavoritesPage(userId, (int) offset, resolvedSize)
+                : repository.findPage(userId, (int) offset, resolvedSize));
         Map<String, Map<String, String>> externalIds = repository.findExternalIds(
                 rows.stream().map(LibraryRecordingRow::recordingId).toList());
         List<LibraryEntry> items = rows.stream()

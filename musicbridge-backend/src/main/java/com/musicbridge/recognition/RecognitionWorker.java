@@ -56,6 +56,7 @@ public class RecognitionWorker {
     private final RecognitionProperties properties;
     private final FingerprintVault fingerprintVault;
     private final MusicEventWriter musicEventWriter;
+    private final RecognitionHistoryService historyService;
     private final ExecutorService callExecutor;
     private final Clock clock;
 
@@ -67,6 +68,7 @@ public class RecognitionWorker {
                              RecognitionProperties properties,
                              FingerprintVault fingerprintVault,
                              MusicEventWriter musicEventWriter,
+                             RecognitionHistoryService historyService,
                              @Qualifier("recognitionCallExecutor") ExecutorService callExecutor,
                              Clock clock) {
         this.repository = repository;
@@ -77,6 +79,7 @@ public class RecognitionWorker {
         this.properties = properties;
         this.fingerprintVault = fingerprintVault;
         this.musicEventWriter = musicEventWriter;
+        this.historyService = historyService;
         this.callExecutor = callExecutor;
         this.clock = clock;
     }
@@ -179,18 +182,20 @@ public class RecognitionWorker {
 
     private void handleResult(RecognitionTaskRecord task, RecognitionResult result, RequestContext context) {
         List<RecognitionCandidateRecord> candidates = toRecords(task, result);
+        String providerId = result == null ? null : normalizeProviderId(result.providerId());
         if (candidates.isEmpty()) {
-            terminal(task, RecognitionTaskStatus.NO_MATCH, null, null,
+            terminal(task, RecognitionTaskStatus.NO_MATCH, providerId, null, null,
                     context.budget().callsUsed(), context.budget().switchesUsed());
             return;
         }
         repository.insertCandidates(candidates);
-        String providerId = normalizeProviderId(result.providerId());
         boolean updated = repository.markTerminal(task.id(), RecognitionTaskStatus.SUCCEEDED, providerId,
                 candidates.size(), null, null, context.budget().callsUsed(), context.budget().switchesUsed(),
                 clock.instant());
         if (updated) {
             musicEventWriter.writeRecognized(task, providerId, candidates);
+            historyService.recordTerminal(task, RecognitionTaskStatus.SUCCEEDED, providerId, null,
+                    candidates.get(0));
         }
     }
 
@@ -203,13 +208,14 @@ public class RecognitionWorker {
             return;
         }
         if (cause instanceof ProviderException providerException) {
+            String providerId = normalizeProviderId(providerException.providerId());
             if (providerException.errorCode() == ProviderErrorCode.NO_MATCH) {
-                terminal(task, RecognitionTaskStatus.NO_MATCH, null, null, calls, switches);
+                terminal(task, RecognitionTaskStatus.NO_MATCH, providerId, null, null, calls, switches);
                 return;
             }
             String code = mapTaskErrorCode(providerException.errorCode());
             // 只落脱敏文案，不保存 Provider 原始响应
-            terminal(task, RecognitionTaskStatus.FAILED, code,
+            terminal(task, RecognitionTaskStatus.FAILED, providerId, code,
                     "Provider 调用失败: " + providerException.errorCode().name(), calls, switches);
             return;
         }
@@ -220,8 +226,16 @@ public class RecognitionWorker {
 
     private void terminal(RecognitionTaskRecord task, RecognitionTaskStatus status, String errorCode,
                           String errorMessage, int calls, int switches) {
-        repository.markTerminal(task.id(), status, null, 0, errorCode, errorMessage,
+        terminal(task, status, null, errorCode, errorMessage, calls, switches);
+    }
+
+    private void terminal(RecognitionTaskRecord task, RecognitionTaskStatus status, String providerId,
+                          String errorCode, String errorMessage, int calls, int switches) {
+        boolean updated = repository.markTerminal(task.id(), status, null, 0, errorCode, errorMessage,
                 calls, switches, clock.instant());
+        if (updated) {
+            historyService.recordTerminal(task, status, providerId, errorCode, null);
+        }
     }
 
     private List<RecognitionCandidateRecord> toRecords(RecognitionTaskRecord task, RecognitionResult result) {

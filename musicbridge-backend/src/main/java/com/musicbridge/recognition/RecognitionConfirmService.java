@@ -41,15 +41,18 @@ public class RecognitionConfirmService {
     private final RecognitionRepository recognitionRepository;
     private final CatalogRepository catalogRepository;
     private final MusicEventWriter eventWriter;
+    private final RecognitionHistoryService historyService;
     private final Clock clock;
 
     public RecognitionConfirmService(RecognitionRepository recognitionRepository,
                                      CatalogRepository catalogRepository,
                                      MusicEventWriter eventWriter,
+                                     RecognitionHistoryService historyService,
                                      Clock clock) {
         this.recognitionRepository = recognitionRepository;
         this.catalogRepository = catalogRepository;
         this.eventWriter = eventWriter;
+        this.historyService = historyService;
         this.clock = clock;
     }
 
@@ -95,6 +98,7 @@ public class RecognitionConfirmService {
             writeExternalRefs(task, candidate, recordingId);
         }
 
+        historyService.linkRecording(userId, task.id(), recordingId);
         boolean addToLibrary = Boolean.TRUE.equals(command.addToLibrary());
         if (addToLibrary) {
             catalogRepository.addToUserLibrary(userId, recordingId, now, LIBRARY_SOURCE);

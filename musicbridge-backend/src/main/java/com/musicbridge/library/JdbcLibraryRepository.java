@@ -48,6 +48,10 @@ public class JdbcLibraryRepository implements LibraryRepository {
             + "WHERE ul.user_id = ? ORDER BY ul.added_at DESC, ul.id DESC LIMIT ? OFFSET ?";
     private static final String DETAIL_SQL = SELECT_COLUMNS + FROM_CLAUSE
             + "WHERE ul.user_id = ? AND ul.recording_id = ?";
+    private static final String FAVORITES_PAGE_SQL = SELECT_COLUMNS + FROM_CLAUSE
+            + "WHERE ul.user_id = ? AND ul.favorite = 1 ORDER BY ul.added_at DESC, ul.id DESC LIMIT ? OFFSET ?";
+    private static final String FAVORITES_COUNT_SQL = "SELECT COUNT(*) FROM user_library "
+            + "WHERE user_id = ? AND favorite = 1";
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -72,6 +76,32 @@ public class JdbcLibraryRepository implements LibraryRepository {
         Long count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM user_library WHERE user_id = ?", Long.class, userId);
         return count == null ? 0 : count;
+    }
+
+    @Override
+    public List<LibraryRecordingRow> findFavoritesPage(String userId, int offset, int limit) {
+        return jdbcTemplate.query(FAVORITES_PAGE_SQL, ROW_MAPPER, userId, limit, offset);
+    }
+
+    @Override
+    public long countFavorites(String userId) {
+        Long count = jdbcTemplate.queryForObject(FAVORITES_COUNT_SQL, Long.class, userId);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public boolean updateFavorite(String userId, String recordingId, boolean favorite) {
+        int updated = jdbcTemplate.update(
+                "UPDATE user_library SET favorite = ? WHERE user_id = ? AND recording_id = ?",
+                favorite ? 1 : 0, userId, recordingId);
+        if (updated > 0) {
+            return true;
+        }
+        // MySQL 在值未变化时可能返回 0；用存在性查询区分“已幂等命中”与“不属于当前用户”
+        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM user_library "
+                        + "WHERE user_id = ? AND recording_id = ?",
+                Integer.class, userId, recordingId);
+        return count != null && count > 0;
     }
 
     @Override

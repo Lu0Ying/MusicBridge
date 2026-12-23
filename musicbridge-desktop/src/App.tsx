@@ -39,6 +39,9 @@ import { SessionSection } from './components/SessionSection';
 import { ClipSection } from './components/ClipSection';
 import { RecognitionSection } from './components/RecognitionSection';
 import { LibrarySection } from './components/LibrarySection';
+import { PlaylistSection } from './components/PlaylistSection';
+import { RecognitionHistorySection } from './components/RecognitionHistorySection';
+import { SettingsSection } from './components/SettingsSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { CaptureSection } from './components/CaptureSection';
 
@@ -78,6 +81,7 @@ export default function App(): JSX.Element {
   const [confirming, setConfirming] = useState(false);
   const [confirmResult, setConfirmResult] = useState<RecognitionConfirmResult | null>(null);
   const [libraryPage, setLibraryPage] = useState<LibraryPage | null>(null);
+  const [libraryFavoriteOnly, setLibraryFavoriteOnly] = useState(false);
   const [libraryError, setLibraryError] = useState('');
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [libraryDetailId, setLibraryDetailId] = useState<string | null>(null);
@@ -663,7 +667,34 @@ export default function App(): JSX.Element {
     }
   }
 
-  async function loadLibrary(page: number): Promise<void> {
+  async function handleLibraryModeChange(favoritesOnly: boolean): Promise<void> {
+    setLibraryFavoriteOnly(favoritesOnly);
+    await loadLibrary(0, favoritesOnly);
+  }
+
+  async function handleToggleFavorite(recordingId: string, favorite: boolean): Promise<void> {
+    setLibraryError('');
+    try {
+      const outcome = await window.musicbridge.setFavorite(recordingId, favorite);
+      if (outcome.unauthorized) {
+        setAuth(await window.musicbridge.getAuthStatus());
+      }
+      if (!outcome.ok) {
+        setLibraryError(
+          `收藏操作失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+        );
+        return;
+      }
+      await loadLibrary(libraryFavoriteOnly ? 0 : (libraryPage?.page ?? 0));
+      if (libraryDetailId === recordingId) {
+        await openLibraryDetail(recordingId);
+      }
+    } catch (error) {
+      setLibraryError(`收藏操作异常：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function loadLibrary(page: number, favoritesOnly: boolean = libraryFavoriteOnly): Promise<void> {
     if (!canRefreshLibrary({ backendReady, authenticated }, false)) {
       setLibraryError('后端未连接或未登录：曲库加载已停用，请等待后端就绪后重试。');
       return;
@@ -671,7 +702,9 @@ export default function App(): JSX.Element {
     setLibraryLoading(true);
     setLibraryError('');
     try {
-      const outcome = await window.musicbridge.listLibrary(page, 20);
+      const outcome = favoritesOnly
+        ? await window.musicbridge.listFavorites(page, 20)
+        : await window.musicbridge.listLibrary(page, 20);
       if (outcome.unauthorized) {
         setAuth(await window.musicbridge.getAuthStatus());
       }
@@ -825,6 +858,12 @@ export default function App(): JSX.Element {
         onConfirm={() => void handleConfirmCandidate()}
       />
 
+      <RecognitionHistorySection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+      />
+
       <LibrarySection
         authenticated={authenticated}
         backendReady={backendReady}
@@ -836,9 +875,24 @@ export default function App(): JSX.Element {
         detail={libraryDetail}
         detailLoading={libraryDetailLoading}
         detailError={libraryDetailError}
+        favoriteOnly={libraryFavoriteOnly}
+        onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
+        onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
         onLoadPage={(page) => void loadLibrary(page)}
         onOpenDetail={(recordingId) => void openLibraryDetail(recordingId)}
         onCloseDetail={closeLibraryDetail}
+      />
+
+      <PlaylistSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+      />
+
+      <SettingsSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
       />
 
       <BackendProcessSection

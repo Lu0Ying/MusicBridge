@@ -13,12 +13,15 @@ export interface LibrarySectionProps {
   detail: LibraryItem | null;
   detailLoading: boolean;
   detailError: string;
+  favoriteOnly: boolean;
+  onToggleFavorite: (recordingId: string, favorite: boolean) => void;
+  onModeChange: (favoriteOnly: boolean) => void;
   onLoadPage: (page: number) => void;
   onOpenDetail: (recordingId: string) => void;
   onCloseDetail: () => void;
 }
 
-/** 个人曲库（只读）：列表、分页与曲目详情弹层 */
+/** 个人曲库：列表、收藏筛选、收藏开关、分页与曲目详情弹层 */
 export function LibrarySection(props: LibrarySectionProps): JSX.Element {
   const {
     authenticated,
@@ -31,6 +34,9 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     detail,
     detailLoading,
     detailError,
+    favoriteOnly,
+    onToggleFavorite,
+    onModeChange,
     onLoadPage,
     onOpenDetail,
     onCloseDetail
@@ -39,10 +45,10 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
   return (
     <>
       <section>
-        <h2>个人曲库（只读）</h2>
+        <h2>个人曲库</h2>
         <p className="hint">
-          数据来自后端 <code>GET /api/v1/library/recordings</code>（按 addedAt 倒序分页）。四层实体中
-          Recording / Work 必有，ReleaseTrack / Release 允许为空；前端不构造任何演示数据。
+          数据来自后端曲库接口（按加入时间倒序分页）。四层实体中 Recording / Work 必有，
+          ReleaseTrack / Release 允许为空；前端不构造任何演示数据。收藏仅更新已有曲库条目的收藏标记。
         </p>
         {!backendReady ? (
           <p className="failure">
@@ -61,7 +67,22 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
               >
                 {loading ? '加载中…' : '刷新曲库'}
               </button>
+              <button
+                type="button"
+                onClick={() => onModeChange(false)}
+                disabled={!canRefreshLibrary({ backendReady, authenticated }, loading) || !favoriteOnly}
+              >
+                全部曲库
+              </button>
+              <button
+                type="button"
+                onClick={() => onModeChange(true)}
+                disabled={!canRefreshLibrary({ backendReady, authenticated }, loading) || favoriteOnly}
+              >
+                只看收藏
+              </button>
             </div>
+            <p className="hint">当前视图：{favoriteOnly ? '收藏列表（GET /api/v1/library/favorites）' : '全部曲库'}</p>
 
             {error ? <p className="failure">{error}</p> : null}
 
@@ -97,6 +118,16 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                           <span className="library-title">{item.recording.title}</span>
                           {item.favorite ? <span className="tag">收藏</span> : null}
                           <span className="tag">{item.source ?? '来源未知'}</span>
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onToggleFavorite(item.recording.recordingId, !item.favorite);
+                            }}
+                          >
+                            {item.favorite ? '取消收藏' : '收藏'}
+                          </button>
                         </header>
                         <p className="library-artists">
                           艺人：
@@ -162,6 +193,15 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
             {detailError ? <p className="failure">{detailError}</p> : null}
             {detail ? (
               <>
+                <div className="actions">
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(detail.recording.recordingId, !detail.favorite)}
+                  >
+                    {detail.favorite ? '取消收藏' : '收藏'}
+                  </button>
+                  <span className="hint">{detail.favorite ? '已收藏（点击可取消，不会删除曲库条目）' : '未收藏'}</span>
+                </div>
                 <p className="detail-album-line">
                   专辑：<strong>{formatAlbum(detail.release)}</strong>
                   {detail.release?.isLocalPlaceholder ? <span className="local-badge">本地占位</span> : null}

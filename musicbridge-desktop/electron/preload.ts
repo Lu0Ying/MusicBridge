@@ -27,6 +27,27 @@ const api = {
     ipcRenderer.invoke('recognition:confirm', recognitionId, candidateId, addToLibrary),
   listLibrary: (page: number, size: number) => ipcRenderer.invoke('library:list', page, size),
   getLibraryRecording: (recordingId: string) => ipcRenderer.invoke('library:get', recordingId),
+  setFavorite: (recordingId: string, favorite: boolean) =>
+    ipcRenderer.invoke('library:favorite', recordingId, favorite),
+  listFavorites: (page: number, size: number) =>
+    ipcRenderer.invoke('library:list-favorites', page, size),
+  // 识别历史、歌单与设置：同样只在主进程附加令牌与发起请求
+  listRecognitionHistory: (page: number, size: number, status?: string | null) =>
+    ipcRenderer.invoke('recognition-history:list', page, size, status ?? null),
+  listPlaylists: () => ipcRenderer.invoke('playlist:list'),
+  createPlaylist: (title: string) => ipcRenderer.invoke('playlist:create', title),
+  renamePlaylist: (playlistId: string, title: string) =>
+    ipcRenderer.invoke('playlist:rename', playlistId, title),
+  deletePlaylist: (playlistId: string) => ipcRenderer.invoke('playlist:delete', playlistId),
+  listPlaylistItems: (playlistId: string, page: number, size: number) =>
+    ipcRenderer.invoke('playlist:items', playlistId, page, size),
+  addPlaylistItem: (playlistId: string, recordingId: string) =>
+    ipcRenderer.invoke('playlist:item-add', playlistId, recordingId),
+  removePlaylistItem: (playlistId: string, recordingId: string) =>
+    ipcRenderer.invoke('playlist:item-remove', playlistId, recordingId),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (lyrics: unknown, providers: unknown) =>
+    ipcRenderer.invoke('settings:update', lyrics, providers),
   // 系统音频采集：状态、授权与启停都在主进程执行，渲染进程只读投影后的状态
   getCaptureStatus: () => ipcRenderer.invoke('capture:status'),
   getCaptureConsent: () => ipcRenderer.invoke('capture:consent'),

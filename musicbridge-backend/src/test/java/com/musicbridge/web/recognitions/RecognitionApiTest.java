@@ -9,6 +9,7 @@ import com.musicbridge.recognition.RecognitionApiException;
 import com.musicbridge.recognition.RecognitionCandidateRecord;
 import com.musicbridge.recognition.RecognitionConfirmResult;
 import com.musicbridge.recognition.RecognitionConfirmService;
+import com.musicbridge.recognition.RecognitionHistoryService;
 import com.musicbridge.recognition.RecognitionRepository;
 import com.musicbridge.recognition.RecognitionSubmitResult;
 import com.musicbridge.recognition.RecognitionTaskRecord;
@@ -312,10 +313,12 @@ class RecognitionApiTest {
         RecognitionRepository confirmRepository = mock(RecognitionRepository.class);
         CatalogRepository catalogRepository = mock(CatalogRepository.class);
         MusicEventWriter eventWriter = mock(MusicEventWriter.class);
+        RecognitionHistoryService historyService = mock(RecognitionHistoryService.class);
         when(confirmRepository.findByIdAndUserId(TASK_ID, "local-user"))
                 .thenReturn(Optional.of(mockSucceededTask()));
         RecognitionConfirmService realConfirmService = new RecognitionConfirmService(
-                confirmRepository, catalogRepository, eventWriter, Clock.fixed(NOW, ZoneOffset.UTC));
+                confirmRepository, catalogRepository, eventWriter, historyService,
+                Clock.fixed(NOW, ZoneOffset.UTC));
         MockMvc mvc = buildMockMvc(realConfirmService);
 
         mvc.perform(post("/api/v1/recognitions/" + TASK_ID + "/confirm")

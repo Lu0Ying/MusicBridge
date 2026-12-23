@@ -17,5 +17,12 @@ public interface LibraryRepository {
 
     long count(String userId);
 
+    List<LibraryRecordingRow> findFavoritesPage(String userId, int offset, int limit);
+
+    long countFavorites(String userId);
+
+    /** 更新收藏标记；返回目标歌曲是否属于当前用户曲库 */
+    boolean updateFavorite(String userId, String recordingId, boolean favorite);
+
     Map<String, Map<String, String>> findExternalIds(Collection<String> recordingIds);
 }

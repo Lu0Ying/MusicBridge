@@ -506,3 +506,17 @@ footer p {
 .detail-facts > div {
   grid-template-columns: 120px 1fr;
 }
+
+/* M3 曲库管理补充样式 */
+.playlist-selected {
+  border-color: #38bdf8;
+}
+.history-card .status-succeeded {
+  color: #4ade80;
+}
+.history-card .status-no_match {
+  color: #fbbf24;
+}
+.history-card .status-failed {
+  color: #f87171;
+}

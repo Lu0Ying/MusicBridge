@@ -280,6 +280,88 @@ function registerIpc(
     }
     return recognitionRef.getLibraryRecording(recordingId);
   });
+  ipcMain.handle('library:favorite', (_event, recordingId: unknown, favorite: unknown) => {
+    if (typeof recordingId !== 'string' || typeof favorite !== 'boolean') {
+      throw new Error('recordingId 必须是字符串且 favorite 必须是布尔值');
+    }
+    return recognitionRef.setFavorite(recordingId, favorite);
+  });
+  ipcMain.handle('library:list-favorites', (_event, page: unknown, size: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    return recognitionRef.listFavorites(page, size);
+  });
+  ipcMain.handle('recognition-history:list', (_event, page: unknown, size: unknown, status: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    if (status !== undefined && status !== null && typeof status !== 'string') {
+      throw new Error('status 必须是字符串');
+    }
+    return recognitionRef.listRecognitionHistory(page, size, typeof status === 'string' ? status : null);
+  });
+  ipcMain.handle('playlist:list', () => recognitionRef.listPlaylists());
+  ipcMain.handle('playlist:create', (_event, title: unknown) => {
+    if (typeof title !== 'string') {
+      throw new Error('title 必须是字符串');
+    }
+    return recognitionRef.createPlaylist(title);
+  });
+  ipcMain.handle('playlist:rename', (_event, playlistId: unknown, title: unknown) => {
+    if (typeof playlistId !== 'string' || typeof title !== 'string') {
+      throw new Error('playlistId 与 title 必须是字符串');
+    }
+    return recognitionRef.renamePlaylist(playlistId, title);
+  });
+  ipcMain.handle('playlist:delete', (_event, playlistId: unknown) => {
+    if (typeof playlistId !== 'string') {
+      throw new Error('playlistId 必须是字符串');
+    }
+    return recognitionRef.deletePlaylist(playlistId);
+  });
+  ipcMain.handle('playlist:items', (_event, playlistId: unknown, page: unknown, size: unknown) => {
+    if (typeof playlistId !== 'string' || typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('playlistId 必须是字符串且 page/size 必须是数字');
+    }
+    return recognitionRef.listPlaylistItems(playlistId, page, size);
+  });
+  ipcMain.handle('playlist:item-add', (_event, playlistId: unknown, recordingId: unknown) => {
+    if (typeof playlistId !== 'string' || typeof recordingId !== 'string') {
+      throw new Error('playlistId 与 recordingId 必须是字符串');
+    }
+    return recognitionRef.addPlaylistItem(playlistId, recordingId);
+  });
+  ipcMain.handle('playlist:item-remove', (_event, playlistId: unknown, recordingId: unknown) => {
+    if (typeof playlistId !== 'string' || typeof recordingId !== 'string') {
+      throw new Error('playlistId 与 recordingId 必须是字符串');
+    }
+    return recognitionRef.removePlaylistItem(playlistId, recordingId);
+  });
+  ipcMain.handle('settings:get', () => recognitionRef.getSettings());
+  ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown) => {
+    const lyricsRecord = typeof lyrics === 'object' && lyrics !== null
+      ? lyrics as Record<string, unknown> : null;
+    if (!lyricsRecord || typeof lyricsRecord.language !== 'string'
+        || typeof lyricsRecord.preferSynced !== 'boolean') {
+      throw new Error('lyrics 必须包含 language 与 preferSynced');
+    }
+    if (!Array.isArray(providers)) {
+      throw new Error('providers 必须是数组');
+    }
+    const updates = providers.map((raw) => {
+      const record = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : null;
+      if (!record || typeof record.providerId !== 'string' || typeof record.enabled !== 'boolean'
+          || typeof record.priority !== 'number') {
+        throw new Error('providers 条目不合法');
+      }
+      return { providerId: record.providerId, enabled: record.enabled, priority: record.priority };
+    });
+    return recognitionRef.updateSettings(
+      { language: lyricsRecord.language, preferSynced: lyricsRecord.preferSynced },
+      updates
+    );
+  });
 
   // 系统音频采集：状态机与采集窗口都在主进程，渲染进程只能读投影后的状态
   ipcMain.handle('capture:status', () => captureRef.getStatus());

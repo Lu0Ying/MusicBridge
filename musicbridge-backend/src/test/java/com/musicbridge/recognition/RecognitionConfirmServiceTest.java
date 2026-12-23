@@ -51,6 +51,7 @@ class RecognitionConfirmServiceTest {
     private RecognitionRepository recognitionRepository;
     private CatalogRepository catalogRepository;
     private MusicEventWriter eventWriter;
+    private RecognitionHistoryService historyService;
     private RecognitionConfirmService service;
 
     @BeforeEach
@@ -58,8 +59,9 @@ class RecognitionConfirmServiceTest {
         recognitionRepository = mock(RecognitionRepository.class);
         catalogRepository = mock(CatalogRepository.class);
         eventWriter = mock(MusicEventWriter.class);
+        historyService = mock(RecognitionHistoryService.class);
         service = new RecognitionConfirmService(recognitionRepository, catalogRepository, eventWriter,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                historyService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test

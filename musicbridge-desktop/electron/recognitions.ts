@@ -164,6 +164,15 @@ export interface LibraryDetailOutcome {
   unauthorized: boolean;
 }
 
+interface JsonRequestResult {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  body: Record<string, unknown> | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
 type SendResult =
   | { kind: 'no-token' }
   | { kind: 'network'; error: RecognitionError; durationMs: number }
@@ -413,6 +422,283 @@ function parseLibraryItem(value: unknown): LibraryItem | null {
         }
       : null
   };
+}
+
+function parseLibraryPage(body: Record<string, unknown> | null, fallbackPage: number,
+                           fallbackSize: number): LibraryPage | null {
+  const rawItems = Array.isArray(body?.items) ? body.items : null;
+  if (!rawItems) {
+    return null;
+  }
+  const items: LibraryItem[] = [];
+  for (const raw of rawItems) {
+    const item = parseLibraryItem(raw);
+    if (!item) {
+      return null;
+    }
+    items.push(item);
+  }
+  return {
+    items,
+    page: num(body?.page, fallbackPage),
+    size: num(body?.size, fallbackSize),
+    totalElements: num(body?.totalElements, items.length),
+    totalPages: num(body?.totalPages, items.length > 0 ? 1 : 0)
+  };
+}
+
+function parseReleaseTrack(value: unknown): LibraryReleaseTrack | null {
+  const track = asRecord(value);
+  if (!track) {
+    return null;
+  }
+  return {
+    releaseTrackId: str(track.releaseTrackId),
+    discNumber: num(track.discNumber),
+    trackNumber: num(track.trackNumber),
+    position: num(track.position),
+    durationMs: optNum(track.durationMs)
+  };
+}
+
+function parseRelease(value: unknown): LibraryRelease | null {
+  const release = asRecord(value);
+  if (!release) {
+    return null;
+  }
+  return {
+    releaseId: str(release.releaseId),
+    title: str(release.title, '（无标题）'),
+    releaseDate: optStr(release.releaseDate),
+    country: optStr(release.country),
+    status: optStr(release.status),
+    mediumFormat: optStr(release.mediumFormat),
+    isLocalPlaceholder: bool(release.isLocalPlaceholder)
+  };
+}
+
+function parseHistoryItem(value: unknown): RecognitionHistoryItem | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const id = str(record.id);
+  const recognitionId = str(record.recognitionId);
+  const status = str(record.status);
+  if (!id || !recognitionId || !status) {
+    return null;
+  }
+  return {
+    id,
+    recognitionId,
+    status,
+    title: optStr(record.title),
+    artists: strArray(record.artists),
+    album: optStr(record.album),
+    recordingId: optStr(record.recordingId),
+    providerId: optStr(record.providerId),
+    errorCode: optStr(record.errorCode),
+    recognizedAt: optStr(record.recognizedAt)
+  };
+}
+
+function parsePlaylistSummary(value: unknown): PlaylistSummary | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const playlistId = str(record.playlistId);
+  if (!playlistId) {
+    return null;
+  }
+  return {
+    playlistId,
+    title: str(record.title, '（无标题）'),
+    itemCount: num(record.itemCount),
+    createdAt: optStr(record.createdAt),
+    updatedAt: optStr(record.updatedAt)
+  };
+}
+
+function parsePlaylistItem(value: unknown): PlaylistSongItem | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const playlistItemId = str(record.playlistItemId);
+  const recording = parseRecording(record.recording);
+  const work = parseWork(record.work);
+  if (!playlistItemId || !recording || !work) {
+    return null;
+  }
+  return {
+    playlistItemId,
+    addedAt: optStr(record.addedAt),
+    sortKey: str(record.sortKey),
+    favorite: bool(record.favorite),
+    source: optStr(record.source),
+    recording,
+    work,
+    releaseTrack: parseReleaseTrack(record.releaseTrack),
+    release: parseRelease(record.release)
+  };
+}
+
+function parseSettings(value: unknown): SettingsView | null {
+  const record = asRecord(value);
+  const lyrics = asRecord(record?.lyrics);
+  if (!record || !lyrics) {
+    return null;
+  }
+  const language = str(lyrics.language);
+  if (!language) {
+    return null;
+  }
+  const rawProviders = Array.isArray(record.providers) ? record.providers : [];
+  const providers: ProviderConfigView[] = [];
+  for (const raw of rawProviders) {
+    const provider = asRecord(raw);
+    const providerId = str(provider?.providerId);
+    if (!provider || !providerId) {
+      return null;
+    }
+    providers.push({
+      providerId,
+      capability: str(provider.capability),
+      enabled: bool(provider.enabled),
+      priority: num(provider.priority),
+      configReady: bool(provider.configReady),
+      missingConfigItems: strArray(provider.missingConfigItems),
+      runtimeDisabled: bool(provider.runtimeDisabled),
+      runtimeDisableReason: optStr(provider.runtimeDisableReason)
+    });
+  }
+  return {
+    lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
+    providers
+  };
+}
+
+export interface FavoriteOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  recordingId: string | null;
+  favorite: boolean | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface SimpleOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
+export interface RecognitionHistoryItem {
+  id: string;
+  recognitionId: string;
+  status: string;
+  title: string | null;
+  artists: string[];
+  album: string | null;
+  recordingId: string | null;
+  providerId: string | null;
+  errorCode: string | null;
+  recognizedAt: string | null;
+}
+
+export interface RecognitionHistoryPage {
+  items: RecognitionHistoryItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface RecognitionHistoryOutcome extends SimpleOutcome {
+  page: RecognitionHistoryPage | null;
+}
+
+export interface PlaylistSummary {
+  playlistId: string;
+  title: string;
+  itemCount: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PlaylistListOutcome extends SimpleOutcome {
+  items: PlaylistSummary[] | null;
+}
+
+export interface PlaylistSummaryOutcome extends SimpleOutcome {
+  playlist: PlaylistSummary | null;
+}
+
+export interface PlaylistSongItem {
+  playlistItemId: string;
+  addedAt: string | null;
+  sortKey: string;
+  favorite: boolean;
+  source: string | null;
+  recording: LibraryRecording;
+  work: LibraryWork;
+  releaseTrack: LibraryReleaseTrack | null;
+  release: LibraryRelease | null;
+}
+
+export interface PlaylistItemsPage {
+  playlistId: string;
+  title: string;
+  items: PlaylistSongItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PlaylistItemsOutcome extends SimpleOutcome {
+  page: PlaylistItemsPage | null;
+}
+
+export interface PlaylistAddOutcome extends SimpleOutcome {
+  playlistItemId: string | null;
+  recordingId: string | null;
+  added: boolean | null;
+}
+
+export interface LyricsPreference {
+  language: string;
+  preferSynced: boolean;
+}
+
+export interface ProviderConfigView {
+  providerId: string;
+  capability: string;
+  enabled: boolean;
+  priority: number;
+  configReady: boolean;
+  missingConfigItems: string[];
+  runtimeDisabled: boolean;
+  runtimeDisableReason: string | null;
+}
+
+export interface SettingsView {
+  lyrics: LyricsPreference;
+  providers: ProviderConfigView[];
+}
+
+export interface SettingsOutcome extends SimpleOutcome {
+  settings: SettingsView | null;
+}
+
+export interface ProviderConfigUpdate {
+  providerId: string;
+  enabled: boolean;
+  priority: number;
 }
 
 /**
@@ -765,6 +1051,312 @@ export class RecognitionClient {
       error: null,
       unauthorized: false
     };
+  }
+
+  async setFavorite(recordingId: string, favorite: boolean): Promise<FavoriteOutcome> {
+    const startedAt = Date.now();
+    if (!UUID_PATTERN.test(recordingId)) {
+      return { ...this.favoriteFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null, Date.now() - startedAt) };
+    }
+    const result = await this.requestJson(favorite ? 'PUT' : 'DELETE',
+      `${LIBRARY_PATH}/${recordingId}/favorite`);
+    if (!result.ok) {
+      return this.favoriteFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    const id = str(result.body?.recordingId, recordingId);
+    const value = bool(result.body?.favorite, favorite);
+    this.log(`收藏状态更新 recordingId=${id} favorite=${value}`);
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      recordingId: id, favorite: value, error: null, unauthorized: false
+    };
+  }
+
+  async listFavorites(page: number, size: number): Promise<LibraryOutcome> {
+    const startedAt = Date.now();
+    if (!Number.isInteger(page) || page < 0) {
+      return this.libraryFail({ kind: 'VALIDATION_FAILED', message: 'page 必须是非负整数' },
+        null, Date.now() - startedAt);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return this.libraryFail({ kind: 'VALIDATION_FAILED', message: 'size 必须是 1–100 的整数' },
+        null, Date.now() - startedAt);
+    }
+    const result = await this.requestJson('GET', `${LIBRARY_PATH.replace('/recordings', '/favorites')}`
+      + `?page=${page}&size=${size}`);
+    if (!result.ok) {
+      return this.libraryFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    const libraryPage = parseLibraryPage(result.body, page, size);
+    if (!libraryPage) {
+      return this.libraryFail({ kind: 'INVALID_RESPONSE', message: '收藏响应缺少 items 数组或必填层' },
+        result.statusCode, result.durationMs);
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      page: libraryPage, error: null, unauthorized: false
+    };
+  }
+
+  async listRecognitionHistory(page: number, size: number,
+                               status?: string | null): Promise<RecognitionHistoryOutcome> {
+    const startedAt = Date.now();
+    if (!Number.isInteger(page) || page < 0) {
+      return { ...this.historyFail({ kind: 'VALIDATION_FAILED', message: 'page 必须是非负整数' },
+        null, Date.now() - startedAt) };
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return { ...this.historyFail({ kind: 'VALIDATION_FAILED', message: 'size 必须是 1–100 的整数' },
+        null, Date.now() - startedAt) };
+    }
+    const statusQuery = status ? `&status=${encodeURIComponent(status)}` : '';
+    const result = await this.requestJson('GET',
+      `/api/v1/recognition-history?page=${page}&size=${size}${statusQuery}`);
+    if (!result.ok) {
+      return this.historyFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    const rawItems = Array.isArray(result.body?.items) ? result.body.items : null;
+    if (!rawItems) {
+      return this.historyFail({ kind: 'INVALID_RESPONSE', message: '识别历史响应缺少 items 数组' },
+        result.statusCode, result.durationMs);
+    }
+    const items: RecognitionHistoryItem[] = [];
+    for (const raw of rawItems) {
+      const item = parseHistoryItem(raw);
+      if (!item) {
+        return this.historyFail({ kind: 'INVALID_RESPONSE', message: '识别历史条目缺少必填字段' },
+          result.statusCode, result.durationMs);
+      }
+      items.push(item);
+    }
+    const historyPage: RecognitionHistoryPage = {
+      items,
+      page: num(result.body?.page, page),
+      size: num(result.body?.size, size),
+      totalElements: num(result.body?.totalElements, items.length),
+      totalPages: num(result.body?.totalPages, items.length > 0 ? 1 : 0)
+    };
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      page: historyPage, error: null, unauthorized: false
+    };
+  }
+
+  async listPlaylists(): Promise<PlaylistListOutcome> {
+    const startedAt = Date.now();
+    const result = await this.requestJson('GET', '/api/v1/playlists');
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), items: null };
+    }
+    const rawItems = Array.isArray(result.body?.items) ? result.body.items : null;
+    if (!rawItems) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌单响应缺少 items 数组' },
+        result.statusCode, result.durationMs), items: null };
+    }
+    const items: PlaylistSummary[] = [];
+    for (const raw of rawItems) {
+      const summary = parsePlaylistSummary(raw);
+      if (!summary) {
+        return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌单响应条目非法' },
+          result.statusCode, result.durationMs), items: null };
+      }
+      items.push(summary);
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: Date.now() - startedAt,
+      items, error: null, unauthorized: false
+    };
+  }
+
+  async createPlaylist(title: string): Promise<PlaylistSummaryOutcome> {
+    const result = await this.requestJson('POST', '/api/v1/playlists', { title });
+    return this.playlistSummaryOutcome(result);
+  }
+
+  async renamePlaylist(playlistId: string, title: string): Promise<PlaylistSummaryOutcome> {
+    if (!UUID_PATTERN.test(playlistId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'playlistId 不是合法 UUID' },
+        null, 0), playlist: null };
+    }
+    const result = await this.requestJson('PATCH', `/api/v1/playlists/${playlistId}`, { title });
+    return this.playlistSummaryOutcome(result);
+  }
+
+  async deletePlaylist(playlistId: string): Promise<SimpleOutcome> {
+    if (!UUID_PATTERN.test(playlistId)) {
+      return this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'playlistId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('DELETE', `/api/v1/playlists/${playlistId}`);
+    if (!result.ok) {
+      return this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      error: null, unauthorized: false };
+  }
+
+  async listPlaylistItems(playlistId: string, page: number,
+                          size: number): Promise<PlaylistItemsOutcome> {
+    if (!UUID_PATTERN.test(playlistId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'playlistId 不是合法 UUID' },
+        null, 0), page: null };
+    }
+    if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 100) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: '分页参数非法' }, null, 0), page: null };
+    }
+    const result = await this.requestJson('GET',
+      `/api/v1/playlists/${playlistId}/items?page=${page}&size=${size}`);
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), page: null };
+    }
+    const rawItems = Array.isArray(result.body?.items) ? result.body.items : null;
+    if (!rawItems) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌单歌曲响应缺少 items 数组' },
+        result.statusCode, result.durationMs), page: null };
+    }
+    const items: PlaylistSongItem[] = [];
+    for (const raw of rawItems) {
+      const item = parsePlaylistItem(raw);
+      if (!item) {
+        return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌单歌曲条目缺少必填层' },
+          result.statusCode, result.durationMs), page: null };
+      }
+      items.push(item);
+    }
+    const pageView: PlaylistItemsPage = {
+      playlistId: str(result.body?.playlistId, playlistId),
+      title: str(result.body?.title, '（无标题）'),
+      items,
+      page: num(result.body?.page, page),
+      size: num(result.body?.size, size),
+      totalElements: num(result.body?.totalElements, items.length),
+      totalPages: num(result.body?.totalPages, items.length > 0 ? 1 : 0)
+    };
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      page: pageView, error: null, unauthorized: false
+    };
+  }
+
+  async addPlaylistItem(playlistId: string, recordingId: string): Promise<PlaylistAddOutcome> {
+    if (!UUID_PATTERN.test(playlistId) || !UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'playlistId 或 recordingId 不是合法 UUID' },
+        null, 0), playlistItemId: null, recordingId: null, added: null };
+    }
+    const result = await this.requestJson('POST', `/api/v1/playlists/${playlistId}/items`, { recordingId });
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized),
+        playlistItemId: null, recordingId: null, added: null };
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      playlistItemId: optStr(result.body?.playlistItemId) ?? str(result.body?.playlistItemId),
+      recordingId: optStr(result.body?.recordingId) ?? recordingId,
+      added: bool(result.body?.added),
+      error: null, unauthorized: false
+    };
+  }
+
+  async removePlaylistItem(playlistId: string, recordingId: string): Promise<SimpleOutcome> {
+    if (!UUID_PATTERN.test(playlistId) || !UUID_PATTERN.test(recordingId)) {
+      return this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'playlistId 或 recordingId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('DELETE', `/api/v1/playlists/${playlistId}/items/${recordingId}`);
+    if (!result.ok) {
+      return this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      error: null, unauthorized: false };
+  }
+
+  async getSettings(): Promise<SettingsOutcome> {
+    const result = await this.requestJson('GET', '/api/v1/settings');
+    return this.settingsOutcome(result);
+  }
+
+  async updateSettings(lyrics: LyricsPreference,
+                       providers: ProviderConfigUpdate[]): Promise<SettingsOutcome> {
+    const result = await this.requestJson('PUT', '/api/v1/settings', { lyrics, providers });
+    return this.settingsOutcome(result);
+  }
+
+  private playlistSummaryOutcome(result: JsonRequestResult): PlaylistSummaryOutcome {
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), playlist: null };
+    }
+    const playlist = parsePlaylistSummary(result.body);
+    if (!playlist) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌单响应缺少 playlistId' },
+        result.statusCode, result.durationMs), playlist: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      playlist, error: null, unauthorized: false };
+  }
+
+  private settingsOutcome(result: JsonRequestResult): SettingsOutcome {
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), settings: null };
+    }
+    const settings = parseSettings(result.body);
+    if (!settings) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '设置响应格式非法' },
+        result.statusCode, result.durationMs), settings: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      settings, error: null, unauthorized: false };
+  }
+
+  private async requestJson(method: string, path: string, payload?: unknown): Promise<JsonRequestResult> {
+    const startedAt = Date.now();
+    const sent = await this.send(method, path, payload);
+    if (sent.kind === 'no-token') {
+      return { ok: false, statusCode: 401, durationMs: Date.now() - startedAt, body: null,
+        error: { kind: 'UNAUTHENTICATED', message: '请先登录' }, unauthorized: true };
+    }
+    if (sent.kind === 'network') {
+      this.log(`${method} ${path} 网络失败：${sent.error.kind} ${sent.error.message}`);
+      return { ok: false, statusCode: null, durationMs: sent.durationMs, body: null,
+        error: sent.error, unauthorized: false };
+    }
+    if (sent.statusCode === 401) {
+      return { ok: false, statusCode: 401, durationMs: sent.durationMs, body: null,
+        error: { kind: 'UNAUTHENTICATED', message: '登录已失效，请重新登录' }, unauthorized: true };
+    }
+    const body = asRecord(parseJson(sent.text));
+    if (sent.statusCode < 200 || sent.statusCode >= 300) {
+      const error = describeHttpError(sent.statusCode, body, sent.retryAfterSeconds);
+      this.log(`${method} ${path} 失败 HTTP ${sent.statusCode} code=${error.kind}`);
+      return { ok: false, statusCode: sent.statusCode, durationMs: sent.durationMs, body,
+        error, unauthorized: false };
+    }
+    return { ok: true, statusCode: sent.statusCode, durationMs: sent.durationMs, body,
+      error: null, unauthorized: false };
+  }
+
+  private simpleFail(error: RecognitionError, statusCode: number | null,
+                     durationMs: number, unauthorized = false): SimpleOutcome {
+    return { ok: false, statusCode, durationMs, error, unauthorized };
+  }
+
+  private favoriteFail(error: RecognitionError, statusCode: number | null,
+                       durationMs: number, unauthorized = false): FavoriteOutcome {
+    return { ok: false, statusCode, durationMs, recordingId: null, favorite: null,
+      error, unauthorized };
+  }
+
+  private historyFail(error: RecognitionError, statusCode: number | null,
+                      durationMs: number, unauthorized = false): RecognitionHistoryOutcome {
+    return { ok: false, statusCode, durationMs, page: null, error, unauthorized };
   }
 
   private async send(method: string, path: string, payload?: unknown): Promise<SendResult> {

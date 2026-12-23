@@ -34,7 +34,8 @@ class MySqlMigrationTest {
             "lyric_line", "external_ref", "upload_consent", "field_provenance",
             "recording_relation", "local_media", "user_library", "playlist",
             "playlist_item", "music_event", "provider_call_log", "user_session", "clip",
-            "recognition_task", "recognition_candidate");
+            "recognition_task", "recognition_candidate", "recognition_history",
+            "user_setting", "app_setting");
 
     @Test
     void migratesEmptySchemaAndKeepsDataOnRerun() throws Exception {

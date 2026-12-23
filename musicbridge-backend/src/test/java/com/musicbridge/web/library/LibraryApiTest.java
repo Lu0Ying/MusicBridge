@@ -38,7 +38,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -228,6 +230,63 @@ class LibraryApiTest {
                 .thenThrow(new InvalidRequestException("recordingId 格式非法"));
 
         mockMvc.perform(get("/api/v1/library/recordings/not-a-uuid")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void favoriteRequiresAuthentication() throws Exception {
+        mockMvc.perform(put("/api/v1/library/recordings/" + RECORDING_ID + "/favorite"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void favoriteAndUnfavoriteReturnUpdatedFlag() throws Exception {
+        when(service.updateFavorite("local-user", RECORDING_ID, true)).thenReturn(true);
+        when(service.updateFavorite("local-user", RECORDING_ID, false)).thenReturn(false);
+
+        mockMvc.perform(put("/api/v1/library/recordings/" + RECORDING_ID + "/favorite")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordingId").value(RECORDING_ID))
+                .andExpect(jsonPath("$.favorite").value(true));
+        mockMvc.perform(delete("/api/v1/library/recordings/" + RECORDING_ID + "/favorite")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorite").value(false));
+    }
+
+    @Test
+    void favoriteMissingRecordingReturns404() throws Exception {
+        when(service.updateFavorite(eq("local-user"), eq(RECORDING_ID), eq(true)))
+                .thenThrow(new ResourceNotFoundException("曲目不存在"));
+
+        mockMvc.perform(put("/api/v1/library/recordings/" + RECORDING_ID + "/favorite")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void favoritesListUsesAuthenticationUser() throws Exception {
+        when(service.favorites("local-user", 0, 20))
+                .thenReturn(new LibraryPage(List.of(new LibraryEntry(row(false), Map.of())), 0, 20, 1, 1));
+
+        mockMvc.perform(get("/api/v1/library/favorites")
+                        .param("userId", "attacker")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].recording.recordingId").value("rec-1"));
+        verify(service).favorites("local-user", 0, 20);
+    }
+
+    @Test
+    void favoriteMalformedIdReturns400() throws Exception {
+        when(service.updateFavorite(eq("local-user"), eq("not-a-uuid"), eq(true)))
+                .thenThrow(new InvalidRequestException("recordingId 格式非法"));
+
+        mockMvc.perform(put("/api/v1/library/recordings/not-a-uuid/favorite")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));

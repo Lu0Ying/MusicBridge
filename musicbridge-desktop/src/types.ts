@@ -282,6 +282,125 @@ export interface LibraryDetailOutcome {
   unauthorized: boolean;
 }
 
+/* ---------------- M3 收藏 / 历史 / 歌单 / 设置 ---------------- */
+
+export interface SimpleOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  error: AuthError | null;
+  unauthorized: boolean;
+}
+
+export interface FavoriteOutcome extends SimpleOutcome {
+  recordingId: string | null;
+  favorite: boolean | null;
+}
+
+export interface RecognitionHistoryItem {
+  id: string;
+  recognitionId: string;
+  status: string;
+  title: string | null;
+  artists: string[];
+  album: string | null;
+  recordingId: string | null;
+  providerId: string | null;
+  errorCode: string | null;
+  recognizedAt: string | null;
+}
+
+export interface RecognitionHistoryPage {
+  items: RecognitionHistoryItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface RecognitionHistoryOutcome extends SimpleOutcome {
+  page: RecognitionHistoryPage | null;
+}
+
+export interface PlaylistSummary {
+  playlistId: string;
+  title: string;
+  itemCount: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PlaylistListOutcome extends SimpleOutcome {
+  items: PlaylistSummary[] | null;
+}
+
+export interface PlaylistSummaryOutcome extends SimpleOutcome {
+  playlist: PlaylistSummary | null;
+}
+
+export interface PlaylistSongItem {
+  playlistItemId: string;
+  addedAt: string | null;
+  sortKey: string;
+  favorite: boolean;
+  source: string | null;
+  recording: LibraryRecording;
+  work: LibraryWork;
+  releaseTrack: LibraryReleaseTrack | null;
+  release: LibraryRelease | null;
+}
+
+export interface PlaylistItemsPage {
+  playlistId: string;
+  title: string;
+  items: PlaylistSongItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PlaylistItemsOutcome extends SimpleOutcome {
+  page: PlaylistItemsPage | null;
+}
+
+export interface PlaylistAddOutcome extends SimpleOutcome {
+  playlistItemId: string | null;
+  recordingId: string | null;
+  added: boolean | null;
+}
+
+export interface LyricsPreference {
+  language: string;
+  preferSynced: boolean;
+}
+
+export interface ProviderConfigView {
+  providerId: string;
+  capability: string;
+  enabled: boolean;
+  priority: number;
+  configReady: boolean;
+  missingConfigItems: string[];
+  runtimeDisabled: boolean;
+  runtimeDisableReason: string | null;
+}
+
+export interface SettingsView {
+  lyrics: LyricsPreference;
+  providers: ProviderConfigView[];
+}
+
+export interface SettingsOutcome extends SimpleOutcome {
+  settings: SettingsView | null;
+}
+
+export interface ProviderConfigUpdate {
+  providerId: string;
+  enabled: boolean;
+  priority: number;
+}
+
 /** DONE 只表示片段已上传并提交识曲，识别结论以 SUCCEEDED / NO_MATCH / FAILED（或 TIMEOUT）为准 */
 export type CaptureState =
   | 'IDLE'
@@ -492,6 +611,29 @@ export interface MusicBridgeApi {
   ) => Promise<RecognitionConfirmOutcome>;
   listLibrary: (page: number, size: number) => Promise<LibraryOutcome>;
   getLibraryRecording: (recordingId: string) => Promise<LibraryDetailOutcome>;
+  setFavorite: (recordingId: string, favorite: boolean) => Promise<FavoriteOutcome>;
+  listFavorites: (page: number, size: number) => Promise<LibraryOutcome>;
+  listRecognitionHistory: (
+    page: number,
+    size: number,
+    status?: string | null
+  ) => Promise<RecognitionHistoryOutcome>;
+  listPlaylists: () => Promise<PlaylistListOutcome>;
+  createPlaylist: (title: string) => Promise<PlaylistSummaryOutcome>;
+  renamePlaylist: (playlistId: string, title: string) => Promise<PlaylistSummaryOutcome>;
+  deletePlaylist: (playlistId: string) => Promise<SimpleOutcome>;
+  listPlaylistItems: (
+    playlistId: string,
+    page: number,
+    size: number
+  ) => Promise<PlaylistItemsOutcome>;
+  addPlaylistItem: (playlistId: string, recordingId: string) => Promise<PlaylistAddOutcome>;
+  removePlaylistItem: (playlistId: string, recordingId: string) => Promise<SimpleOutcome>;
+  getSettings: () => Promise<SettingsOutcome>;
+  updateSettings: (
+    lyrics: LyricsPreference,
+    providers: ProviderConfigUpdate[]
+  ) => Promise<SettingsOutcome>;
   getCaptureStatus: () => Promise<CaptureStatus>;
   getCaptureConsent: () => Promise<CaptureConsentState>;
   grantCaptureConsent: () => Promise<CaptureConsentState>;

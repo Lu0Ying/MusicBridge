@@ -58,6 +58,7 @@ class RecognitionWorkerTest {
     private ConsentService consentService;
     private ProviderManager providerManager;
     private MusicEventWriter eventWriter;
+    private RecognitionHistoryService historyService;
     private FingerprintVault vault;
     private RecognitionProperties properties;
     private ProviderProperties providerProperties;
@@ -71,13 +72,14 @@ class RecognitionWorkerTest {
         consentService = mock(ConsentService.class);
         providerManager = mock(ProviderManager.class);
         eventWriter = mock(MusicEventWriter.class);
+        historyService = mock(RecognitionHistoryService.class);
         vault = new FingerprintVault();
         properties = new RecognitionProperties();
         properties.setTaskTimeoutMs(2_000);
         providerProperties = new ProviderProperties();
         callExecutor = Executors.newVirtualThreadPerTaskExecutor();
         worker = new RecognitionWorker(repository, clipRepository, consentService, providerManager,
-                providerProperties, properties, vault, eventWriter, callExecutor,
+                providerProperties, properties, vault, eventWriter, historyService, callExecutor,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(providerManager.hasAvailableRecognitionProvider(any())).thenReturn(true);
     }

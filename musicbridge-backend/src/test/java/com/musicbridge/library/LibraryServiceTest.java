@@ -153,6 +153,45 @@ class LibraryServiceTest {
                 org.mockito.ArgumentMatchers.anyString());
     }
 
+    @Test
+    void updateFavoriteUpdatesExistingLibraryEntry() {
+        when(repository.updateFavorite("user-a", RECORDING_ID, true)).thenReturn(true);
+
+        assertTrue(service.updateFavorite("user-a", RECORDING_ID, true));
+        verify(repository).updateFavorite("user-a", RECORDING_ID, true);
+    }
+
+    @Test
+    void updateFavoriteMissingOrOtherUserIs404() {
+        when(repository.updateFavorite("user-b", RECORDING_ID, false)).thenReturn(false);
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.updateFavorite("user-b", RECORDING_ID, false));
+    }
+
+    @Test
+    void updateFavoriteRejectsMalformedId() {
+        assertThrows(InvalidRequestException.class, () -> service.updateFavorite("user-a", "rec-1", true));
+        verify(repository, never()).updateFavorite(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void favoritesPageQueriesOnlyFavorites() {
+        LibraryRecordingRow favorite = row(RECORDING_ID);
+        when(repository.countFavorites("user-a")).thenReturn(1L);
+        when(repository.findFavoritesPage("user-a", 0, 20)).thenReturn(List.of(favorite));
+        when(repository.findExternalIds(List.of(RECORDING_ID))).thenReturn(Map.of());
+
+        LibraryPage page = service.favorites("user-a", 0, 20);
+
+        assertEquals(1, page.items().size());
+        assertEquals(1, page.totalElements());
+        verify(repository).countFavorites("user-a");
+        verify(repository).findFavoritesPage("user-a", 0, 20);
+        verify(repository, never()).findPage(org.mockito.ArgumentMatchers.anyString(), anyInt(), anyInt());
+    }
+
     private LibraryRecordingRow row(String recordingId) {
         return new LibraryRecordingRow(Instant.parse("2026-12-01T00:00:00Z"), false, "RECOGNITION",
                 recordingId, "晴天", List.of("周杰伦"), 269_000, "ORIGINAL",

@@ -3,6 +3,7 @@ package com.musicbridge.lyrics;
 import com.musicbridge.common.RequestContext;
 import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.library.LibraryRepository;
+import com.musicbridge.error.UserError;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.lyrics.LyricLineDTO;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
@@ -131,15 +132,26 @@ public class LyricsVariantService {
                     "TRANSLATION_FAILED", "所有歌词行翻译失败", null);
         }
         String plainText = joinTexts(built.lines());
+        boolean persisted = true;
+        UserError persistenceError = null;
         try {
-            lyricsStore.saveVariant(id, original.lyricsId(), KIND_TRANSLATION, targetLanguage, provider,
-                    plainText, built.lines());
+            var saved = lyricsStore.saveVariant(id, original.lyricsId(), KIND_TRANSLATION,
+                    targetLanguage, provider, plainText, built.lines());
+            if (saved.isEmpty()) {
+                persisted = false;
+                persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
+                        "翻译结果已生成，但保存到本地失败，本次仍可查看", "lyrics", null);
+            }
         } catch (RuntimeException e) {
-            log.warn("翻译结果持久化失败 recordingId={} provider={}", id, provider, e);
+            persisted = false;
+            persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
+                    "翻译结果已生成，但保存到本地失败，本次仍可查看", "lyrics", null);
+            log.warn("翻译结果持久化失败 recordingId={} provider={} errorType={}", id, provider,
+                    e.getClass().getSimpleName());
         }
-        return LyricsVariantView.available(id, KIND_TRANSLATION, targetLanguage, provider, null,
+        return LyricsVariantView.availableWithPersistence(id, KIND_TRANSLATION, targetLanguage, provider, null,
                 original.lyricsId(), plainText, built.synced(), built.lines(), built.partial(),
-                built.failedLineNos(), false);
+                built.failedLineNos(), false, persisted, persistenceError);
     }
 
     public LyricsVariantView transliterate(String userId, String recordingId) {
@@ -201,15 +213,26 @@ public class LyricsVariantService {
                     null);
         }
         String plainText = joinTexts(built.lines());
+        boolean persisted = true;
+        UserError persistenceError = null;
         try {
-            lyricsStore.saveVariant(id, original.lyricsId(), KIND_TRANSLITERATION, sourceLanguage,
-                    PROVIDER_TRANSLITERATION, plainText, built.lines());
+            var saved = lyricsStore.saveVariant(id, original.lyricsId(), KIND_TRANSLITERATION,
+                    sourceLanguage, PROVIDER_TRANSLITERATION, plainText, built.lines());
+            if (saved.isEmpty()) {
+                persisted = false;
+                persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
+                        "音译结果已生成，但保存到本地失败，本次仍可查看", "lyrics", null);
+            }
         } catch (RuntimeException e) {
-            log.warn("音译结果持久化失败 recordingId={} scheme={}", id, scheme, e);
+            persisted = false;
+            persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
+                    "音译结果已生成，但保存到本地失败，本次仍可查看", "lyrics", null);
+            log.warn("音译结果持久化失败 recordingId={} scheme={} errorType={}", id, scheme,
+                    e.getClass().getSimpleName());
         }
-        return LyricsVariantView.available(id, KIND_TRANSLITERATION, sourceLanguage,
+        return LyricsVariantView.availableWithPersistence(id, KIND_TRANSLITERATION, sourceLanguage,
                 PROVIDER_TRANSLITERATION, scheme.name(), original.lyricsId(), plainText, built.synced(),
-                built.lines(), built.partial(), built.failedLineNos(), false);
+                built.lines(), built.partial(), built.failedLineNos(), false, persisted, persistenceError);
     }
 
     public LyricsVariantsResult variants(String userId, String recordingId, String targetLanguageParam) {
@@ -338,7 +361,11 @@ public class LyricsVariantService {
                                                      String provider, ProviderException exception) {
         String providerError = exception.providerErrorCode();
         String detail = exception.getMessage();
-        if ("MODEL_MISSING".equals(providerError) || "ARGOS_NOT_INSTALLED".equals(providerError)) {
+        if ("ARGOS_NOT_INSTALLED".equals(providerError)) {
+            return LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage, provider,
+                    null, "ARGOS_NOT_INSTALLED", detail == null ? "本地 Argos 翻译组件未安装" : detail, null);
+        }
+        if ("MODEL_MISSING".equals(providerError)) {
             return LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage, provider,
                     null, "MODEL_MISSING", detail == null ? "缺少本地翻译语言模型" : detail, null);
         }
@@ -354,10 +381,21 @@ public class LyricsVariantService {
             return LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage, provider,
                     null, "AUTH_FAILED", "DeepL 鉴权失败，请检查 API Key", null);
         }
+        if ("TIMEOUT".equals(providerError)) {
+            return LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage, provider,
+                    null, "TRANSLATION_TIMEOUT", "翻译服务响应超时，请检查网络后重试", null);
+        }
+        if ("NETWORK_ERROR".equals(providerError)) {
+            return LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage, provider,
+                    null, "TRANSLATION_NETWORK_ERROR", "无法连接翻译服务，请检查网络后重试", null);
+        }
         return switch (exception.errorCode()) {
-            case RATE_LIMITED, QUOTA_EXCEEDED -> LyricsVariantView.unavailable(recordingId,
+            case RATE_LIMITED -> LyricsVariantView.unavailable(recordingId,
                     KIND_TRANSLATION, targetLanguage, provider, null, "UPSTREAM_LIMITED",
                     "翻译来源限流，请稍后重试", retryAfterSeconds(exception));
+            case QUOTA_EXCEEDED -> LyricsVariantView.unavailable(recordingId,
+                    KIND_TRANSLATION, targetLanguage, provider, null, "QUOTA_EXCEEDED",
+                    "翻译服务额度已用尽", null);
             default -> LyricsVariantView.unavailable(recordingId, KIND_TRANSLATION, targetLanguage,
                     provider, null, "PROVIDER_UNAVAILABLE", "翻译来源暂不可用", null);
         };
@@ -370,6 +408,12 @@ public class LyricsVariantService {
             return LyricsVariantView.unavailable(recordingId, KIND_TRANSLITERATION, language,
                     PROVIDER_TRANSLITERATION, scheme.name(), "TRANSLITERATION_UNSUPPORTED",
                     "当前歌词语言不支持音译", null);
+        }
+        if ("TRANSLITERATION_UNAVAILABLE".equals(exception.providerErrorCode())
+                || "UNSUPPORTED_TRANSLITERATION".equals(exception.providerErrorCode())) {
+            return LyricsVariantView.unavailable(recordingId, KIND_TRANSLITERATION, language,
+                    PROVIDER_TRANSLITERATION, scheme.name(), "TRANSLITERATION_UNAVAILABLE",
+                    "音译能力当前不可用", null);
         }
         return LyricsVariantView.unavailable(recordingId, KIND_TRANSLITERATION, language,
                 PROVIDER_TRANSLITERATION, scheme.name(), "PROVIDER_UNAVAILABLE", "音译服务暂不可用", null);

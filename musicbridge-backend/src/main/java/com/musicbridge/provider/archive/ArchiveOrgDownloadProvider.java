@@ -86,6 +86,7 @@ public class ArchiveOrgDownloadProvider implements DownloadProvider {
         }
         List<ArchiveOrgSearchHit> hits = apiClient.search(query.title(), SEARCH_ROWS);
         List<DownloadSourceDescriptor> result = new ArrayList<>();
+        List<DownloadSourceDescriptor> denied = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int inspected = 0;
         for (ArchiveOrgSearchHit hit : hits) {
@@ -96,9 +97,11 @@ public class ArchiveOrgDownloadProvider implements DownloadProvider {
                 continue;
             }
             if (!MetadataText.sameTitle(hit.title(), query.title())) {
+                addDenied(denied, "SOURCE_MISMATCH");
                 continue;
             }
             if (!licenseLabel(hit.licenseUrl()).isPresent()) {
+                addDenied(denied, "LICENSE_NOT_ALLOWED");
                 continue;
             }
             inspected++;
@@ -119,22 +122,27 @@ public class ArchiveOrgDownloadProvider implements DownloadProvider {
             }
             ArchiveOrgItem item = metadataOpt.get();
             if (item.accessRestricted()) {
+                addDenied(denied, "SOURCE_ACCESS_RESTRICTED");
                 continue;
             }
             if (item.title() != null && !MetadataText.sameTitle(item.title(), query.title())) {
+                addDenied(denied, "SOURCE_MISMATCH");
                 continue;
             }
             Optional<LicenseInfo> license = licenseLabel(item.licenseUrl() != null
                     && !item.licenseUrl().isBlank() ? item.licenseUrl() : hit.licenseUrl());
             if (license.isEmpty()) {
+                addDenied(denied, "LICENSE_NOT_ALLOWED");
                 continue;
             }
             List<String> creators = item.creators().isEmpty() ? hit.creators() : item.creators();
             if (!artistMatches(query.artists(), creators)) {
+                addDenied(denied, "SOURCE_MISMATCH");
                 continue;
             }
             CandidateFile file = pickFile(item);
             if (file == null) {
+                addDenied(denied, "UNSUPPORTED_FORMAT");
                 continue;
             }
             String sourceKey = item.identifier() + "/" + file.file().name();
@@ -153,7 +161,17 @@ public class ArchiveOrgDownloadProvider implements DownloadProvider {
         }
         result.sort(Comparator.comparingInt((DownloadSourceDescriptor item) -> formatRank(item.format()))
                 .thenComparing(DownloadSourceDescriptor::fileName));
-        return result.size() > MAX_SOURCES ? List.copyOf(result.subList(0, MAX_SOURCES)) : List.copyOf(result);
+        if (!result.isEmpty()) {
+            return result.size() > MAX_SOURCES ? List.copyOf(result.subList(0, MAX_SOURCES)) : List.copyOf(result);
+        }
+        return List.copyOf(denied);
+    }
+
+    private static void addDenied(List<DownloadSourceDescriptor> denied, String reason) {
+        if (denied.size() >= 3 || denied.stream().anyMatch(item -> reason.equals(item.unavailableReason()))) {
+            return;
+        }
+        denied.add(DownloadSourceDescriptor.denied(PROVIDER_ID, PROVIDER_NAME, reason));
     }
 
     private boolean artistMatches(List<String> queryArtists, List<String> creators) {

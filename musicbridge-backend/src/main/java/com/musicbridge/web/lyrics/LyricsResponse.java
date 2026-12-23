@@ -1,6 +1,7 @@
 package com.musicbridge.web.lyrics;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.musicbridge.error.UserError;
 import com.musicbridge.lyrics.LyricsAvailability;
 import com.musicbridge.provider.lyrics.LyricLineDTO;
 
@@ -22,13 +23,17 @@ public record LyricsResponse(boolean available,
                              List<LyricLineDTO> lines,
                              String reason,
                              String detail,
-                             Integer retryAfterSeconds) {
+                             Integer retryAfterSeconds,
+                             UserError error,
+                             boolean persisted,
+                             UserError persistenceError) {
 
     public static LyricsResponse from(LyricsAvailability availability) {
         return new LyricsResponse(availability.available(), availability.recordingId(),
                 availability.lyricsId(), availability.source(), availability.sourceRecordId(),
                 availability.language(), availability.plainText(), availability.synced(),
                 availability.lines(), availability.reason(), availability.detail(),
-                availability.retryAfterSeconds());
+                availability.retryAfterSeconds(), availability.error(), availability.persisted(),
+                availability.persistenceError());
     }
 }

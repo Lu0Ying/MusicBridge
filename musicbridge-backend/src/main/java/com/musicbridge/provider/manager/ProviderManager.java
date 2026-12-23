@@ -26,6 +26,9 @@ import com.musicbridge.provider.lyrics.LyricsDTO;
 import com.musicbridge.provider.lyrics.LyricsKind;
 import com.musicbridge.provider.lyrics.LyricsProvider;
 import com.musicbridge.provider.lyrics.LyricsQuery;
+import com.musicbridge.provider.lyricsdraft.LyricsDraftProvider;
+import com.musicbridge.provider.lyricsdraft.LyricsDraftRequest;
+import com.musicbridge.provider.lyricsdraft.LyricsDraftResult;
 import com.musicbridge.provider.metadata.MetadataProvider;
 import com.musicbridge.provider.metadata.MetadataQuery;
 import com.musicbridge.provider.observability.CostEstimator;
@@ -153,6 +156,31 @@ public class ProviderManager {
         return !selectCandidates(probe, clock.instant()).isEmpty();
     }
 
+    /**
+     * 识别不可用原因诊断：若存在已启用但配置不完整（例如缺少 AudD API Key）的 Provider，
+     * 返回 PROVIDER_CONFIG_ERROR，便于用户区分"未配置"与一般不可用。
+     */
+    public String recognitionUnavailableCode(RecognitionInputType inputType) {
+        boolean configProblem = false;
+        for (MusicProvider provider : registry.candidates(ProviderCapability.RECOGNITION)) {
+            if (!(provider instanceof RecognitionProvider recognitionProvider)
+                    || !recognitionProvider.supports(inputType)) {
+                continue;
+            }
+            boolean enabled = properties.settingFor(provider.id()).isEnabled();
+            boolean configReady = provider.checkConfig().ready();
+            if (!configReady) {
+                configProblem = true;
+                if (enabled) {
+                    return "PROVIDER_CONFIG_ERROR";
+                }
+            } else if (enabled && runtimeState.isDisabled(provider.id())) {
+                return "PROVIDER_CONFIG_ERROR";
+            }
+        }
+        return configProblem ? "PROVIDER_CONFIG_ERROR" : null;
+    }
+
     public MetadataRecord lookupMetadata(MetadataQuery query, RequestContext ctx) {
         String cacheKey = "metadata:" + CacheKeys.sha256Prefix(metadataKeySource(query), 16);
         ProviderTask<MetadataRecord> task = new ProviderTask<>(
@@ -245,6 +273,21 @@ public class ProviderManager {
                 () -> null,
                 null, null, 1);
         return !selectCandidates(probe, clock.instant()).isEmpty();
+    }
+
+    /**
+     * M7 原创歌词草稿生成：只调用指定 Provider，不静默切换模型服务；不使用缓存，避免隐式复用或消耗额度。
+     */
+    public LyricsDraftResult generateLyricsDraftFrom(String providerId, LyricsDraftRequest request,
+                                                     RequestContext ctx) {
+        ProviderTask<LyricsDraftResult> task = new ProviderTask<>(
+                "lyrics-draft:" + providerId, ProviderCapability.LYRICS_GENERATION, null,
+                provider -> provider.id().equals(providerId) && provider instanceof LyricsDraftProvider,
+                (provider, context) -> ((LyricsDraftProvider) provider).generate(request, context),
+                result -> result != null,
+                () -> new LyricsDraftResult("", providerId, null, clock.instant()),
+                null, null, 1);
+        return execute(task, ctx);
     }
 
     public LyricsDTO fetchLyrics(LyricsQuery query, RequestContext ctx) {

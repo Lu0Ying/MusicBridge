@@ -7,6 +7,8 @@ import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.lyrics.LyricLineDTO;
 import com.musicbridge.provider.lyrics.LyricsDTO;
 import com.musicbridge.provider.lyrics.LyricsQuery;
+import com.musicbridge.error.UserError;
+import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
 import com.musicbridge.provider.manager.ProviderManager;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.settings.SettingsRepository;
@@ -92,6 +94,9 @@ public class LyricsService {
                     RequestContext.withBudget(userId, MAX_EXTERNAL_CALLS, MAX_SWITCHES));
         } catch (ProviderException e) {
             return fromFailure(recordingId, e);
+        } catch (ProviderBudgetExhaustedException e) {
+            return LyricsAvailability.unavailable(recordingId, "UPSTREAM_LIMITED",
+                    "歌词查询超出外部调用预算", DEFAULT_RETRY_AFTER_SECONDS);
         }
         if (result == null || !result.hasMatch()) {
             return LyricsAvailability.unavailable(recordingId, "NO_LYRICS", "未找到匹配歌词", null);
@@ -114,26 +119,51 @@ public class LyricsService {
                 ? language : result.language().trim();
         String sourceRecordId = result.source() == null ? null : result.source().recordId();
         String lyricsId = result.lyricsId();
+        boolean persisted = true;
+        UserError persistenceError = null;
         try {
             Optional<StoredLyrics> saved = lyricsStore.save(recordingId, resultLanguage, sourceProvider,
                     plainText, lines);
             if (saved.isPresent()) {
                 lyricsId = saved.get().lyricsId();
+            } else {
+                persisted = false;
+                persistenceError = UserError.fromCode("LYRICS_PERSIST_FAILED",
+                        "歌词已获取，但保存到本地失败，本次仍可查看", "lyrics", null);
             }
         } catch (RuntimeException e) {
             // 持久化失败不影响本次歌词返回，也不影响曲库/识别链路
-            log.warn("歌词持久化失败 recordingId={}", recordingId, e);
+            persisted = false;
+            persistenceError = UserError.fromCode("LYRICS_PERSIST_FAILED",
+                    "歌词已获取，但保存到本地失败，本次仍可查看", "lyrics", null);
+            log.warn("歌词持久化失败 recordingId={} errorType={}", recordingId,
+                    e.getClass().getSimpleName());
         }
-        return LyricsAvailability.available(recordingId, lyricsId, sourceProvider, sourceRecordId,
-                resultLanguage, plainText, lines);
+        return LyricsAvailability.availableWithPersistence(recordingId, lyricsId, sourceProvider,
+                sourceRecordId, resultLanguage, plainText, lines, persisted, persistenceError);
     }
 
     private LyricsAvailability fromFailure(String recordingId, ProviderException exception) {
+        String providerCode = exception.providerErrorCode();
+        if ("TIMEOUT".equals(providerCode)) {
+            return LyricsAvailability.unavailable(recordingId, "LYRICS_TIMEOUT",
+                    "歌词来源响应超时，请检查网络后重试", null);
+        }
+        if ("NETWORK_ERROR".equals(providerCode)) {
+            return LyricsAvailability.unavailable(recordingId, "LYRICS_NETWORK_ERROR",
+                    "无法连接歌词来源，请检查网络后重试", null);
+        }
+        if ("INVALID_RESPONSE".equals(providerCode)) {
+            return LyricsAvailability.unavailable(recordingId, "LYRICS_FORMAT_ERROR",
+                    "歌词来源返回的数据格式异常，无法解析", null);
+        }
         return switch (exception.errorCode()) {
             case NO_MATCH -> LyricsAvailability.unavailable(recordingId, "NO_LYRICS", "未找到匹配歌词", null);
-            case RATE_LIMITED, QUOTA_EXCEEDED -> LyricsAvailability.unavailable(recordingId,
+            case RATE_LIMITED -> LyricsAvailability.unavailable(recordingId,
                     "UPSTREAM_LIMITED", "歌词来源限流，请稍后重试",
                     retryAfterSeconds(exception.retryAfter()));
+            case QUOTA_EXCEEDED -> LyricsAvailability.unavailable(recordingId,
+                    "QUOTA_EXCEEDED", "歌词来源额度已用尽", null);
             default -> LyricsAvailability.unavailable(recordingId, "PROVIDER_UNAVAILABLE",
                     "歌词来源暂不可用", null);
         };

@@ -99,7 +99,22 @@ public class PreviewService {
             case RATE_LIMITED, QUOTA_EXCEEDED -> PreviewAvailability.unavailable("UPSTREAM_LIMITED",
                     "试听来源限流", retryAfterSeconds(exception.retryAfter()));
             case NO_MATCH -> PreviewAvailability.unavailable("NO_PREVIEW_FOUND", "未找到可用试听", null);
-            default -> PreviewAvailability.unavailable("PROVIDER_UNREACHABLE", "试听来源暂不可用", null);
+            default -> {
+                String providerCode = exception.providerErrorCode();
+                if ("TIMEOUT".equals(providerCode)) {
+                    yield PreviewAvailability.unavailableWithError("PROVIDER_UNREACHABLE",
+                            "试听来源响应超时", null,
+                            com.musicbridge.error.UserError.fromCode("PREVIEW_TIMEOUT",
+                                    "试听来源响应超时", "preview", null));
+                }
+                if ("NETWORK_ERROR".equals(providerCode)) {
+                    yield PreviewAvailability.unavailableWithError("PROVIDER_UNREACHABLE",
+                            "试听来源网络不可达", null,
+                            com.musicbridge.error.UserError.fromCode("PREVIEW_UPSTREAM_FAILED",
+                                    "试听来源网络不可达", "preview", null));
+                }
+                yield PreviewAvailability.unavailable("PROVIDER_UNREACHABLE", "试听来源暂不可用", null);
+            }
         };
     }
 

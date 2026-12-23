@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import java.net.SocketTimeoutException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
@@ -90,10 +91,20 @@ public class RestClientLrclibApiClient implements LrclibApiClient {
             }
             throw normalize(e);
         } catch (ResourceAccessException e) {
-            throw ProviderException.temporary(PROVIDER_ID, "LRCLIB 网络不可达或超时", e);
+            throw temporaryWithCode(e);
         } catch (JsonProcessingException e) {
-            throw ProviderException.temporary(PROVIDER_ID, "LRCLIB 响应无法解析", e);
+            throw new ProviderException(PROVIDER_ID, ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    "LRCLIB 响应无法解析", null, "INVALID_RESPONSE", null, null, e);
         }
+    }
+
+    private ProviderException temporaryWithCode(ResourceAccessException e) {
+        boolean timeout = e.getCause() instanceof SocketTimeoutException
+                || e.getCause() instanceof java.net.SocketException && e.getMessage() != null
+                && e.getMessage().toLowerCase().contains("timed out");
+        return new ProviderException(PROVIDER_ID, ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                timeout ? "LRCLIB 请求超时" : "LRCLIB 网络不可达", null,
+                timeout ? "TIMEOUT" : "NETWORK_ERROR", null, null, e);
     }
 
     private List<LrclibLyrics> toLyrics(JsonNode root) {

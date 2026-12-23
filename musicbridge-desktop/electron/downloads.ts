@@ -284,10 +284,11 @@ export class DownloadManager {
       } else {
         const message = error instanceof Error ? error.message : String(error);
         this.deps.log(`下载失败 taskId=${task.taskId} message=${message}`);
-        await this.deps.client.reportDownloadFailure(task.taskId, 'LOCAL_SAVE_FAILED', message)
+        const failure = classifyLocalSaveFailure(message);
+        await this.deps.client.reportDownloadFailure(task.taskId, failure.code, message)
           .catch(() => undefined);
         this.emit({
-          task: { ...task, status: 'FAILED', errorCode: 'LOCAL_SAVE_FAILED', errorMessage: message },
+          task: { ...task, status: 'FAILED', errorCode: failure.code, errorMessage: message },
           phase: 'FAILED', localFile: null, error: message
         });
       }
@@ -337,6 +338,25 @@ async function writeAll(handle: FileHandle, buffer: Buffer): Promise<void> {
     }
     offset += bytesWritten;
   }
+}
+
+function classifyLocalSaveFailure(message: string): { code: string; retryable: boolean } {
+  if (message.includes('保存目录') || message.includes('根目录') || message.includes('绝对路径')) {
+    return { code: 'LOCAL_MUSIC_DIRECTORY_INVALID', retryable: false };
+  }
+  if (message.includes('同名') || message.includes('EEXIST')) {
+    return { code: 'LOCAL_FILE_NAME_CONFLICT', retryable: false };
+  }
+  if (message.includes('EACCES') || message.includes('ENOSPC') || message.includes('EROFS')
+      || message.includes('EPERM') || message.includes('写入') || message.includes('磁盘')
+      || message.includes('权限')) {
+    return { code: 'LOCAL_FILE_WRITE_FAILED', retryable: true };
+  }
+  if (message.includes('校验失败') || message.includes('HTML') || message.includes('格式')
+      || message.includes('文件头') || message.includes('文件为空')) {
+    return { code: 'LOCAL_FILE_INVALID', retryable: false };
+  }
+  return { code: 'LOCAL_SAVE_FAILED', retryable: true };
 }
 
 function parseJson(text: string): Record<string, unknown> | null {

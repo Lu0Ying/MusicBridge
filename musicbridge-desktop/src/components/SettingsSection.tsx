@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LocalMusicSettings, ProviderConfigView, RuntimeStatus } from '../types';
 import { STATE_LABEL } from '../lib/format';
+import { formatErrorText } from '../lib/errors';
 
 export interface SettingsSectionProps {
   authenticated: boolean;
@@ -17,6 +18,14 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [translationTarget, setTranslationTarget] = useState('zh-CN');
   const [deeplKeyConfigured, setDeeplKeyConfigured] = useState(false);
   const [deeplApiKey, setDeeplApiKey] = useState('');
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiModel, setAiModel] = useState('');
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiApiKeyConfigured, setAiApiKeyConfigured] = useState(false);
+  const [aiProviderReady, setAiProviderReady] = useState(false);
+  const [aiProviderEnabled, setAiProviderEnabled] = useState(false);
+  const [aiMissingItems, setAiMissingItems] = useState<string[]>([]);
   const [providers, setProviders] = useState<ProviderConfigView[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -40,7 +49,7 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.getSettings();
       if (!outcome.ok || !outcome.settings) {
-        setError(`设置加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+        setError(formatErrorText(outcome.error, '设置加载失败'));
         return;
       }
       setLanguage(outcome.settings.lyrics.language);
@@ -48,6 +57,14 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setTranslationProvider(outcome.settings.translation.provider);
       setTranslationTarget(outcome.settings.translation.targetLanguage);
       setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
+      setAiEnabled(outcome.settings.aiLyrics.enabled);
+      setAiBaseUrl(outcome.settings.aiLyrics.baseUrl ?? '');
+      setAiModel(outcome.settings.aiLyrics.model ?? '');
+      setAiApiKeyConfigured(outcome.settings.aiLyrics.apiKeyConfigured);
+      setAiProviderReady(outcome.settings.aiLyrics.providerReady);
+      setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
+      setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
+      setAiApiKey('');
       setProviders(outcome.settings.providers);
       setLoaded(true);
     } catch (err) {
@@ -139,6 +156,14 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       if (deeplApiKey.trim()) {
         translationUpdate.deeplApiKey = deeplApiKey.trim();
       }
+      const aiUpdate: { enabled: boolean; baseUrl: string; model: string; apiKey?: string } = {
+        enabled: aiEnabled,
+        baseUrl: aiBaseUrl.trim(),
+        model: aiModel.trim()
+      };
+      if (aiApiKey.trim()) {
+        aiUpdate.apiKey = aiApiKey.trim();
+      }
       const outcome = await window.musicbridge.updateSettings(
         { language: language.trim(), preferSynced },
         providers.map((provider) => ({
@@ -146,10 +171,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
           enabled: provider.enabled,
           priority: provider.priority
         })),
-        translationUpdate
+        translationUpdate,
+        aiUpdate
       );
       if (!outcome.ok || !outcome.settings) {
-        setError(`设置保存失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+        setError(formatErrorText(outcome.error, '设置保存失败'));
         return;
       }
       setLanguage(outcome.settings.lyrics.language);
@@ -158,6 +184,14 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setTranslationTarget(outcome.settings.translation.targetLanguage);
       setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
       setDeeplApiKey('');
+      setAiEnabled(outcome.settings.aiLyrics.enabled);
+      setAiBaseUrl(outcome.settings.aiLyrics.baseUrl ?? '');
+      setAiModel(outcome.settings.aiLyrics.model ?? '');
+      setAiApiKeyConfigured(outcome.settings.aiLyrics.apiKeyConfigured);
+      setAiProviderReady(outcome.settings.aiLyrics.providerReady);
+      setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
+      setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
+      setAiApiKey('');
       setProviders(outcome.settings.providers);
       setNotice('设置已保存，重启后仍会保留。');
     } catch (err) {
@@ -258,6 +292,63 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
         />
         启用 DeepL 在线翻译（默认关闭；需同时配置 API Key 并选择 DeepL 作为翻译 Provider）
       </label>
+
+      <h3>AI 歌词草稿生成</h3>
+      <p className="hint">
+        AI 歌词生成默认关闭，只在你主动点击生成时调用配置的模型服务；生成结果仅作为原创歌词草稿（AI_DRAFT），
+        不会覆盖原始歌词、翻译或音译，也不支持还原或仿写已有歌曲歌词。
+        接口兼容 OpenAI Chat Completions（可配置兼容服务或本地服务）；API Key 只提交给后端保存，不会回显。
+      </p>
+      <label className="ack">
+        <input
+          type="checkbox"
+          checked={aiEnabled}
+          disabled={!ready || loading || saving}
+          onChange={(event) => setAiEnabled(event.target.checked)}
+        />
+        启用 AI 原创歌词草稿生成（默认关闭；关闭时后端拒绝所有生成请求）
+      </label>
+      <div className="field">
+        <label htmlFor="settings-ai-base-url">模型服务 Base URL</label>
+        <input
+          id="settings-ai-base-url"
+          value={aiBaseUrl}
+          maxLength={512}
+          placeholder="例如 https://api.example.com/v1 或 http://127.0.0.1:11434/v1"
+          disabled={!ready || loading || saving}
+          onChange={(event) => setAiBaseUrl(event.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="settings-ai-model">模型名称</label>
+        <input
+          id="settings-ai-model"
+          value={aiModel}
+          maxLength={128}
+          placeholder="例如 gpt-4o-mini / local-model"
+          disabled={!ready || loading || saving}
+          onChange={(event) => setAiModel(event.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="settings-ai-key">模型服务 API Key（可选，仅后端保存）</label>
+        <input
+          id="settings-ai-key"
+          type="password"
+          autoComplete="off"
+          value={aiApiKey}
+          maxLength={512}
+          placeholder={aiApiKeyConfigured ? '已配置（留空保持不变）' : '未配置，输入后保存到后端'}
+          disabled={!ready || loading || saving}
+          onChange={(event) => setAiApiKey(event.target.value)}
+        />
+        <p className="hint">
+          {aiApiKeyConfigured ? '后端已配置模型 API Key（不会回显）。' : '尚未配置模型 API Key（本机回环服务可免 Key）。'}
+          {' '}Provider 状态：{aiProviderReady ? '配置就绪' : '配置不完整'}
+          {aiProviderEnabled ? ' · 已启用' : ' · 未启用'}
+          {aiMissingItems.length > 0 ? ` · 缺少：${aiMissingItems.join('、')}` : ''}
+        </p>
+      </div>
 
       <h3>本地音乐</h3>
       <p className="hint">

@@ -387,8 +387,66 @@ function registerIpc(
     }
     return recognitionRef.transliterateLyrics(recordingId);
   });
+  ipcMain.handle('lyrics-draft:list', (_event, page: unknown, size: unknown, recordingId: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    if (recordingId !== undefined && recordingId !== null && typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return recognitionRef.listLyricsDrafts(page, size, typeof recordingId === 'string' ? recordingId : null);
+  });
+  ipcMain.handle('lyrics-draft:generate', (_event, input: unknown) => {
+    if (typeof input !== 'object' || input === null) {
+      throw new Error('生成参数必须是对象');
+    }
+    const record = input as Record<string, unknown>;
+    if (typeof record.theme !== 'string' || typeof record.targetLanguage !== 'string') {
+      throw new Error('theme 与 targetLanguage 必须是字符串');
+    }
+    const optionalString = (value: unknown, field: string): string | null => {
+      if (value === undefined || value === null) {
+        return null;
+      }
+      if (typeof value !== 'string') {
+        throw new Error(`${field} 必须是字符串`);
+      }
+      return value;
+    };
+    const recordingId = optionalString(record.recordingId, 'recordingId');
+    if (recordingId !== null && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(recordingId)) {
+      throw new Error('recordingId 不是合法 UUID');
+    }
+    return recognitionRef.generateLyricsDraft({
+      recordingId,
+      theme: record.theme,
+      targetLanguage: record.targetLanguage,
+      mood: optionalString(record.mood, 'mood'),
+      style: optionalString(record.style, 'style'),
+      structure: optionalString(record.structure, 'structure')
+    });
+  });
+  ipcMain.handle('lyrics-draft:get', (_event, draftId: unknown) => {
+    if (typeof draftId !== 'string') {
+      throw new Error('draftId 必须是字符串');
+    }
+    return recognitionRef.getLyricsDraft(draftId);
+  });
+  ipcMain.handle('lyrics-draft:update', (_event, draftId: unknown, content: unknown) => {
+    if (typeof draftId !== 'string' || typeof content !== 'string') {
+      throw new Error('draftId 与 content 必须是字符串');
+    }
+    return recognitionRef.updateLyricsDraft(draftId, content);
+  });
+  ipcMain.handle('lyrics-draft:delete', (_event, draftId: unknown) => {
+    if (typeof draftId !== 'string') {
+      throw new Error('draftId 必须是字符串');
+    }
+    return recognitionRef.deleteLyricsDraft(draftId);
+  });
   ipcMain.handle('settings:get', () => recognitionRef.getSettings());
-  ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown, translation: unknown) => {
+  ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown, translation: unknown,
+                                     aiLyrics: unknown) => {
     const lyricsRecord = typeof lyrics === 'object' && lyrics !== null
       ? lyrics as Record<string, unknown> : null;
     if (!lyricsRecord || typeof lyricsRecord.language !== 'string'
@@ -432,10 +490,43 @@ function registerIpc(
         translationUpdate.deeplApiKey = record.deeplApiKey;
       }
     }
+    let aiUpdate: { enabled?: boolean; baseUrl?: string; model?: string; apiKey?: string } | undefined;
+    if (aiLyrics !== undefined && aiLyrics !== null) {
+      const record = typeof aiLyrics === 'object' ? aiLyrics as Record<string, unknown> : null;
+      if (!record) {
+        throw new Error('aiLyrics 必须是对象');
+      }
+      aiUpdate = {};
+      if (record.enabled !== undefined) {
+        if (typeof record.enabled !== 'boolean') {
+          throw new Error('aiLyrics.enabled 必须是布尔值');
+        }
+        aiUpdate.enabled = record.enabled;
+      }
+      if (record.baseUrl !== undefined) {
+        if (typeof record.baseUrl !== 'string') {
+          throw new Error('aiLyrics.baseUrl 必须是字符串');
+        }
+        aiUpdate.baseUrl = record.baseUrl;
+      }
+      if (record.model !== undefined) {
+        if (typeof record.model !== 'string') {
+          throw new Error('aiLyrics.model 必须是字符串');
+        }
+        aiUpdate.model = record.model;
+      }
+      if (record.apiKey !== undefined) {
+        if (typeof record.apiKey !== 'string') {
+          throw new Error('aiLyrics.apiKey 必须是字符串');
+        }
+        aiUpdate.apiKey = record.apiKey;
+      }
+    }
     return recognitionRef.updateSettings(
       { language: lyricsRecord.language, preferSynced: lyricsRecord.preferSynced },
       updates,
-      translationUpdate
+      translationUpdate,
+      aiUpdate
     );
   });
 

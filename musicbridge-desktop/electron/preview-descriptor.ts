@@ -35,6 +35,14 @@ export interface EnrichCoverView {
   size: number | null;
   source: string | null;
   reason: string | null;
+  error?: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    details: Record<string, unknown>;
+    source: string | null;
+    timestamp: string | null;
+  } | null;
 }
 
 export interface EnrichConflictView {
@@ -55,6 +63,22 @@ export interface EnrichView {
   provenance: Record<string, string>;
   conflicts: EnrichConflictView[];
   generatedAt: string | null;
+  error?: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    details: Record<string, unknown>;
+    source: string | null;
+    timestamp: string | null;
+  } | null;
+  warnings?: Array<{
+    code: string;
+    message: string;
+    retryable: boolean;
+    details: Record<string, unknown>;
+    source: string | null;
+    timestamp: string | null;
+  }>;
 }
 
 export interface PreviewView {
@@ -69,6 +93,14 @@ export interface PreviewView {
   downloadAllowed: boolean;
   reason: string | null;
   retryAfterSeconds: number | null;
+  error: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    details: Record<string, unknown>;
+    source: string | null;
+    timestamp: string | null;
+  } | null;
 }
 
 export interface ParsedPreview {
@@ -228,7 +260,8 @@ function parseCover(value: unknown): EnrichCoverView {
     available: bool(record?.available),
     size: optNum(record?.size),
     source: optStr(record?.source),
-    reason: optStr(record?.reason)
+    reason: optStr(record?.reason),
+    error: parsePreviewError(record?.error)
   };
 }
 
@@ -275,7 +308,11 @@ export function parseEnrichBody(value: unknown): EnrichView | null {
     cover: parseCover(record.cover),
     provenance: stringMap(record.provenance),
     conflicts: parseConflicts(record.conflicts),
-    generatedAt: optStr(record.generatedAt)
+    generatedAt: optStr(record.generatedAt),
+    error: parsePreviewError(record.error),
+    warnings: Array.isArray(record.warnings)
+      ? record.warnings.map(parsePreviewError).filter((item): item is NonNullable<typeof item> => item !== null)
+      : []
   };
 }
 
@@ -310,18 +347,45 @@ export function parsePreviewBody(value: unknown): ParsedPreview | null {
       expiresAtMs: expiresAtMs !== null && Number.isFinite(expiresAtMs) ? expiresAtMs : null,
       downloadAllowed: bool(record.downloadAllowed),
       reason: optStr(record.reason),
-      retryAfterSeconds: optNum(record.retryAfterSeconds)
+      retryAfterSeconds: optNum(record.retryAfterSeconds),
+      error: parsePreviewError(record.error)
     },
     streamPath: record.available ? sanitizeStreamPath(record.streamUrl) : null
   };
 }
 
-export function isRetryablePreviewReason(reason: string | null): boolean {
+function parsePreviewError(value: unknown): PreviewView['error'] {
+  const record = asRecord(value);
+  const code = str(record?.code);
+  if (!record || !code) {
+    return null;
+  }
+  return {
+    code,
+    message: str(record.message, '试听暂不可用，请稍后重试'),
+    retryable: bool(record.retryable),
+    details: asRecord(record.details) ?? {},
+    source: optStr(record.source),
+    timestamp: optStr(record.timestamp)
+  };
+}
+
+export function isRetryablePreviewReason(reason: string | null,
+                                         error?: PreviewView['error'] | null): boolean {
+  if (error) {
+    return error.retryable;
+  }
   return reason !== null && RETRYABLE_REASONS.has(reason);
 }
 
 /** reason → 中文文案；未知 reason 回退通用文案，绝不展示 detail 原文 */
-export function previewReasonText(reason: string | null, retryAfterSeconds: number | null = null): string {
+export function previewReasonText(reason: string | null, retryAfterSeconds: number | null = null,
+                                   error?: PreviewView['error'] | null): string {
+  if (error?.message) {
+    const suffix = reason === 'UPSTREAM_LIMITED' && retryAfterSeconds !== null && retryAfterSeconds > 0
+      ? `（约 ${retryAfterSeconds} 秒后）` : '';
+    return `${error.message}${suffix}`;
+  }
   const base = reason !== null ? PREVIEW_REASON_TEXT[reason] : undefined;
   if (!base) {
     return '试听暂不可用，请稍后重试';

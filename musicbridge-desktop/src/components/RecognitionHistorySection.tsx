@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RecognitionHistoryPage, RuntimeStatus } from '../types';
 import { formatTime, RECOGNITION_STATUS_LABEL, STATE_LABEL } from '../lib/format';
+import { formatErrorText } from '../lib/errors';
 
 export interface RecognitionHistorySectionProps {
   authenticated: boolean;
@@ -38,7 +39,7 @@ export function RecognitionHistorySection(props: RecognitionHistorySectionProps)
       );
       if (!outcome.ok || !outcome.page) {
         setError(
-          `识别历史加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '识别历史加载失败')
         );
         return;
       }
@@ -113,7 +114,9 @@ export function RecognitionHistorySection(props: RecognitionHistorySectionProps)
                   </p>
                   <p className="hint">
                     识别时间：{formatTime(item.recognizedAt)}
-                    {item.errorCode ? ` · 错误码：${item.errorCode}` : ''}
+                    {item.error
+                      ? ` · 失败说明：${item.error.message}（${item.error.code}${item.error.retryable ? ' · 可重试' : ' · 不可重试'}）`
+                      : item.errorCode ? ` · 错误码：${item.errorCode}` : ''}
                     {item.providerId ? ` · Provider：${item.providerId}` : ''}
                   </p>
                 </article>

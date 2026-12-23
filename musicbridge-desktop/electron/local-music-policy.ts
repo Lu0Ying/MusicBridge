@@ -93,6 +93,14 @@ export interface DownloadTaskView {
   createdAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  error?: {
+    code: string;
+    message: string;
+    retryable: boolean;
+    details: Record<string, unknown>;
+    source: string | null;
+    timestamp: string | null;
+  } | null;
 }
 
 export interface DownloadUpdateEvent {

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { ErrorNotice } from './ErrorNotice';
+import { formatErrorText } from '../lib/errors';
 import type {
   DownloadTaskView,
   DownloadUpdateEvent,
@@ -25,8 +27,12 @@ const TASK_STATUS_LABEL: Record<string, string> = {
 
 const DOWNLOAD_REASON_TEXT: Record<string, string> = {
   PROVIDER_DISABLED: '没有启用且配置完整的下载来源',
-  NO_DOWNLOAD_SOURCE: '未找到明确允许完整下载且与歌曲匹配的来源，因此不提供下载按钮',
-  DOWNLOAD_NOT_ALLOWED: '来源未明确允许完整下载或缺少许可信息',
+  NO_DOWNLOAD_SOURCE: '当前歌曲没有可用的合法完整音乐下载来源',
+  DOWNLOAD_NOT_ALLOWED: '来源许可不符合要求或未明确允许完整下载',
+  LICENSE_NOT_ALLOWED: '来源缺少明确允许下载的许可信息，无法提供下载',
+  SOURCE_ACCESS_RESTRICTED: '来源访问受限，无法提供完整文件下载',
+  SOURCE_MISMATCH: '找到的来源与歌曲信息不匹配，未提供下载',
+  UNSUPPORTED_FORMAT: '来源不支持可下载的目标音频格式',
   UPSTREAM_LIMITED: '来源限流，请稍后重试',
   PROVIDER_UNAVAILABLE: '来源暂不可用，请稍后重试'
 };
@@ -111,7 +117,7 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
       if (!outcome.ok || !outcome.sources) {
         setSources(null);
         setSourcesError(
-          `来源查询失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '来源查询失败')
         );
         return;
       }
@@ -128,7 +134,7 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
     try {
       const outcome = await window.musicbridge.listLocalFiles(recordingId);
       if (!outcome.ok) {
-        setLocalError(outcome.error ?? '读取本地文件失败');
+        setLocalError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_SAVE_FAILED', message: outcome.error, retryable: outcome.retryable }, '读取本地文件失败') : '读取本地文件失败');
         return;
       }
       setLocalFiles(outcome.files);
@@ -147,7 +153,7 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
       const outcome = await window.musicbridge.listDownloads(0, 50);
       if (!outcome.ok) {
         setTasksError(
-          `下载任务加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '下载任务加载失败')
         );
         return;
       }
@@ -249,7 +255,11 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
       const outcome = await window.musicbridge.importLocalFile(recordingId, title, artists);
       if (!outcome.ok) {
         if (outcome.error) {
-          setLocalError(outcome.error);
+          setLocalError(formatErrorText({
+            kind: outcome.errorCode ?? 'LOCAL_FILE_INVALID',
+            message: outcome.error,
+            retryable: outcome.retryable
+          }, '导入本地文件失败'));
         }
         return;
       }
@@ -271,7 +281,7 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
     try {
       const outcome = await window.musicbridge.openLocalFileFolder(fileId);
       if (!outcome.ok) {
-        setLocalError(outcome.error ?? '打开目录失败');
+        setLocalError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_FILE_NOT_FOUND', message: outcome.error, retryable: outcome.retryable }, '打开目录失败') : '打开目录失败');
       }
     } catch (error) {
       setLocalError(`打开目录异常：${error instanceof Error ? error.message : String(error)}`);
@@ -293,7 +303,7 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
     try {
       const outcome = await window.musicbridge.removeLocalFile(file.id, deletePhysical);
       if (!outcome.ok) {
-        setLocalError(outcome.error ?? '操作失败');
+        setLocalError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_SAVE_FAILED', message: outcome.error, retryable: outcome.retryable }, '操作失败') : '操作失败');
         return;
       }
       setLocalFiles((prev) => prev.filter((item) => item.id !== file.id));
@@ -475,7 +485,9 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
                       <div className="progress-fill" style={{ width: `${percent}%` }} />
                     </div>
                   ) : null}
-                  {task.errorCode || task.errorMessage ? (
+                  {task.error ? (
+                    <ErrorNotice error={task.error} prefix="任务失败" />
+                  ) : task.errorCode || task.errorMessage ? (
                     <p className="failure">
                       失败原因：{task.errorCode ?? 'ERROR'} · {task.errorMessage ?? '未知错误'}
                     </p>
@@ -526,6 +538,20 @@ export function SongAcquisitionPanel(props: SongAcquisitionPanelProps): JSX.Elem
                   大小：{formatBytes(file.sizeBytes)} · 来源：{file.sourceProvider}
                   {file.license ? ` · 许可：${file.license}` : ''}
                 </p>
+                {file.status === 'MISSING' ? (
+                  <ErrorNotice error={{
+                    code: 'LOCAL_FILE_NOT_FOUND',
+                    message: '本地音乐文件已不存在，请重新关联文件。',
+                    retryable: false
+                  }} />
+                ) : null}
+                {file.status === 'MODIFIED' ? (
+                  <ErrorNotice error={{
+                    code: 'LOCAL_FILE_MODIFIED',
+                    message: '本地音乐文件大小或内容已变化，请检查文件。',
+                    retryable: false
+                  }} />
+                ) : null}
                 <div className="actions">
                   <button type="button"
                     disabled={busyFileId === file.id}

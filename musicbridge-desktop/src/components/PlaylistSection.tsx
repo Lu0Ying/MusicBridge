@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LibraryItem, PlaylistItemsPage, PlaylistSummary, RuntimeStatus } from '../types';
 import { formatAlbum, formatTime, STATE_LABEL } from '../lib/format';
+import { formatErrorText } from '../lib/errors';
 
 export interface PlaylistSectionProps {
   authenticated: boolean;
@@ -33,7 +34,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.listPlaylists();
       if (!outcome.ok || !outcome.items) {
-        setError(`歌单加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+        setError(formatErrorText(outcome.error, '歌单加载失败'));
         return;
       }
       setPlaylists(outcome.items);
@@ -71,7 +72,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.listPlaylistItems(playlistId, 0, 100);
       if (!outcome.ok || !outcome.page) {
-        setError(`歌单歌曲加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+        setError(formatErrorText(outcome.error, '歌单歌曲加载失败'));
         return;
       }
       setSelectedPage(outcome.page);
@@ -94,7 +95,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     setNotice('');
     const outcome = await window.musicbridge.createPlaylist(newTitle.trim());
     if (!outcome.ok || !outcome.playlist) {
-      setError(`创建歌单失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+      setError(formatErrorText(outcome.error, '创建歌单失败'));
       return;
     }
     setNewTitle('');
@@ -107,7 +108,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     setNotice('');
     const outcome = await window.musicbridge.renamePlaylist(playlistId, editTitle.trim());
     if (!outcome.ok || !outcome.playlist) {
-      setError(`重命名失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+      setError(formatErrorText(outcome.error, '重命名失败'));
       return;
     }
     setEditingId(null);
@@ -127,7 +128,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     setNotice('');
     const outcome = await window.musicbridge.deletePlaylist(playlist.playlistId);
     if (!outcome.ok) {
-      setError(`删除歌单失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+      setError(formatErrorText(outcome.error, '删除歌单失败'));
       return;
     }
     setNotice(`已删除歌单「${playlist.title}」（歌曲仍保留在曲库）`);
@@ -147,7 +148,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     setNotice('');
     const outcome = await window.musicbridge.addPlaylistItem(playlistId, recordingToAdd);
     if (!outcome.ok) {
-      setError(`添加歌曲失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+      setError(formatErrorText(outcome.error, '添加歌曲失败'));
       return;
     }
     setNotice(outcome.added ? '已添加到歌单' : '该歌曲已在歌单中（未重复添加）');
@@ -160,7 +161,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
     setNotice('');
     const outcome = await window.musicbridge.removePlaylistItem(playlistId, recordingId);
     if (!outcome.ok) {
-      setError(`移除歌曲失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`);
+      setError(formatErrorText(outcome.error, '移除歌曲失败'));
       return;
     }
     setNotice('已从歌单移除（曲库与收藏状态不受影响）');

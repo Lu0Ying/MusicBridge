@@ -81,6 +81,8 @@ public class ProviderProperties {
         private BigDecimal costPerUnit = null;
         private String apiKey = "";
         private String baseUrl = "";
+        /** AI 文本生成等服务使用的模型标识（非密钥）；未配置时为空 */
+        private String model = "";
 
         public boolean isEnabled() {
             return enabled;
@@ -152,6 +154,14 @@ public class ProviderProperties {
 
         public void setBaseUrl(String baseUrl) {
             this.baseUrl = baseUrl;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
         }
     }
 

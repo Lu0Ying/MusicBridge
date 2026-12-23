@@ -1,5 +1,7 @@
 package com.musicbridge.web.download;
 
+import com.musicbridge.error.UserError;
+
 import java.util.List;
 
 /**
@@ -12,7 +14,8 @@ public record RecordingSourcesResponse(
         String downloadUnavailableDetail,
         Integer retryAfterSeconds,
         List<DownloadSourceResponse> downloadSources,
-        List<SourceCapabilityResponse> capabilities) {
+        List<SourceCapabilityResponse> capabilities,
+        UserError error) {
 
     public record DownloadSourceResponse(
             String sourceId,
@@ -37,6 +40,7 @@ public record RecordingSourcesResponse(
             boolean available,
             String reason,
             String detail,
-            String url) {
+            String url,
+            UserError error) {
     }
 }

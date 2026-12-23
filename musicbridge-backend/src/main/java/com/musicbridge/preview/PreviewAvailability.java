@@ -1,5 +1,7 @@
 package com.musicbridge.preview;
 
+import com.musicbridge.error.UserError;
+
 import java.time.Instant;
 
 /**
@@ -17,16 +19,23 @@ public record PreviewAvailability(boolean available,
                                   boolean downloadAllowed,
                                   String reason,
                                   String detail,
-                                  Integer retryAfterSeconds) {
+                                  Integer retryAfterSeconds,
+                                  UserError error) {
 
     public static PreviewAvailability streaming(String source, String region, Integer durationSeconds,
                                                 String mimeType, String streamUrl, Instant expiresAt) {
         return new PreviewAvailability(true, source, region, durationSeconds, mimeType, streamUrl, expiresAt,
-                PreviewCompliance.LICENSE, false, null, null, null);
+                PreviewCompliance.LICENSE, false, null, null, null, null);
     }
 
     public static PreviewAvailability unavailable(String reason, String detail, Integer retryAfterSeconds) {
+        return unavailableWithError(reason, detail, retryAfterSeconds,
+                UserError.fromCode(reason, detail, "preview", null));
+    }
+
+    public static PreviewAvailability unavailableWithError(String reason, String detail,
+                                                           Integer retryAfterSeconds, UserError error) {
         return new PreviewAvailability(false, null, null, null, null, null, null,
-                PreviewCompliance.LICENSE, false, reason, detail, retryAfterSeconds);
+                PreviewCompliance.LICENSE, false, reason, detail, retryAfterSeconds, error);
     }
 }

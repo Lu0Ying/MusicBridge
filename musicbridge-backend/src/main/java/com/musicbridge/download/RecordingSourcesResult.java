@@ -37,6 +37,16 @@ public record RecordingSourcesResult(
             boolean available,
             String reason,
             String detail,
-            String url) {
+            String url,
+            com.musicbridge.error.UserError error) {
+
+        public SourceCapabilityStatus(String capability, boolean available, String reason,
+                                      String detail, String url) {
+            this(capability, available, reason, detail, url,
+                    available || reason == null || reason.isBlank() ? null
+                            : com.musicbridge.error.UserError.fromCode(reason, detail,
+                            "download".equalsIgnoreCase(capability) || "DOWNLOAD".equalsIgnoreCase(capability)
+                                    ? "download" : "preview", null));
+        }
     }
 }

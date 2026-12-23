@@ -23,8 +23,11 @@ final class TaskErrorMessages {
             Map.entry("PROVIDER_QUOTA_EXCEEDED", "识别服务额度已用尽，请稍后重试或更换账号"),
             // 限流
             Map.entry("PROVIDER_RATE_LIMITED", "识别请求过于频繁，已被限流，请稍后重试"),
-            // 超时
+            // 超时（任务级与 Provider 请求级区分）
             Map.entry("TIMEOUT", "识别超时，请重试"),
+            Map.entry("PROVIDER_TIMEOUT", "识别服务响应超时，请检查网络后重试"),
+            Map.entry("PROVIDER_NETWORK_ERROR", "无法连接识别服务，请检查网络后重试"),
+            Map.entry("INVALID_AUDIO", "音频数据无效或格式不受支持，请重新录制或导入"),
             // 预算耗尽：本地停止对外请求
             Map.entry("BUDGET_EXCEEDED", "本次识别已超出调用预算，已停止对外请求"),
             // 服务重启中断

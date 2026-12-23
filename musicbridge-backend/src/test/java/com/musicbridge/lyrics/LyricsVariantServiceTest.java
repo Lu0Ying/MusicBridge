@@ -116,6 +116,45 @@ class LyricsVariantServiceTest {
     }
 
     @Test
+    void mapsArgosNotInstalledQuotaTimeoutNetworkAndPersistenceFailure() {
+        doThrow(new ProviderException("argos", ProviderErrorCode.UNSUPPORTED_INPUT,
+                "Argos 未安装", null, "ARGOS_NOT_INSTALLED", null, null, null))
+                .when(providerManager).translateFrom(eq("argos"), any(), any());
+        LyricsVariantView notInstalled = service.translate(USER, RECORDING_ID, null);
+        assertEquals("ARGOS_NOT_INSTALLED", notInstalled.reason());
+        assertEquals("ARGOS_NOT_INSTALLED", notInstalled.error().code());
+        assertFalse(notInstalled.error().retryable());
+
+        doThrow(new ProviderException("argos", ProviderErrorCode.QUOTA_EXCEEDED,
+                "quota", null, "QUOTA_EXCEEDED", 429, null, null))
+                .when(providerManager).translateFrom(eq("argos"), any(), any());
+        assertEquals("QUOTA_EXCEEDED", service.translate(USER, RECORDING_ID, null).reason());
+
+        doThrow(new ProviderException("argos", ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                "timeout", null, "TIMEOUT", null, null, null))
+                .when(providerManager).translateFrom(eq("argos"), any(), any());
+        LyricsVariantView timeout = service.translate(USER, RECORDING_ID, null);
+        assertEquals("TRANSLATION_TIMEOUT", timeout.reason());
+        assertTrue(timeout.error().retryable());
+
+        doThrow(new ProviderException("argos", ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                "network", null, "NETWORK_ERROR", null, null, null))
+                .when(providerManager).translateFrom(eq("argos"), any(), any());
+        assertEquals("TRANSLATION_NETWORK_ERROR", service.translate(USER, RECORDING_ID, null).reason());
+
+        when(providerManager.translateFrom(eq("argos"), any(), any()))
+                .thenReturn(new TranslationResult(List.of("Hello", "World"), "zh-CN", "en",
+                        "argos", new SourceRef("argos", null, "ARGOS_OFFLINE", NOW)));
+        doThrow(new RuntimeException("db down")).when(lyricsStore).saveVariant(anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), any());
+        LyricsVariantView persistenceFailed = service.translate(USER, RECORDING_ID, null);
+        assertTrue(persistenceFailed.available());
+        assertFalse(persistenceFailed.persisted());
+        assertEquals("VARIANT_PERSIST_FAILED", persistenceFailed.persistenceError().code());
+        assertEquals("Hello", persistenceFailed.lines().get(0).text());
+    }
+
+    @Test
     void cachedTranslationSkipsProvider() {
         when(lyricsStore.findVariant(RECORDING_ID, "TRANSLATION", "en", "argos"))
                 .thenReturn(Optional.of(new StoredLyrics("tr-1", RECORDING_ID, "orig-1", "en", "argos",

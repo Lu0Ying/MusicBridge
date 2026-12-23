@@ -1,6 +1,7 @@
 package com.musicbridge.web.recognitions;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.musicbridge.error.UserError;
 import com.musicbridge.preview.PreviewAvailability;
 
 import java.time.Instant;
@@ -22,12 +23,14 @@ public record PreviewResponse(boolean available,
                               boolean downloadAllowed,
                               String reason,
                               String detail,
-                              Integer retryAfterSeconds) {
+                              Integer retryAfterSeconds,
+                              UserError error) {
 
     static PreviewResponse from(PreviewAvailability availability) {
         return new PreviewResponse(availability.available(), availability.source(), availability.region(),
                 availability.durationSeconds(), availability.mimeType(), availability.streamUrl(),
                 availability.expiresAt(), availability.license(), availability.downloadAllowed(),
-                availability.reason(), availability.detail(), availability.retryAfterSeconds());
+                availability.reason(), availability.detail(), availability.retryAfterSeconds(),
+                availability.error());
     }
 }

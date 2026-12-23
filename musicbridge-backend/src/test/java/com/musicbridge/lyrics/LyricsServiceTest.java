@@ -220,6 +220,40 @@ class LyricsServiceTest {
 
         assertTrue(result.available());
         assertEquals("歌词", result.plainText());
+        assertFalse(result.persisted(), "持久化失败必须与获取成功区分");
+        assertEquals("LYRICS_PERSIST_FAILED", result.persistenceError().code());
+        assertTrue(result.persistenceError().retryable());
+    }
+
+    @Test
+    void mapsTimeoutNetworkFormatAndQuotaLyricsErrors() {
+        doThrow(new ProviderException("lrclib", com.musicbridge.provider.error.ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                "timeout", null, "TIMEOUT", null, null, null))
+                .when(providerManager).fetchLyrics(any(), any());
+        LyricsAvailability timeout = service.get(USER, RECORDING_ID, null, null);
+        assertEquals("LYRICS_TIMEOUT", timeout.reason());
+        assertTrue(timeout.error().retryable());
+
+        doThrow(new ProviderException("lrclib", com.musicbridge.provider.error.ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                "network", null, "NETWORK_ERROR", null, null, null))
+                .when(providerManager).fetchLyrics(any(), any());
+        LyricsAvailability network = service.get(USER, RECORDING_ID, null, null);
+        assertEquals("LYRICS_NETWORK_ERROR", network.reason());
+        assertTrue(network.error().retryable());
+
+        doThrow(new ProviderException("lrclib", com.musicbridge.provider.error.ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                "bad json", null, "INVALID_RESPONSE", null, null, null))
+                .when(providerManager).fetchLyrics(any(), any());
+        LyricsAvailability format = service.get(USER, RECORDING_ID, null, null);
+        assertEquals("LYRICS_FORMAT_ERROR", format.reason());
+        assertFalse(format.error().retryable());
+
+        doThrow(new ProviderException("lrclib", com.musicbridge.provider.error.ProviderErrorCode.QUOTA_EXCEEDED,
+                "quota", null, "QUOTA_EXCEEDED", 429, null, null))
+                .when(providerManager).fetchLyrics(any(), any());
+        LyricsAvailability quota = service.get(USER, RECORDING_ID, null, null);
+        assertEquals("QUOTA_EXCEEDED", quota.reason());
+        assertFalse(quota.error().retryable());
     }
 
     @Test

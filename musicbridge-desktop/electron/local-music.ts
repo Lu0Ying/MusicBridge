@@ -18,6 +18,8 @@ import { LocalMusicStore } from './local-music-store';
 export interface LocalMusicOutcome {
   ok: boolean;
   error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
 }
 
 export interface LocalFileOutcome extends LocalMusicOutcome {
@@ -66,6 +68,8 @@ export class LocalMusicService {
         ok: false,
         settings: this.getSettings(),
         canceled: false,
+        errorCode: 'LOCAL_MUSIC_DIRECTORY_INVALID',
+        retryable: false,
         error: `保存目录不可用：${error instanceof Error ? error.message : String(error)}`
       };
     }
@@ -143,14 +147,16 @@ export class LocalMusicService {
         return { ok: false, file: null, error: '所选路径不是普通文件' };
       }
     } catch {
-      return { ok: false, file: null, error: '所选文件不存在或无法读取' };
+      return { ok: false, file: null, error: '所选文件不存在或无法读取', errorCode: 'LOCAL_FILE_INVALID', retryable: false };
     }
     const inspected = inspectDownloadedFile(filePath);
     if (!inspected.valid || !inspected.format) {
       return {
         ok: false,
         file: null,
-        error: `本地文件校验失败：${inspected.reasons.join('；')}`
+        error: `本地文件校验失败：${inspected.reasons.join('；')}`,
+        errorCode: 'LOCAL_FILE_INVALID',
+        retryable: false
       };
     }
     const existing = this.store.findFileByPath(recordingId, filePath);
@@ -183,7 +189,9 @@ export class LocalMusicService {
       return {
         ok: false,
         file: null,
-        error: `保存本地文件索引失败：${error instanceof Error ? error.message : String(error)}`
+        error: `保存本地文件索引失败：${error instanceof Error ? error.message : String(error)}`,
+        errorCode: 'LOCAL_SAVE_FAILED',
+        retryable: true
       };
     }
   }
@@ -191,7 +199,7 @@ export class LocalMusicService {
   openContainingFolder(fileId: string): LocalMusicOutcome {
     const record = this.store.findFile(fileId);
     if (!record) {
-      return { ok: false, error: '本地文件关联不存在' };
+      return { ok: false, error: '本地文件关联不存在', errorCode: 'LOCAL_FILE_NOT_FOUND', retryable: false };
     }
     if (existsSync(record.filePath)) {
       shell.showItemInFolder(record.filePath);
@@ -202,7 +210,10 @@ export class LocalMusicService {
       void shell.openPath(parent);
       return { ok: true, error: null };
     }
-    return { ok: false, error: '文件及其所在目录均不存在，文件可能已被移动或删除' };
+    return {
+      ok: false, error: '文件及其所在目录均不存在，文件可能已被移动或删除',
+      errorCode: 'LOCAL_FILE_NOT_FOUND', retryable: false
+    };
   }
 
   /**

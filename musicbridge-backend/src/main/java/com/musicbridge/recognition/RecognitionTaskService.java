@@ -81,6 +81,10 @@ public class RecognitionTaskService {
 
         // 仅当确实不存在任何符合条件（启用、未停用/冷却、熔断非 OPEN、配置完整）的 Provider 时返回 503
         if (!providerManager.hasAvailableRecognitionProvider(input.inputType())) {
+            String unavailableCode = providerManager.recognitionUnavailableCode(input.inputType());
+            if ("PROVIDER_CONFIG_ERROR".equals(unavailableCode)) {
+                throw RecognitionApiException.providerConfigError();
+            }
             throw RecognitionApiException.providerUnavailable();
         }
 

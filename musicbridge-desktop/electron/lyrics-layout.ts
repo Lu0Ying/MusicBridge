@@ -97,7 +97,15 @@ export function lyricUnavailableMessage(
     case 'PROVIDER_DISABLED':
       return detail || '翻译 Provider 未启用。';
     case 'MODEL_MISSING':
-      return detail || '缺少本地翻译语言模型。';
+      return detail || '当前环境尚未安装对应语言模型，无法完成翻译。';
+    case 'ARGOS_NOT_INSTALLED':
+      return detail || '本地 Argos 翻译组件未安装，无法完成离线翻译。';
+    case 'QUOTA_EXCEEDED':
+      return '翻译服务额度已用尽，请检查服务额度。';
+    case 'TRANSLATION_TIMEOUT':
+      return detail || '翻译服务响应超时，请检查网络后重试。';
+    case 'TRANSLATION_NETWORK_ERROR':
+      return detail || '无法连接翻译服务，请检查网络后重试。';
     case 'UNSUPPORTED_LANGUAGE_PAIR':
       return detail || '当前语言对不受支持。';
     case 'API_KEY_MISSING':
@@ -110,6 +118,10 @@ export function lyricUnavailableMessage(
       return detail || '当前歌词语言不支持音译（仅支持中文拼音与日文罗马音）。';
     case 'TRANSLITERATION_FAILED':
       return detail || '所有歌词行音译失败。';
+    case 'TRANSLITERATION_UNAVAILABLE':
+      return detail || '音译能力当前不可用。';
+    case 'VARIANT_PERSIST_FAILED':
+      return detail || '翻译或音译结果已生成，但保存到本地失败，本次仍可查看。';
     case 'MOCK_RESULT_NOT_USABLE':
       return '示例结果不可用，不作为正式结果展示。';
     default:

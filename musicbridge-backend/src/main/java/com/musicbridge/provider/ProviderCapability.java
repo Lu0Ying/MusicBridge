@@ -19,5 +19,10 @@ public enum ProviderCapability {
      * 合法完整文件获取能力（M6）：Provider 只有在许可与文件公开可下载均确认时才返回来源。
      * 试听、商店页与完整下载是不同能力，不能互相冒充。
      */
-    DOWNLOAD
+    DOWNLOAD,
+
+    /**
+     * M7 原创歌词草稿生成能力：默认关闭，必须由用户主动触发，输出只能作为 AI_DRAFT 草稿。
+     */
+    LYRICS_GENERATION
 }

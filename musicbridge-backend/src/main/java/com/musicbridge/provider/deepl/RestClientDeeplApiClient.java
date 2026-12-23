@@ -95,13 +95,17 @@ public class RestClientDeeplApiClient implements DeeplApiClient {
         } catch (RestClientResponseException e) {
             throw normalize(e);
         } catch (ResourceAccessException e) {
-            throw ProviderException.temporary(PROVIDER_ID, "DeepL 网络不可达或超时", e);
+            boolean timeout = e.getCause() instanceof java.net.SocketTimeoutException;
+            throw new ProviderException(PROVIDER_ID, ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    "DeepL 网络不可达或超时", null, timeout ? "TIMEOUT" : "NETWORK_ERROR",
+                    null, null, e);
         }
     }
 
     private List<String> parseResponse(String body, int expectedSize) {
         if (body == null || body.isBlank()) {
-            throw ProviderException.temporary(PROVIDER_ID, "DeepL 返回空响应", null);
+            throw new ProviderException(PROVIDER_ID, ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    "DeepL 返回空响应", null, "INVALID_RESPONSE", null, null, null);
         }
         try {
             JsonNode root = objectMapper.readTree(body);
@@ -115,7 +119,8 @@ public class RestClientDeeplApiClient implements DeeplApiClient {
             }
             return result;
         } catch (JsonProcessingException e) {
-            throw ProviderException.temporary(PROVIDER_ID, "DeepL 响应无法解析", e);
+            throw new ProviderException(PROVIDER_ID, ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    "DeepL 响应无法解析", null, "INVALID_RESPONSE", null, null, e);
         }
     }
 

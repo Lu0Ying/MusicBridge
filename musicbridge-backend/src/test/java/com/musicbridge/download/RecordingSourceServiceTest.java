@@ -142,6 +142,23 @@ class RecordingSourceServiceTest {
     }
 
     @Test
+    void preservesSpecificDownloadDenialReasons() {
+        when(providerManager.hasAvailableDownloadProvider()).thenReturn(true);
+        org.mockito.Mockito.doReturn(List.of(new DownloadSourceDescriptor("archiveorg", "Internet Archive",
+                null, null, List.of(), null, null, null, null, null, null, null,
+                "https://creativecommons.org/licenses/by/4.0/", null,
+                "https://archive.org/download/item-1/song.mp3", false, "LICENSE_NOT_ALLOWED")))
+                .when(providerManager).searchDownloadSources(any(), any());
+
+        RecordingSourcesResult result = service.sources(USER, RECORDING_ID);
+
+        assertFalse(result.downloadAvailable());
+        assertEquals("LICENSE_NOT_ALLOWED", result.downloadUnavailableReason());
+        assertEquals("LICENSE_NOT_ALLOWED", capability(result, "DOWNLOAD").reason());
+        assertFalse(capability(result, "DOWNLOAD").error().retryable());
+    }
+
+    @Test
     void mapsRateLimitAndPreviewComplianceStates() {
         when(providerManager.hasAvailableDownloadProvider()).thenReturn(true);
         when(providerManager.searchDownloadSources(any(), any()))

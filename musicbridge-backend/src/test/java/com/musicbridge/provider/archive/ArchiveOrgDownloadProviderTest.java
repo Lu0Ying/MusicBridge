@@ -57,24 +57,34 @@ class ArchiveOrgDownloadProviderTest {
         FakeClient noLicense = new FakeClient(
                 List.of(new ArchiveOrgSearchHit("item-1", "晴天", List.of("周杰伦"), null)),
                 Optional.empty());
-        assertTrue(provider(noLicense).search(query(), ctx()).isEmpty(), "无明确许可不得提供下载");
+        assertTrue(provider(noLicense).search(query(), ctx()).stream().noneMatch(DownloadSourceDescriptor::usable),
+                "无明确许可不得提供下载");
+        assertTrue(provider(noLicense).search(query(), ctx()).stream()
+                .anyMatch(item -> "LICENSE_NOT_ALLOWED".equals(item.unavailableReason())));
 
         FakeClient restricted = new FakeClient(
                 List.of(new ArchiveOrgSearchHit("item-2", "晴天", List.of("周杰伦"), LICENSE)),
                 Optional.of(new ArchiveOrgItem("item-2", "晴天", List.of("周杰伦"), LICENSE, true,
                         List.of(new ArchiveOrgFile("song.mp3", "MP3", 1000L, false, "original")))));
-        assertTrue(provider(restricted).search(query(), ctx()).isEmpty(), "受限访问条目不提供下载");
+        assertTrue(provider(restricted).search(query(), ctx()).stream()
+                .noneMatch(DownloadSourceDescriptor::usable), "受限访问条目不提供下载");
+        assertTrue(provider(restricted).search(query(), ctx()).stream()
+                .anyMatch(item -> "SOURCE_ACCESS_RESTRICTED".equals(item.unavailableReason())));
 
         FakeClient wrongArtist = new FakeClient(
                 List.of(new ArchiveOrgSearchHit("item-3", "晴天", List.of("其他歌手"), LICENSE)),
                 Optional.of(new ArchiveOrgItem("item-3", "晴天", List.of("其他歌手"), LICENSE, false,
                         List.of(new ArchiveOrgFile("song.mp3", "MP3", 1000L, false, "original")))));
-        assertTrue(provider(wrongArtist).search(query(), ctx()).isEmpty(), "艺人无交集不得误配");
+        assertTrue(provider(wrongArtist).search(query(), ctx()).stream()
+                .noneMatch(DownloadSourceDescriptor::usable), "艺人无交集不得误配");
+        assertTrue(provider(wrongArtist).search(query(), ctx()).stream()
+                .anyMatch(item -> "SOURCE_MISMATCH".equals(item.unavailableReason())));
 
         FakeClient wrongTitle = new FakeClient(
                 List.of(new ArchiveOrgSearchHit("item-4", "晴天 (Live)", List.of("周杰伦"), LICENSE)),
                 Optional.empty());
-        assertTrue(provider(wrongTitle).search(query(), ctx()).isEmpty());
+        assertTrue(provider(wrongTitle).search(query(), ctx()).stream()
+                .noneMatch(DownloadSourceDescriptor::usable));
     }
 
     @Test
@@ -87,7 +97,8 @@ class ArchiveOrgDownloadProviderTest {
                                 new ArchiveOrgFile("page.html", "Web Page", 1000L, false, "original"),
                                 new ArchiveOrgFile("../evil.mp3", "MP3", 1000L, false, "original"),
                                 new ArchiveOrgFile("huge.flac", "Flac", 999_999_999_999L, false, "original")))));
-        assertTrue(provider(client).search(query(), ctx()).isEmpty());
+        assertTrue(provider(client).search(query(), ctx()).stream()
+                .noneMatch(DownloadSourceDescriptor::usable));
     }
 
     @Test

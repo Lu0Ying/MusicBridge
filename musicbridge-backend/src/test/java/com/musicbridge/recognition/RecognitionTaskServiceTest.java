@@ -283,6 +283,23 @@ class RecognitionTaskServiceTest {
         assertEquals("VALIDATION_FAILED", error.code());
     }
 
+    @Test
+    void missingRecognitionConfigReturnsExplicitConfigError() {
+        when(providerManager.hasAvailableRecognitionProvider(RecognitionInputType.AUDIO_FINGERPRINT))
+                .thenReturn(false);
+        when(providerManager.recognitionUnavailableCode(RecognitionInputType.AUDIO_FINGERPRINT))
+                .thenReturn("PROVIDER_CONFIG_ERROR");
+
+        RecognitionApiException error = assertThrows(RecognitionApiException.class,
+                () -> service.submit(USER, fingerprintCommand()));
+
+        assertEquals(503, error.status().value());
+        assertEquals("PROVIDER_CONFIG_ERROR", error.code());
+        assertTrue(error.getMessage().contains("尚未配置音乐识别服务"));
+        assertTrue(repository.tasks.isEmpty());
+        verify(queue, never()).reserve();
+    }
+
     // ---------------------------------------------------------------- 辅助
 
     private RecognitionSubmitCommand fingerprintCommand() {

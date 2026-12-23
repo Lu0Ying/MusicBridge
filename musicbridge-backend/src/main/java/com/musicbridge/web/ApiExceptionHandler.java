@@ -1,6 +1,9 @@
 package com.musicbridge.web;
 
 import com.musicbridge.download.DownloadApiException;
+import com.musicbridge.error.ErrorCatalog;
+import com.musicbridge.error.UserError;
+import com.musicbridge.lyricsdraft.LyricsDraftApiException;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
 import com.musicbridge.recognition.RecognitionApiException;
@@ -8,6 +11,9 @@ import com.musicbridge.security.AccessForbiddenException;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.UnauthenticatedException;
 import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -29,6 +35,8 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
     @ExceptionHandler(ProviderException.class)
     public ResponseEntity<ApiError> handleProviderException(ProviderException exception) {
         HttpStatus status = switch (exception.errorCode()) {
@@ -41,7 +49,20 @@ public class ApiExceptionHandler {
             case NO_MATCH -> HttpStatus.NOT_FOUND;
         };
         return ResponseEntity.status(status)
-                .body(new ApiError(exception.errorCode().name(), exception.getMessage(), exception.providerId()));
+                .body(ApiError.from(UserError.fromCode(exception.errorCode().name(), exception.getMessage(),
+                        exception.providerId(), errorDetails(exception)), exception.providerId()));
+    }
+
+    /** M7 AI 歌词草稿异常：保留业务状态码与错误码，并补齐统一错误元数据 */
+    @ExceptionHandler(LyricsDraftApiException.class)
+    public ResponseEntity<ApiError> handleLyricsDraftApi(LyricsDraftApiException exception) {
+        com.musicbridge.error.ErrorCatalog.Definition definition =
+                com.musicbridge.error.ErrorCatalog.lookup(exception.code());
+        UserError error = new UserError(exception.code(), exception.getMessage(),
+                definition.known() ? definition.retryable() : false,
+                exception.details(), definition.known() ? definition.source() : "ai-lyrics",
+                java.time.Instant.now().toString());
+        return ResponseEntity.status(exception.status()).body(ApiError.from(error, null));
     }
 
     /** M6 下载任务业务异常：保留任务冲突/禁止状态码与业务错误码 */
@@ -85,7 +106,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiError> handleMaxUploadSize(MaxUploadSizeExceededException exception) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(new ApiError("PAYLOAD_TOO_LARGE", "文件超过 25 MB 上限", null));
+                .body(ApiError.from(UserError.fromCode("PAYLOAD_TOO_LARGE", "文件超过 25 MB 上限"), null));
     }
 
     @ExceptionHandler(UnsupportedMediaTypeException.class)
@@ -160,5 +181,57 @@ public class ApiExceptionHandler {
     private ResponseEntity<ApiError> invalid(String message) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ApiError("VALIDATION_FAILED", message, null));
+    }
+
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleResponseStatus(
+            org.springframework.web.server.ResponseStatusException exception) {
+        int value = exception.getStatusCode().value();
+        HttpStatus status = HttpStatus.resolve(value);
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        String code = switch (status) {
+            case FORBIDDEN -> "FORBIDDEN";
+            case NOT_FOUND -> "NOT_FOUND";
+            case UNAUTHORIZED -> "UNAUTHENTICATED";
+            case BAD_REQUEST -> "INVALID_REQUEST";
+            case TOO_MANY_REQUESTS -> "RATE_LIMITED";
+            default -> status.is5xxServerError() ? "INTERNAL_ERROR" : "REQUEST_FAILED";
+        };
+        String message = exception.getReason() == null || exception.getReason().isBlank()
+                ? "请求处理失败，请稍后重试" : exception.getReason();
+        return ResponseEntity.status(status).body(new ApiError(code, message, null));
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ApiError> handleDatabase(DataAccessException exception) {
+        log.error("数据库访问失败 type={}", exception.getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiError.from(UserError.fromCode("DATABASE_UNAVAILABLE",
+                        "本地数据库暂时不可用，请稍后重试"), null));
+    }
+
+    /** 未分类异常：只返回安全通用错误，不暴露堆栈、路径、密钥或原始异常文本 */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> handleUnexpected(Exception exception) {
+        log.error("未分类服务异常 type={}", exception.getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiError.from(UserError.fromCode("INTERNAL_ERROR",
+                        "服务内部错误，请稍后重试"), null));
+    }
+
+    private static java.util.Map<String, Object> errorDetails(ProviderException exception) {
+        java.util.Map<String, Object> details = new java.util.LinkedHashMap<>();
+        if (exception.providerErrorCode() != null) {
+            details.put("providerErrorCode", exception.providerErrorCode());
+        }
+        if (exception.httpStatus() != null) {
+            details.put("httpStatus", exception.httpStatus());
+        }
+        if (exception.retryAfter() != null) {
+            details.put("retryAfterSeconds", exception.retryAfter().toSeconds());
+        }
+        return details;
     }
 }

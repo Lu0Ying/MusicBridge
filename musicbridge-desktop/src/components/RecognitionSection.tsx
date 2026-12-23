@@ -1,3 +1,4 @@
+import { ErrorNotice } from './ErrorNotice';
 import type {
   RecognitionConfirmResult,
   RecognitionSubmitResult,
@@ -78,7 +79,7 @@ export function RecognitionSection(props: RecognitionSectionProps): JSX.Element 
     onConfirm
   } = props;
 
-  const mockTask = task !== null && isMockProvider(task.providerId);
+  const mockTask = task !== null && (task.mock === true || isMockProvider(task.providerId));
   const alreadyConfirmed =
     confirmResult !== null && selectedCandidateId !== null && confirmResult.candidateId === selectedCandidateId;
 
@@ -191,10 +192,13 @@ export function RecognitionSection(props: RecognitionSectionProps): JSX.Element 
             </span>
           </h3>
           {mockTask ? (
-            <p className="failure">
-              Mock 示例数据（providerId = {task.providerId}）：以下候选是 MockRecognitionProvider
-              返回的固定示例，与上传音频内容无关，<b>不是真实识曲结果</b>，不可作为识曲效果验收。
-            </p>
+            <div className="failure mock-banner">
+              <strong>MOCK 示例</strong> · <strong>非真实识别结果</strong>
+              <div>
+                Mock 示例数据（providerId = {task.providerId}）：以下候选是 MockRecognitionProvider
+                返回的固定示例，与上传音频内容无关，不是真实识曲结果，不可作为识曲效果验收。
+              </div>
+            </div>
           ) : null}
           <dl className="facts">
             <div>
@@ -246,10 +250,12 @@ export function RecognitionSection(props: RecognitionSectionProps): JSX.Element 
 
           {task.status === 'FAILED' || task.status === 'CANCELLED' ? (
             task.error ? (
-              <p className="failure">
-                任务失败：{task.error.code} · {task.error.message}
-                {task.error.retryable ? '（可重试）' : '（不可重试）'}
-              </p>
+              <ErrorNotice
+                error={task.error}
+                prefix={task.status === 'CANCELLED' ? '任务已取消' : '任务失败'}
+                onRetry={task.error.retryable ? onSubmit : undefined}
+                retryLabel="重新提交识别"
+              />
             ) : (
               <p className="failure">任务已结束：{RECOGNITION_STATUS_LABEL[task.status]}，无错误详情。</p>
             )

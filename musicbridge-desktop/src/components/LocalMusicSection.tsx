@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DownloadUpdateEvent, LocalFileView, LocalMusicSettings } from '../types';
 import { formatBytes } from './SongAcquisitionPanel';
+import { ErrorNotice } from './ErrorNotice';
+import { formatErrorText } from '../lib/errors';
 
 export interface LocalMusicSectionProps {
   authenticated: boolean;
@@ -22,7 +24,7 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.listLocalFiles(null);
       if (!outcome.ok) {
-        setError(outcome.error ?? '读取本地文件失败');
+        setError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_SAVE_FAILED', message: outcome.error, retryable: outcome.retryable }, '读取本地文件失败') : '读取本地文件失败');
         return;
       }
       setFiles(outcome.files);
@@ -59,7 +61,7 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
         return;
       }
       if (!outcome.ok) {
-        setError(outcome.error ?? '设置保存目录失败');
+        setError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_MUSIC_DIRECTORY_INVALID', message: outcome.error, retryable: outcome.retryable }, '设置保存目录失败') : '设置保存目录失败');
         return;
       }
       setNotice('本地音乐保存目录已更新并持久化。');
@@ -73,7 +75,7 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.openLocalFileFolder(fileId);
       if (!outcome.ok) {
-        setError(outcome.error ?? '打开目录失败');
+        setError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_FILE_NOT_FOUND', message: outcome.error, retryable: outcome.retryable }, '打开目录失败') : '打开目录失败');
       }
     } catch (err) {
       setError(`打开目录异常：${err instanceof Error ? err.message : String(err)}`);
@@ -95,7 +97,7 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
     try {
       const outcome = await window.musicbridge.removeLocalFile(file.id, deletePhysical);
       if (!outcome.ok) {
-        setError(outcome.error ?? '操作失败');
+        setError(outcome.error ? formatErrorText({ kind: outcome.errorCode ?? 'LOCAL_SAVE_FAILED', message: outcome.error, retryable: outcome.retryable }, '操作失败') : '操作失败');
         return;
       }
       setFiles((prev) => prev.filter((item) => item.id !== file.id));
@@ -157,6 +159,20 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
                 大小：{formatBytes(file.sizeBytes)} · Recording：{file.recordingId}
                 {file.license ? ` · 许可：${file.license}` : ''}
               </p>
+              {file.status === 'MISSING' ? (
+                <ErrorNotice error={{
+                  code: 'LOCAL_FILE_NOT_FOUND',
+                  message: '本地音乐文件已不存在，请重新关联文件。',
+                  retryable: false
+                }} />
+              ) : null}
+              {file.status === 'MODIFIED' ? (
+                <ErrorNotice error={{
+                  code: 'LOCAL_FILE_MODIFIED',
+                  message: '本地音乐文件大小或内容已变化，请检查文件。',
+                  retryable: false
+                }} />
+              ) : null}
               <div className="actions">
                 <button type="button"
                   disabled={busyFileId === file.id}

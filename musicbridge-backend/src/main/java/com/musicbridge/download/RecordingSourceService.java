@@ -159,14 +159,19 @@ public class RecordingSourceService {
             return new DownloadLookup(List.of(), "PROVIDER_UNAVAILABLE", "下载来源暂不可用", null);
         }
         List<DownloadSourceDescriptor> usable = new ArrayList<>();
-        boolean sawDenied = false;
+        List<String> deniedReasons = new ArrayList<>();
         for (DownloadSourceDescriptor descriptor : found == null ? List.<DownloadSourceDescriptor>of() : found) {
             if (descriptor == null) {
                 continue;
             }
             if (isMockProvider(descriptor.providerId()) || !descriptor.usable()) {
                 if (descriptor != null && !descriptor.downloadAllowed()) {
-                    sawDenied = true;
+                    String reason = descriptor.unavailableReason();
+                    if (reason != null && com.musicbridge.error.ErrorCatalog.isKnown(reason)) {
+                        deniedReasons.add(reason);
+                    } else {
+                        deniedReasons.add("DOWNLOAD_NOT_ALLOWED");
+                    }
                 }
                 continue;
             }
@@ -174,9 +179,10 @@ public class RecordingSourceService {
         }
         if (usable.isEmpty()) {
             sourceStore.clear(userId, row.recordingId());
-            if (sawDenied) {
-                return new DownloadLookup(List.of(), "DOWNLOAD_NOT_ALLOWED",
-                        "来源未明确允许完整下载或缺少许可信息", null);
+            if (!deniedReasons.isEmpty()) {
+                String reason = deniedReasons.get(0);
+                return new DownloadLookup(List.of(), reason,
+                        com.musicbridge.error.ErrorCatalog.messageOf(reason), null);
             }
             return new DownloadLookup(List.of(), "NO_DOWNLOAD_SOURCE",
                     "未找到明确允许完整下载且与歌曲匹配的来源", null);

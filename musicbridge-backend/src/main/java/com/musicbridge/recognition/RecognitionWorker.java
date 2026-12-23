@@ -117,7 +117,10 @@ public class RecognitionWorker {
             return;
         }
         if (!providerManager.hasAvailableRecognitionProvider(task.inputType())) {
-            terminal(task, RecognitionTaskStatus.FAILED, "PROVIDER_UNAVAILABLE",
+            String unavailableCode = providerManager.recognitionUnavailableCode(task.inputType());
+            String code = "PROVIDER_CONFIG_ERROR".equals(unavailableCode)
+                    ? "PROVIDER_CONFIG_ERROR" : "PROVIDER_UNAVAILABLE";
+            terminal(task, RecognitionTaskStatus.FAILED, code,
                     "执行时无可用识曲 Provider", 0, 0);
             return;
         }
@@ -214,6 +217,14 @@ public class RecognitionWorker {
                 return;
             }
             String code = mapTaskErrorCode(providerException.errorCode());
+            if (providerException.providerErrorCode() != null) {
+                switch (providerException.providerErrorCode()) {
+                    case "TIMEOUT" -> code = "PROVIDER_TIMEOUT";
+                    case "NETWORK_ERROR" -> code = "PROVIDER_NETWORK_ERROR";
+                    default -> {
+                    }
+                }
+            }
             // 只落脱敏文案，不保存 Provider 原始响应
             terminal(task, RecognitionTaskStatus.FAILED, providerId, code,
                     "Provider 调用失败: " + providerException.errorCode().name(), calls, switches);
@@ -289,7 +300,8 @@ public class RecognitionWorker {
     static String mapTaskErrorCode(ProviderErrorCode errorCode) {
         return switch (errorCode) {
             case NO_MATCH -> null;
-            case TEMPORARY_UNAVAILABLE, UNSUPPORTED_INPUT -> "PROVIDER_UNAVAILABLE";
+            case TEMPORARY_UNAVAILABLE -> "PROVIDER_UNAVAILABLE";
+            case UNSUPPORTED_INPUT -> "INVALID_AUDIO";
             case RATE_LIMITED -> "PROVIDER_RATE_LIMITED";
             case QUOTA_EXCEEDED -> "PROVIDER_QUOTA_EXCEEDED";
             case AUTH_INVALID -> "PROVIDER_AUTH_INVALID";

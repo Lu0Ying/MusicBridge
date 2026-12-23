@@ -276,7 +276,7 @@ test('M6 下载主进程：失败状态、HTML 文件拒绝、清理临时文件
   assert.equal(started.ok, true);
   const failed = await waitForEvent(events, (event) => event.phase === 'FAILED');
   assert.match(failed.error, /HTML|校验失败/);
-  assert.equal(calls.some((call) => call.method === 'failure' && call.errorCode === 'LOCAL_SAVE_FAILED'), true);
+  assert.equal(calls.some((call) => call.method === 'failure' && (call.errorCode === 'LOCAL_FILE_INVALID' || call.errorCode === 'LOCAL_SAVE_FAILED')), true);
   const root = localMusic.getSettings().downloadDirectory;
   assert.equal(fs.existsSync(root) ? fs.readdirSync(root).some((name) => name.endsWith('.part')) : false, false);
   assert.equal(fs.existsSync(path.join(root, '周杰伦', '晴天.mp3')), false);

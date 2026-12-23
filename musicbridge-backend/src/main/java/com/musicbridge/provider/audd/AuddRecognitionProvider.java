@@ -112,11 +112,28 @@ public class AuddRecognitionProvider implements RecognitionProvider {
             response = apiClient.upload(apiToken, clip.fileName(), clip.contentType(), clip.bytes());
         } catch (ProviderException e) {
             throw e;
+        } catch (org.springframework.web.client.ResourceAccessException e) {
+            boolean timeout = hasTimeout(e);
+            throw new ProviderException(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    timeout ? "AudD 请求超时" : "AudD 网络不可达", null,
+                    timeout ? "TIMEOUT" : "NETWORK_ERROR", null, null, e);
         } catch (RuntimeException e) {
             // 网络失败、DNS、连接重置等统一归为临时不可用，由 ProviderManager 决定重试与切换
-            throw ProviderException.temporary(id(), "AudD 调用异常", e);
+            throw new ProviderException(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE,
+                    "AudD 调用异常", null, "NETWORK_ERROR", null, null, e);
         }
         return parse(response);
+    }
+
+    private static boolean hasTimeout(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof java.net.SocketTimeoutException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @Override

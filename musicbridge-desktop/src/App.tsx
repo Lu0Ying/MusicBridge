@@ -43,6 +43,7 @@ import { PlaylistSection } from './components/PlaylistSection';
 import { RecognitionHistorySection } from './components/RecognitionHistorySection';
 import { SettingsSection } from './components/SettingsSection';
 import { LyricsViewer } from './components/LyricsViewer';
+import { formatErrorText } from './lib/errors';
 import { LocalMusicSection } from './components/LocalMusicSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { CaptureSection } from './components/CaptureSection';
@@ -264,7 +265,7 @@ export default function App(): JSX.Element {
       const outcome = await window.musicbridge.login(username, password);
       setAuth(outcome.status);
       if (outcome.error) {
-        setLoginError(`${outcome.error.kind} · ${outcome.error.message}`);
+        setLoginError(formatErrorText(outcome.error, '登录失败'));
       } else {
         setPassword('');
         setNotice(`登录成功：userId=${outcome.status.userId ?? '未知'}`);
@@ -390,7 +391,7 @@ export default function App(): JSX.Element {
       const outcome = await window.musicbridge.createConsent(days);
       setConsent(outcome.consent);
       if (outcome.error) {
-        setClipError(`创建授权失败：${outcome.error.kind} · ${outcome.error.message}`);
+        setClipError(formatErrorText(outcome.error, '创建授权失败'));
       }
       if (outcome.unauthorized) {
         setAuth(await window.musicbridge.getAuthStatus());
@@ -429,7 +430,7 @@ export default function App(): JSX.Element {
         setClipError(
           outcome.endpointMissing
             ? `未上传：${outcome.error.message}`
-            : `上传失败：${outcome.error.kind} · ${outcome.error.message}`
+            : formatErrorText(outcome.error, '上传失败')
         );
       }
       if (outcome.unauthorized) {
@@ -462,7 +463,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok || !outcome.task) {
         setRecognitionError(
-          `查询任务失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '查询任务失败')
         );
         return;
       }
@@ -505,13 +506,13 @@ export default function App(): JSX.Element {
             networkErrors += 1;
             if (networkErrors >= POLL_MAX_NETWORK_ERRORS) {
               setRecognitionError(
-                `连续 ${networkErrors} 次网络错误，已停止轮询：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? ''}`
+                `连续 ${networkErrors} 次网络错误，已停止轮询：${formatErrorText(outcome.error, '网络错误')}`
               );
               return;
             }
           } else {
             setRecognitionError(
-              `轮询失败（HTTP ${outcome.statusCode}）：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? ''}`
+              formatErrorText(outcome.error, `轮询失败（HTTP ${outcome.statusCode}）`)
             );
             return;
           }
@@ -583,7 +584,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok || !outcome.submit) {
         setRecognitionError(
-          `提交失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '提交失败')
         );
         return;
       }
@@ -656,7 +657,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok || !outcome.result) {
         setRecognitionError(
-          `确认失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '确认失败')
         );
         return;
       }
@@ -688,7 +689,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok) {
         setLibraryError(
-          `收藏操作失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '收藏操作失败')
         );
         return;
       }
@@ -717,7 +718,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok || !outcome.page) {
         setLibraryError(
-          `曲库加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '曲库加载失败')
         );
         return;
       }
@@ -745,7 +746,7 @@ export default function App(): JSX.Element {
       }
       if (!outcome.ok || !outcome.item) {
         setLibraryDetailError(
-          `详情加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
+          formatErrorText(outcome.error, '详情加载失败')
         );
         return;
       }

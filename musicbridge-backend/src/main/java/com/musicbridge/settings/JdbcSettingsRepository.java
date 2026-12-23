@@ -20,25 +20,43 @@ public class JdbcSettingsRepository implements SettingsRepository {
     @Override
     public Optional<UserSettingRecord> findUserSetting(String userId) {
         return jdbcTemplate.query("SELECT user_id, lyrics_language, lyrics_prefer_synced, "
-                        + "translation_provider, translation_language FROM user_setting WHERE user_id = ?",
+                        + "translation_provider, translation_language, ai_lyrics_enabled "
+                        + "FROM user_setting WHERE user_id = ?",
                 (rs, rowNum) -> new UserSettingRecord(
                         rs.getString("user_id"),
                         rs.getString("lyrics_language"),
                         rs.getBoolean("lyrics_prefer_synced"),
                         rs.getString("translation_provider"),
-                        rs.getString("translation_language")),
+                        rs.getString("translation_language"),
+                        rs.getBoolean("ai_lyrics_enabled")),
                 userId).stream().findFirst();
     }
 
     @Override
     public void upsertUserSetting(String userId, String lyricsLanguage, boolean lyricsPreferSynced,
                                   String translationProvider, String translationLanguage) {
+        // 不触碰 ai_lyrics_enabled，避免旧调用覆盖用户 AI 开关
         jdbcTemplate.update("INSERT INTO user_setting (user_id, lyrics_language, lyrics_prefer_synced, "
                         + "translation_provider, translation_language) VALUES (?, ?, ?, ?, ?) "
                         + "ON DUPLICATE KEY UPDATE lyrics_language = ?, lyrics_prefer_synced = ?, "
                         + "translation_provider = ?, translation_language = ?",
                 userId, lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage,
                 lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage);
+    }
+
+    @Override
+    public void upsertUserSetting(String userId, String lyricsLanguage, boolean lyricsPreferSynced,
+                                  String translationProvider, String translationLanguage,
+                                  boolean aiLyricsEnabled) {
+        jdbcTemplate.update("INSERT INTO user_setting (user_id, lyrics_language, lyrics_prefer_synced, "
+                        + "translation_provider, translation_language, ai_lyrics_enabled) "
+                        + "VALUES (?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE lyrics_language = ?, lyrics_prefer_synced = ?, "
+                        + "translation_provider = ?, translation_language = ?, ai_lyrics_enabled = ?",
+                userId, lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage,
+                aiLyricsEnabled ? 1 : 0,
+                lyricsLanguage, lyricsPreferSynced ? 1 : 0, translationProvider, translationLanguage,
+                aiLyricsEnabled ? 1 : 0);
     }
 
     @Override

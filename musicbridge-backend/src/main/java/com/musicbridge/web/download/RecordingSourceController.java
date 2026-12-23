@@ -43,10 +43,15 @@ public class RecordingSourceController {
                 .toList();
         List<RecordingSourcesResponse.SourceCapabilityResponse> capabilities = result.capabilities().stream()
                 .map(item -> new RecordingSourcesResponse.SourceCapabilityResponse(
-                        item.capability(), item.available(), item.reason(), item.detail(), item.url()))
+                        item.capability(), item.available(), item.reason(), item.detail(), item.url(),
+                        item.error()))
                 .toList();
+        com.musicbridge.error.UserError error = result.downloadAvailable()
+                || result.downloadUnavailableReason() == null ? null
+                : com.musicbridge.error.UserError.fromCode(result.downloadUnavailableReason(),
+                result.downloadUnavailableDetail(), "download", null);
         return new RecordingSourcesResponse(result.recordingId(), result.downloadAvailable(),
                 result.downloadUnavailableReason(), result.downloadUnavailableDetail(),
-                result.retryAfterSeconds(), sources, capabilities);
+                result.retryAfterSeconds(), sources, capabilities, error);
     }
 }

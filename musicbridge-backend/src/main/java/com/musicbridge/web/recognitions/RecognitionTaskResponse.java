@@ -24,6 +24,7 @@ public record RecognitionTaskResponse(
         Instant finishedAt,
         Instant expiresAt,
         String providerId,
+        boolean mock,
         boolean cacheHit,
         boolean stale,
         int externalCalls,
@@ -43,6 +44,8 @@ public record RecognitionTaskResponse(
                 task.finishedAt(),
                 task.expiresAt(),
                 task.providerId(),
+                task.providerId() != null && task.providerId().toLowerCase(java.util.Locale.ROOT)
+                        .startsWith("mock-"),
                 false,
                 false,
                 task.externalCalls(),
@@ -68,7 +71,12 @@ public record RecognitionTaskResponse(
         }
     }
 
-    public record Error(String code, String message, boolean retryable) {
+    public record Error(String code,
+                        String message,
+                        boolean retryable,
+                        Map<String, Object> details,
+                        String source,
+                        String timestamp) {
 
         static Error from(RecognitionTaskRecord task) {
             if (task.status() != RecognitionTaskStatus.FAILED
@@ -80,13 +88,17 @@ public record RecognitionTaskResponse(
             }
             return new Error(task.errorCode(),
                     TaskErrorMessages.message(task.errorCode(), task.errorMessage()),
-                    retryable(task.errorCode()));
+                    retryable(task.errorCode()),
+                    java.util.Map.of(),
+                    "recognition",
+                    task.finishedAt() == null ? null : task.finishedAt().toString());
         }
 
         private static boolean retryable(String code) {
             return switch (code) {
-                case "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED", "BUDGET_EXCEEDED",
-                     "TIMEOUT", "INTERRUPTED_RESTART" -> true;
+                case "PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED", "PROVIDER_TIMEOUT",
+                     "PROVIDER_NETWORK_ERROR", "BUDGET_EXCEEDED", "TIMEOUT",
+                     "INTERRUPTED_RESTART" -> true;
                 default -> false;
             };
         }

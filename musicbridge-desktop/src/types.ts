@@ -54,9 +54,22 @@ export interface AuthPublicStatus {
   message: string;
 }
 
+export interface UserErrorView {
+  code: string;
+  message: string;
+  retryable: boolean;
+  details: Record<string, unknown>;
+  source: string | null;
+  timestamp: string | null;
+}
+
 export interface AuthError {
   kind: string;
   message: string;
+  retryable?: boolean;
+  details?: Record<string, unknown>;
+  source?: string | null;
+  timestamp?: string | null;
 }
 
 export interface AuthOutcome {
@@ -157,6 +170,9 @@ export interface RecognitionTaskError {
   code: string;
   message: string;
   retryable: boolean;
+  details?: Record<string, unknown>;
+  source?: string | null;
+  timestamp?: string | null;
 }
 
 export interface RecognitionTask {
@@ -169,6 +185,7 @@ export interface RecognitionTask {
   finishedAt: string | null;
   expiresAt: string | null;
   providerId: string | null;
+  mock?: boolean;
   cacheHit: boolean;
   stale: boolean;
   externalCalls: number;
@@ -308,6 +325,7 @@ export interface RecognitionHistoryItem {
   providerId: string | null;
   errorCode: string | null;
   recognizedAt: string | null;
+  error: UserErrorView | null;
 }
 
 export interface RecognitionHistoryPage {
@@ -398,9 +416,28 @@ export interface TranslationSettingsUpdate {
   deeplApiKey?: string;
 }
 
+export interface AiLyricsSettingsView {
+  enabled: boolean;
+  provider: string;
+  model: string | null;
+  baseUrl: string | null;
+  apiKeyConfigured: boolean;
+  providerReady: boolean;
+  providerEnabled: boolean;
+  missingConfigItems: string[];
+}
+
+export interface AiLyricsSettingsUpdate {
+  enabled?: boolean;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}
+
 export interface SettingsView {
   lyrics: LyricsPreference;
   translation: TranslationSettingsView;
+  aiLyrics: AiLyricsSettingsView;
   providers: ProviderConfigView[];
 }
 
@@ -436,6 +473,9 @@ export interface LyricsView {
   reason: string | null;
   detail: string | null;
   retryAfterSeconds: number | null;
+  error: UserErrorView | null;
+  persisted: boolean;
+  persistenceError: UserErrorView | null;
 }
 
 export interface LyricsOutcome extends SimpleOutcome {
@@ -466,6 +506,9 @@ export interface LyricsVariantView {
   detail: string | null;
   retryAfterSeconds: number | null;
   cached: boolean;
+  error: UserErrorView | null;
+  persisted: boolean;
+  persistenceError: UserErrorView | null;
 }
 
 export interface LyricsVariantOutcome extends SimpleOutcome {
@@ -590,6 +633,7 @@ export interface EnrichCoverView {
   size: number | null;
   source: string | null;
   reason: string | null;
+  error?: UserErrorView | null;
 }
 
 export interface EnrichConflictView {
@@ -610,6 +654,8 @@ export interface EnrichView {
   provenance: Record<string, string>;
   conflicts: EnrichConflictView[];
   generatedAt: string | null;
+  error?: UserErrorView | null;
+  warnings?: UserErrorView[];
 }
 
 export interface PreviewView {
@@ -623,6 +669,7 @@ export interface PreviewView {
   downloadAllowed: boolean;
   reason: string | null;
   retryAfterSeconds: number | null;
+  error?: UserErrorView | null;
 }
 
 export interface PreviewErrorView {
@@ -673,6 +720,7 @@ export interface RecordingSourceCapability {
   reason: string | null;
   detail: string | null;
   url: string | null;
+  error?: UserErrorView | null;
 }
 
 export interface RecordingDownloadSource {
@@ -701,6 +749,7 @@ export interface RecordingSourcesView {
   retryAfterSeconds: number | null;
   downloadSources: RecordingDownloadSource[];
   capabilities: RecordingSourceCapability[];
+  error?: UserErrorView | null;
 }
 
 export interface RecordingSourcesOutcome {
@@ -733,6 +782,7 @@ export interface DownloadTaskView {
   createdAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  error?: UserErrorView | null;
 }
 
 export interface DownloadTaskOutcome {
@@ -803,6 +853,8 @@ export interface LocalMusicSettings {
 export interface LocalMusicSettingsOutcome {
   ok: boolean;
   error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
   settings: LocalMusicSettings | null;
   canceled: boolean;
 }
@@ -810,18 +862,24 @@ export interface LocalMusicSettingsOutcome {
 export interface LocalFileOutcome {
   ok: boolean;
   error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
   file: LocalFileView | null;
 }
 
 export interface LocalFileListOutcome {
   ok: boolean;
   error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
   files: LocalFileView[];
 }
 
 export interface LocalFileRemoveOutcome {
   ok: boolean;
   error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
   deletedFile: boolean;
 }
 
@@ -830,6 +888,50 @@ export interface DownloadUpdateEvent {
   phase: 'READY' | 'RUNNING' | 'SAVED' | 'FAILED' | 'CANCELLED';
   localFile: LocalFileView | null;
   error: string | null;
+}
+
+/* ---------------- M7 AI 原创歌词草稿 ---------------- */
+
+export interface LyricsDraftView {
+  draftId: string;
+  recordingId: string | null;
+  type: string;
+  status: string;
+  content: string;
+  targetLanguage: string;
+  providerId: string;
+  model: string | null;
+  theme: string;
+  mood: string | null;
+  style: string | null;
+  structure: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface LyricsDraftPage {
+  items: LyricsDraftView[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface LyricsDraftOutcome extends SimpleOutcome {
+  draft: LyricsDraftView | null;
+}
+
+export interface LyricsDraftListOutcome extends SimpleOutcome {
+  page: LyricsDraftPage | null;
+}
+
+export interface LyricsDraftGenerateInput {
+  recordingId?: string | null;
+  theme: string;
+  targetLanguage: string;
+  mood?: string | null;
+  style?: string | null;
+  structure?: string | null;
 }
 
 export interface MusicBridgeApi {
@@ -888,14 +990,17 @@ export interface MusicBridgeApi {
   updateLocalMusicSettings: (directory: string) => Promise<LocalMusicSettingsOutcome>;
   listLocalFiles: (recordingId?: string | null) => Promise<LocalFileListOutcome>;
   importLocalFile: (recordingId: string, title: string, artists: string[]) => Promise<LocalFileOutcome>;
-  openLocalFileFolder: (fileId: string) => Promise<{ ok: boolean; error: string | null }>;
+  openLocalFileFolder: (fileId: string) => Promise<{
+    ok: boolean; error: string | null; errorCode?: string | null; retryable?: boolean;
+  }>;
   removeLocalFile: (fileId: string, deleteFile: boolean) => Promise<LocalFileRemoveOutcome>;
   onDownloadUpdate: (callback: (event: DownloadUpdateEvent) => void) => () => void;
   getSettings: () => Promise<SettingsOutcome>;
   updateSettings: (
     lyrics: LyricsPreference,
     providers: ProviderConfigUpdate[],
-    translation?: TranslationSettingsUpdate
+    translation?: TranslationSettingsUpdate,
+    aiLyrics?: AiLyricsSettingsUpdate
   ) => Promise<SettingsOutcome>;
   getLyrics: (
     recordingId: string,
@@ -911,6 +1016,12 @@ export interface MusicBridgeApi {
     targetLanguage?: string | null
   ) => Promise<LyricsVariantOutcome>;
   transliterateLyrics: (recordingId: string) => Promise<LyricsVariantOutcome>;
+  generateLyricsDraft: (input: LyricsDraftGenerateInput) => Promise<LyricsDraftOutcome>;
+  listLyricsDrafts: (page: number, size: number, recordingId?: string | null) =>
+    Promise<LyricsDraftListOutcome>;
+  getLyricsDraft: (draftId: string) => Promise<LyricsDraftOutcome>;
+  updateLyricsDraft: (draftId: string, content: string) => Promise<LyricsDraftOutcome>;
+  deleteLyricsDraft: (draftId: string) => Promise<SimpleOutcome>;
   getCaptureStatus: () => Promise<CaptureStatus>;
   getCaptureConsent: () => Promise<CaptureConsentState>;
   grantCaptureConsent: () => Promise<CaptureConsentState>;

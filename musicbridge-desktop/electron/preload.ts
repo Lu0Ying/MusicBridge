@@ -76,9 +76,16 @@ const api = {
     ipcRenderer.on('download:update', listener);
     return () => ipcRenderer.removeListener('download:update', listener);
   },
+  generateLyricsDraft: (input: unknown) => ipcRenderer.invoke('lyrics-draft:generate', input),
+  listLyricsDrafts: (page: number, size: number, recordingId?: string | null) =>
+    ipcRenderer.invoke('lyrics-draft:list', page, size, recordingId ?? null),
+  getLyricsDraft: (draftId: string) => ipcRenderer.invoke('lyrics-draft:get', draftId),
+  updateLyricsDraft: (draftId: string, content: string) =>
+    ipcRenderer.invoke('lyrics-draft:update', draftId, content),
+  deleteLyricsDraft: (draftId: string) => ipcRenderer.invoke('lyrics-draft:delete', draftId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown) =>
-    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null),
+  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, aiLyrics?: unknown) =>
+    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, aiLyrics ?? null),
   // 系统音频采集：状态、授权与启停都在主进程执行，渲染进程只读投影后的状态
   getCaptureStatus: () => ipcRenderer.invoke('capture:status'),
   getCaptureConsent: () => ipcRenderer.invoke('capture:consent'),

@@ -189,6 +189,19 @@ class ProviderConfigurationBindingTest {
         });
     }
 
+    @Test
+    void m7AiLyricsProviderDefaultDisabledAndNoKey() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+            assertFalse(properties.settingFor("openai-compatible").isEnabled(),
+                    "AI 歌词草稿 Provider 默认关闭");
+            String key = properties.settingFor("openai-compatible").getApiKey();
+            assertTrue(key == null || key.isBlank(), "默认不得包含任何模型服务 API Key");
+            assertEquals("", properties.settingFor("openai-compatible").getBaseUrl());
+            assertEquals("", properties.settingFor("openai-compatible").getModel());
+        });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

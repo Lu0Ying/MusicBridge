@@ -32,6 +32,12 @@ public class RecognitionApiException extends RuntimeException {
                 "当前配置无可用识曲 Provider", true);
     }
 
+    /** 未配置识别服务（例如缺少 AudD Token）或静态配置不完整 */
+    public static RecognitionApiException providerConfigError() {
+        return new RecognitionApiException(HttpStatus.SERVICE_UNAVAILABLE, "PROVIDER_CONFIG_ERROR",
+                "尚未配置音乐识别服务，请先完成配置（缺少 API Key 或服务地址）", false);
+    }
+
     public static RecognitionApiException queueFull() {
         return new RecognitionApiException(HttpStatus.TOO_MANY_REQUESTS, "QUEUE_FULL",
                 "识别队列已满，请稍后重试", true);

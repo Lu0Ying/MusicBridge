@@ -81,6 +81,8 @@ class PreviewServiceTest {
 
         assertFalse(availability.available());
         assertEquals("TERMS_UNVERIFIED", availability.reason());
+        assertEquals("TERMS_UNVERIFIED", availability.error().code());
+        assertFalse(availability.error().retryable());
         assertTrue(availability.detail().contains("STORE_PAGE_LINK_MISSING"));
         assertTrue(availability.detail().contains("INDEPENDENT_ENTERTAINMENT_UNCONFIRMED"));
         assertFalse(availability.detail().contains("STORE_BADGE_NOT_IMPLEMENTED"));

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LyricsVariantView, LyricsView } from '../types';
+import type {
+  AiLyricsSettingsView,
+  LyricsDraftView,
+  LyricsVariantView,
+  LyricsView
+} from '../types';
 import { findActiveLyricIndex, lyricsTimelineEndMs } from '../../electron/lyrics-timeline';
+import { ErrorNotice } from './ErrorNotice';
+import { canGenerateAiDraft, draftStatusLabel, draftTypeLabel } from '../../electron/error-policy';
 import {
   alignLyricRows,
   lyricUnavailableMessage,
@@ -39,12 +46,32 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   const [showOriginal, setShowOriginal] = useState(true);
   const [showTranslation, setShowTranslation] = useState(true);
   const [showTransliteration, setShowTransliteration] = useState(true);
+  const [aiSettings, setAiSettings] = useState<AiLyricsSettingsView | null>(null);
+  const [drafts, setDrafts] = useState<LyricsDraftView[]>([]);
+  const [draftError, setDraftError] = useState<import('../types').AuthError | null>(null);
+  const [draftNotice, setDraftNotice] = useState('');
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [draftTheme, setDraftTheme] = useState('');
+  const [draftLanguage, setDraftLanguage] = useState('zh-CN');
+  const [draftMood, setDraftMood] = useState('');
+  const [draftStyle, setDraftStyle] = useState('');
+  const [draftStructure, setDraftStructure] = useState('');
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState('');
+  const [draftSavingId, setDraftSavingId] = useState<string | null>(null);
+  const [lyricsOutcomeError, setLyricsOutcomeError] = useState<import('../types').AuthError | null>(null);
+  const [translationOutcomeError, setTranslationOutcomeError] = useState<import('../types').AuthError | null>(null);
+  const [transliterationOutcomeError, setTransliterationOutcomeError] = useState<import('../types').AuthError | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
+    setLyricsOutcomeError(null);
+    setTranslationOutcomeError(null);
+    setTransliterationOutcomeError(null);
     setLyrics(null);
     setTranslation(null);
     setTransliteration(null);
@@ -60,9 +87,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
           return;
         }
         if (!outcome.ok || !outcome.lyrics) {
-          setError(
-            `歌词加载失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
-          );
+          setLyricsOutcomeError(outcome.error ?? { kind: 'UNKNOWN', message: '未知错误' });
           return;
         }
         setLyrics(outcome.lyrics);
@@ -92,6 +117,144 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
       cancelled = true;
     };
   }, [recordingId, retryKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const outcome = await window.musicbridge.getSettings();
+        if (cancelled || !outcome.ok || !outcome.settings) {
+          return;
+        }
+        setAiSettings(outcome.settings.aiLyrics);
+        if (!outcome.settings.aiLyrics.enabled) {
+          setDrafts([]);
+          return;
+        }
+        setDraftLoading(true);
+        const list = await window.musicbridge.listLyricsDrafts(0, 20, recordingId);
+        if (!cancelled && list.ok && list.page) {
+          setDrafts(list.page.items);
+        }
+      } catch {
+        // 设置或草稿读取失败不影响 M4/M5 原歌词展示
+      } finally {
+        if (!cancelled) {
+          setDraftLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [recordingId]);
+
+  const aiGate = canGenerateAiDraft({
+    enabled: aiSettings?.enabled === true,
+    providerReady: aiSettings?.providerReady === true,
+    generating,
+    theme: draftTheme,
+    targetLanguage: draftLanguage
+  });
+
+  async function generateDraft(): Promise<void> {
+    if (!aiGate.ok) {
+      return;
+    }
+    if (!draftTheme.trim() || !draftLanguage.trim()) {
+      setDraftError({
+        kind: 'AI_INPUT_INVALID', message: '请填写创作主题与目标语言。', retryable: false,
+        details: {}, source: 'ai-lyrics', timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    setGenerating(true);
+    setDraftError(null);
+    setDraftNotice('');
+    try {
+      const outcome = await window.musicbridge.generateLyricsDraft({
+        recordingId,
+        theme: draftTheme.trim(),
+        targetLanguage: draftLanguage.trim(),
+        mood: draftMood.trim() || null,
+        style: draftStyle.trim() || null,
+        structure: draftStructure.trim() || null
+      });
+      if (!outcome.ok || !outcome.draft) {
+        setDraftError(outcome.error ?? {
+          kind: 'AI_GENERATION_FAILED', message: '歌词草稿生成失败。', retryable: false,
+          details: {}, source: 'ai-lyrics', timestamp: new Date().toISOString()
+        });
+        return;
+      }
+      setDrafts((prev) => [outcome.draft!, ...prev.filter((item) => item.draftId !== outcome.draft!.draftId)]);
+      setDraftNotice('已生成 AI 原创歌词草稿（未确认草稿，不会覆盖原始歌词或进入时间轴）。');
+    } catch (err) {
+      setDraftError({
+        kind: 'AI_GENERATION_FAILED',
+        message: err instanceof Error ? err.message : String(err),
+        retryable: true, details: {}, source: 'client', timestamp: new Date().toISOString()
+      });
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function saveDraft(draftId: string): Promise<void> {
+    setDraftSavingId(draftId);
+    setDraftError(null);
+    setDraftNotice('');
+    try {
+      const outcome = await window.musicbridge.updateLyricsDraft(draftId, editingContent);
+      if (!outcome.ok || !outcome.draft) {
+        setDraftError(outcome.error ?? {
+          kind: 'AI_DRAFT_SAVE_FAILED', message: '草稿保存失败。', retryable: true,
+          details: {}, source: 'ai-lyrics', timestamp: new Date().toISOString()
+        });
+        return;
+      }
+      setDrafts((prev) => prev.map((item) => item.draftId === draftId ? outcome.draft! : item));
+      setEditingDraftId(null);
+      setEditingContent('');
+      setDraftNotice('草稿已更新（仍为 AI 草稿，不影响原始歌词）。');
+    } catch (err) {
+      setDraftError({
+        kind: 'AI_DRAFT_SAVE_FAILED', message: err instanceof Error ? err.message : String(err),
+        retryable: true, details: {}, source: 'client', timestamp: new Date().toISOString()
+      });
+    } finally {
+      setDraftSavingId(null);
+    }
+  }
+
+  async function deleteDraft(draftId: string): Promise<void> {
+    if (!window.confirm('确定删除这条 AI 歌词草稿？删除草稿不影响曲库、收藏、歌单和原始歌词。')) {
+      return;
+    }
+    setDraftError(null);
+    setDraftNotice('');
+    try {
+      const outcome = await window.musicbridge.deleteLyricsDraft(draftId);
+      if (!outcome.ok) {
+        setDraftError(outcome.error ?? {
+          kind: 'AI_DRAFT_SAVE_FAILED', message: '删除草稿失败。', retryable: true,
+          details: {}, source: 'ai-lyrics', timestamp: new Date().toISOString()
+        });
+        return;
+      }
+      setDrafts((prev) => prev.filter((item) => item.draftId !== draftId));
+      if (editingDraftId === draftId) {
+        setEditingDraftId(null);
+        setEditingContent('');
+      }
+      setDraftNotice('草稿已删除。');
+    } catch (err) {
+      setDraftError({
+        kind: 'AI_DRAFT_SAVE_FAILED', message: err instanceof Error ? err.message : String(err),
+        retryable: true, details: {}, source: 'client', timestamp: new Date().toISOString()
+      });
+    }
+  }
 
   const originalLines = lyrics?.available ? lyrics.lines : [];
   const synced = originalLines.length > 0;
@@ -146,12 +309,11 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     }
     setTranslationLoading(true);
     setTranslationError('');
+    setTranslationOutcomeError(null);
     try {
       const outcome = await window.musicbridge.translateLyrics(recordingId);
       if (!outcome.ok || !outcome.variant) {
-        setTranslationError(
-          `翻译请求失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
-        );
+        setTranslationOutcomeError(outcome.error ?? { kind: 'UNKNOWN', message: '未知错误' });
         return;
       }
       setTranslation(outcome.variant);
@@ -159,7 +321,9 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
         setShowTranslation(true);
       }
     } catch (err) {
-      setTranslationError(`翻译请求异常：${err instanceof Error ? err.message : String(err)}`);
+      setTranslationOutcomeError({
+        kind: 'TRANSLATION_FAILED', message: err instanceof Error ? err.message : String(err), retryable: true
+      });
     } finally {
       setTranslationLoading(false);
     }
@@ -171,12 +335,11 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     }
     setTransliterationLoading(true);
     setTransliterationError('');
+    setTransliterationOutcomeError(null);
     try {
       const outcome = await window.musicbridge.transliterateLyrics(recordingId);
       if (!outcome.ok || !outcome.variant) {
-        setTransliterationError(
-          `音译请求失败：${outcome.error?.kind ?? 'UNKNOWN'} · ${outcome.error?.message ?? '未知错误'}`
-        );
+        setTransliterationOutcomeError(outcome.error ?? { kind: 'UNKNOWN', message: '未知错误' });
         return;
       }
       setTransliteration(outcome.variant);
@@ -184,7 +347,9 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
         setShowTransliteration(true);
       }
     } catch (err) {
-      setTransliterationError(`音译请求异常：${err instanceof Error ? err.message : String(err)}`);
+      setTransliterationOutcomeError({
+        kind: 'TRANSLITERATION_FAILED', message: err instanceof Error ? err.message : String(err), retryable: true
+      });
     } finally {
       setTransliterationLoading(false);
     }
@@ -207,34 +372,48 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
         </header>
 
         {loading ? <p className="skipped">歌词加载中…</p> : null}
-        {error ? (
-          <div>
-            <p className="failure">{error}</p>
-            <button type="button" onClick={() => setRetryKey((value) => value + 1)}>
-              重试
-            </button>
-          </div>
+        {error ? <ErrorNotice error={{ kind: 'REQUEST_FAILED', message: error, retryable: true }} /> : null}
+        {lyricsOutcomeError ? (
+          <ErrorNotice
+            error={lyricsOutcomeError}
+            prefix="歌词加载失败"
+            onRetry={() => setRetryKey((value) => value + 1)}
+          />
         ) : null}
 
-        {!loading && !error && lyrics && !lyrics.available ? (
+        {!loading && !error && !lyricsOutcomeError && lyrics && !lyrics.available ? (
           <div>
-            <p className="skipped">
-              {lyricUnavailableMessage(lyrics.reason, lyrics.detail, lyrics.retryAfterSeconds)}
-            </p>
-            {lyrics.reason !== 'NO_LYRICS' ? (
-              <button type="button" onClick={() => setRetryKey((value) => value + 1)}>
-                重试
-              </button>
-            ) : null}
+            {lyrics.error ? (
+              <ErrorNotice
+                error={lyrics.error}
+                prefix="歌词不可用"
+                onRetry={lyrics.error.retryable ? () => setRetryKey((value) => value + 1) : undefined}
+              />
+            ) : (
+              <>
+                <p className="skipped">
+                  {lyricUnavailableMessage(lyrics.reason, lyrics.detail, lyrics.retryAfterSeconds)}
+                </p>
+                {lyrics.reason !== 'NO_LYRICS' ? (
+                  <button type="button" onClick={() => setRetryKey((value) => value + 1)}>
+                    重试
+                  </button>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null}
 
         {!loading && !error && lyrics?.available ? (
           <>
             <p className="hint">
-              原文来源：{lyrics.source ?? '未知'} · {synced ? '时间轴歌词' : '普通歌词'}
+              原文来源：{lyrics.source ?? '未知'} ·{' '}
+              {synced ? '时间轴歌词' : '普通歌词（无时间轴）'}
               {lyrics.language ? ` · 语言 ${lyrics.language}` : ''}
             </p>
+            {lyrics.persistenceError ? (
+              <ErrorNotice error={lyrics.persistenceError} prefix="本地保存提示" />
+            ) : null}
 
             <div className="actions lyrics-variant-actions">
               <button type="button" disabled={translationLoading} onClick={() => void handleTranslate()}>
@@ -277,22 +456,58 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
 
             {translationLoading ? <p className="skipped">正在请求翻译…</p> : null}
             {translationError ? <p className="failure">{translationError}</p> : null}
+            {translationOutcomeError ? (
+              <ErrorNotice
+                error={translationOutcomeError}
+                prefix="翻译请求失败"
+                onRetry={translationOutcomeError.retryable ? () => void handleTranslate() : undefined}
+              />
+            ) : null}
             {translation && !translation.available ? (
-              <p className="failure">
-                翻译不可用：{lyricUnavailableMessage(translation.reason, translation.detail, translation.retryAfterSeconds)}
-              </p>
+              translation.error ? (
+                <ErrorNotice
+                  error={translation.error}
+                  prefix="翻译不可用"
+                  onRetry={translation.error.retryable ? () => void handleTranslate() : undefined}
+                />
+              ) : (
+                <p className="failure">
+                  翻译不可用：{lyricUnavailableMessage(translation.reason, translation.detail, translation.retryAfterSeconds)}
+                </p>
+              )
             ) : null}
             {translation?.available ? <p className="hint">{lyricVariantSummary(translation)}</p> : null}
+            {translation?.persistenceError ? (
+              <ErrorNotice error={translation.persistenceError} prefix="翻译保存提示" />
+            ) : null}
 
             {transliterationLoading ? <p className="skipped">正在请求音译…</p> : null}
             {transliterationError ? <p className="failure">{transliterationError}</p> : null}
+            {transliterationOutcomeError ? (
+              <ErrorNotice
+                error={transliterationOutcomeError}
+                prefix="音译请求失败"
+                onRetry={transliterationOutcomeError.retryable ? () => void handleTransliterate() : undefined}
+              />
+            ) : null}
             {transliteration && !transliteration.available ? (
-              <p className="failure">
-                音译不可用：
-                {lyricUnavailableMessage(transliteration.reason, transliteration.detail, transliteration.retryAfterSeconds)}
-              </p>
+              transliteration.error ? (
+                <ErrorNotice
+                  error={transliteration.error}
+                  prefix="音译不可用"
+                  onRetry={transliteration.error.retryable ? () => void handleTransliterate() : undefined}
+                />
+              ) : (
+                <p className="failure">
+                  音译不可用：
+                  {lyricUnavailableMessage(transliteration.reason, transliteration.detail, transliteration.retryAfterSeconds)}
+                </p>
+              )
             ) : null}
             {transliteration?.available ? <p className="hint">{lyricVariantSummary(transliteration)}</p> : null}
+            {transliteration?.persistenceError ? (
+              <ErrorNotice error={transliteration.persistenceError} prefix="音译保存提示" />
+            ) : null}
 
             {synced ? (
               <>
@@ -368,6 +583,199 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
             )}
           </>
         ) : null}
+
+        <section className="acquisition-panel ai-draft-panel">
+          <h4>AI 原创歌词草稿</h4>
+          <p className="hint">
+            AI 草稿仅用于原创创作参考，使用独立 AI_DRAFT 标识，不会写入或覆盖原歌词、翻译或音译，
+            不进入时间轴，也不代表当前歌曲的原版歌词。
+          </p>
+          {!aiSettings ? <p className="skipped">AI 歌词草稿设置加载中…</p> : null}
+          {aiSettings && !aiSettings.enabled ? (
+            <p className="skipped">
+              AI 歌词草稿生成默认关闭，当前未启用。请先在「设置 → AI 歌词草稿生成」中主动开启。
+            </p>
+          ) : null}
+          {aiSettings?.enabled ? (
+            <>
+              <div className="acquisition-block">
+                <div className="field">
+                  <label htmlFor="ai-draft-theme">创作主题或描述（必填，仅生成全新原创歌词）</label>
+                  <textarea
+                    id="ai-draft-theme"
+                    value={draftTheme}
+                    maxLength={500}
+                    disabled={generating}
+                    onChange={(event) => setDraftTheme(event.target.value)}
+                    placeholder="例如：雨夜归途中的思念；请勿输入要求还原或仿写已有歌曲歌词的内容"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ai-draft-language">目标语言</label>
+                  <input
+                    id="ai-draft-language"
+                    value={draftLanguage}
+                    maxLength={16}
+                    disabled={generating}
+                    onChange={(event) => setDraftLanguage(event.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ai-draft-mood">情绪（可选）</label>
+                  <input
+                    id="ai-draft-mood"
+                    value={draftMood}
+                    maxLength={200}
+                    disabled={generating}
+                    onChange={(event) => setDraftMood(event.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ai-draft-style">风格（可选）</label>
+                  <input
+                    id="ai-draft-style"
+                    value={draftStyle}
+                    maxLength={200}
+                    disabled={generating}
+                    onChange={(event) => setDraftStyle(event.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ai-draft-structure">结构要求（可选）</label>
+                  <input
+                    id="ai-draft-structure"
+                    value={draftStructure}
+                    maxLength={200}
+                    placeholder="例如：主歌 / 副歌 / 桥段"
+                    disabled={generating}
+                    onChange={(event) => setDraftStructure(event.target.value)}
+                  />
+                </div>
+                <div className="actions">
+                  <button
+                    type="button"
+                    disabled={!aiGate.ok}
+                    onClick={() => void generateDraft()}
+                  >
+                    {generating ? '生成中（仅在你点击后调用模型）…' : '生成原创歌词草稿'}
+                  </button>
+                  <span className="hint">
+                    模型服务：{aiSettings.provider}
+                    {aiSettings.model ? ` · ${aiSettings.model}` : ''}
+                    {aiSettings.providerReady ? ' · 配置就绪' : ' · 配置不完整（请先在设置中完成模型服务配置）'}
+                  </span>
+                </div>
+                {draftNotice ? <p className="notice">{draftNotice}</p> : null}
+                {draftError ? (
+                  <ErrorNotice
+                    error={draftError}
+                    prefix="生成失败（未保存任何草稿）"
+                    onRetry={draftError.retryable ? () => void generateDraft() : undefined}
+                    retryDisabled={generating}
+                  />
+                ) : null}
+              </div>
+
+              <div className="acquisition-block">
+                <div className="acquisition-head">
+                  <strong>该歌曲关联的 AI 草稿</strong>
+                  <button
+                    type="button"
+                    disabled={draftLoading}
+                    onClick={() => {
+                      setDraftLoading(true);
+                      window.musicbridge.listLyricsDrafts(0, 20, recordingId)
+                        .then((outcome) => {
+                          if (outcome.ok && outcome.page) {
+                            setDrafts(outcome.page.items);
+                          }
+                        })
+                        .catch(() => undefined)
+                        .finally(() => setDraftLoading(false));
+                    }}
+                  >
+                    {draftLoading ? '加载中…' : '刷新草稿'}
+                  </button>
+                </div>
+                {drafts.length === 0 ? (
+                  <p className="skipped">暂无 AI 草稿。只有你主动点击生成并成功后才会出现草稿。</p>
+                ) : (
+                  <div className="local-file-list">
+                    {drafts.map((draft) => (
+                      <article className="local-file-card ai-draft-card" key={draft.draftId}>
+                        <header className="library-head">
+                          <span className="tag">{draftTypeLabel(draft.type)}</span>
+                          <span className="tag">{draft.type}</span>
+                          <span className="tag">{draftStatusLabel(draft.status)}</span>
+                          <span className="tag">{draft.targetLanguage}</span>
+                        </header>
+                        <p className="hint">
+                          主题：{draft.theme}
+                          {draft.mood ? ` · 情绪：${draft.mood}` : ''}
+                          {draft.style ? ` · 风格：${draft.style}` : ''}
+                          {draft.structure ? ` · 结构：${draft.structure}` : ''}
+                        </p>
+                        <p className="hint">
+                          Provider：{draft.providerId}
+                          {draft.model ? ` · 模型：${draft.model}` : ''}
+                          {' '}· 创建：{draft.createdAt ?? '—'} · 更新：{draft.updatedAt ?? '—'}
+                        </p>
+                        {editingDraftId === draft.draftId ? (
+                          <>
+                            <textarea
+                              value={editingContent}
+                              maxLength={50000}
+                              rows={8}
+                              disabled={draftSavingId === draft.draftId}
+                              onChange={(event) => setEditingContent(event.target.value)}
+                            />
+                            <div className="actions">
+                              <button
+                                type="button"
+                                disabled={draftSavingId === draft.draftId || !editingContent.trim()}
+                                onClick={() => void saveDraft(draft.draftId)}
+                              >
+                                {draftSavingId === draft.draftId ? '保存中…' : '保存草稿修改'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={draftSavingId === draft.draftId}
+                                onClick={() => {
+                                  setEditingDraftId(null);
+                                  setEditingContent('');
+                                }}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <pre className="lyrics-plain ai-draft-content">{draft.content}</pre>
+                            <div className="actions">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingDraftId(draft.draftId);
+                                  setEditingContent(draft.content);
+                                }}
+                              >
+                                编辑草稿
+                              </button>
+                              <button type="button" onClick={() => void deleteDraft(draft.draftId)}>
+                                删除草稿
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
+        </section>
       </div>
     </div>
   );

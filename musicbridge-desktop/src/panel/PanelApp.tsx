@@ -10,6 +10,7 @@ import type {
   RuntimeStatus
 } from '../types';
 import { formatElapsed } from '../lib/format';
+import { formatErrorText } from '../lib/errors';
 import {
   captureStartBlocker,
   describeCaptureBlocker,
@@ -18,6 +19,7 @@ import {
 import {
   buildTrackDisplay,
   describeResultState,
+  isRetryablePreviewReason,
   previewPlaybackErrorText,
   previewReasonText,
   shouldStartEnrich,
@@ -272,7 +274,7 @@ export function PanelApp(): JSX.Element {
       setPreview(outcome.view);
       if (!outcome.ok || !outcome.view) {
         setPreviewPhase('FAILED');
-        setPreviewError(outcome.error?.message ?? '试听信息获取失败，请稍后重试');
+        setPreviewError(formatErrorText(outcome.error, '试听信息获取失败'));
         setPlayback('IDLE');
         return;
       }
@@ -290,7 +292,7 @@ export function PanelApp(): JSX.Element {
     }
     if (!stream.ok || !stream.url) {
       setPreviewPhase('FAILED');
-      setPreviewError(stream.error?.message ?? '试听链接不可用，请重新获取');
+      setPreviewError(stream.error ? formatErrorText(stream.error, '试听链接不可用') : '试听链接不可用，请重新获取');
       setPlayback('IDLE');
       return;
     }
@@ -444,7 +446,7 @@ export function PanelApp(): JSX.Element {
       return `${preview.durationSeconds ?? 30} 秒试听片段`;
     }
     if (preview && !preview.available) {
-      return previewReasonText(preview.reason, preview.retryAfterSeconds);
+      return previewReasonText(preview.reason, preview.retryAfterSeconds, preview.error);
     }
     return '可试听 30 秒片段';
   })();
@@ -548,7 +550,7 @@ export function PanelApp(): JSX.Element {
 
         {mockBlocked ? (
           <div className="mock-block">
-            <span className="mock">MOCK 示例（非真实识别）</span>
+            <span className="mock">MOCK 示例 · 非真实识别结果</span>
             <p className="hint">
               未配置识别密钥，本次候选为示例数据，只用于验证采集与上传链路，不作为识曲结论，
               也不会进入真实试听流程。
@@ -639,10 +641,22 @@ export function PanelApp(): JSX.Element {
               </div>
             ) : null}
 
-            {previewPhase === 'UNAVAILABLE' || previewPhase === 'FAILED' || playback === 'ERROR' ? (
+            {previewPhase === 'FAILED'
+              || playback === 'ERROR'
+              || (previewPhase === 'UNAVAILABLE'
+                && (preview?.error ? preview.error.retryable : isRetryablePreviewReason(preview?.reason ?? null))) ? (
               <button type="button" className="link" onClick={() => void retryPreview()}>
                 重新获取试听
               </button>
+            ) : null}
+            {enrich?.error ? <p className="hint">{enrich.error.message}（{enrich.error.code}）</p> : null}
+            {(enrich?.warnings ?? []).map((warning) => (
+              <p className="hint" key={warning.code}>
+                {warning.message}（{warning.code}）
+              </p>
+            ))}
+            {enrich && !enrich.cover.available && enrich.cover.error ? (
+              <p className="hint">封面提示：{enrich.cover.error.message}（{enrich.cover.error.code}）</p>
             ) : null}
 
             {playbackError ? <p className="err">{playbackError}</p> : null}

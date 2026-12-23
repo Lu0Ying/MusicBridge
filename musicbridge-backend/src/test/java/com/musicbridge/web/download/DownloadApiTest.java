@@ -164,7 +164,9 @@ class DownloadApiTest {
         mockMvc.perform(post("/api/v1/downloads/" + TASK_ID + "/cancel")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CANCELLED"));
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.error.code").value("DOWNLOAD_CANCELLED"))
+                .andExpect(jsonPath("$.error.retryable").value(true));
     }
 
     @Test

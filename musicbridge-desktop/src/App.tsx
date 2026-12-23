@@ -42,6 +42,7 @@ import { LibrarySection } from './components/LibrarySection';
 import { PlaylistSection } from './components/PlaylistSection';
 import { RecognitionHistorySection } from './components/RecognitionHistorySection';
 import { SettingsSection } from './components/SettingsSection';
+import { LyricsViewer } from './components/LyricsViewer';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { CaptureSection } from './components/CaptureSection';
 
@@ -88,6 +89,11 @@ export default function App(): JSX.Element {
   const [libraryDetail, setLibraryDetail] = useState<LibraryItem | null>(null);
   const [libraryDetailLoading, setLibraryDetailLoading] = useState(false);
   const [libraryDetailError, setLibraryDetailError] = useState('');
+  const [lyricsTarget, setLyricsTarget] = useState<{
+    recordingId: string;
+    title: string | null;
+    durationMs: number | null;
+  } | null>(null);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [recognizer, setRecognizer] = useState<RecognizerAvailability | null>(null);
@@ -877,6 +883,9 @@ export default function App(): JSX.Element {
         detailError={libraryDetailError}
         favoriteOnly={libraryFavoriteOnly}
         onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
+        onOpenLyrics={(recordingId, title, durationMs) =>
+          setLyricsTarget({ recordingId, title, durationMs })
+        }
         onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
         onLoadPage={(page) => void loadLibrary(page)}
         onOpenDetail={(recordingId) => void openLibraryDetail(recordingId)}
@@ -894,6 +903,15 @@ export default function App(): JSX.Element {
         backendReady={backendReady}
         state={status?.state ?? 'DOWN'}
       />
+
+      {lyricsTarget ? (
+        <LyricsViewer
+          recordingId={lyricsTarget.recordingId}
+          title={lyricsTarget.title}
+          durationMs={lyricsTarget.durationMs}
+          onClose={() => setLyricsTarget(null)}
+        />
+      ) : null}
 
       <BackendProcessSection
         status={status}

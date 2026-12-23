@@ -51,7 +51,7 @@ class M3LibraryMySqlTest {
     private static final String USER = "user-m3";
     private static final String OTHER_USER = "user-other";
     private static final String WORK_ID = "work-m3";
-    private static final String RECORDING_ID = "rec-m3";
+    private static final String RECORDING_ID = "44444444-4444-4444-8444-444444444444";
     private static final String TASK_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
     private static JdbcTemplate jdbcTemplate;

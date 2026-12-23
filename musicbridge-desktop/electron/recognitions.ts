@@ -579,6 +579,45 @@ function parseSettings(value: unknown): SettingsView | null {
   };
 }
 
+function parseLyrics(value: unknown): LyricsView | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const recordingId = str(record.recordingId);
+  if (!recordingId || typeof record.available !== 'boolean') {
+    return null;
+  }
+  const rawLines = Array.isArray(record.lines) ? record.lines : [];
+  const lines: LyricLineView[] = [];
+  for (const raw of rawLines) {
+    const line = asRecord(raw);
+    if (!line || typeof line.startMs !== 'number' || typeof line.text !== 'string') {
+      return null;
+    }
+    lines.push({
+      lineNo: num(line.lineNo),
+      startMs: line.startMs,
+      endMs: optNum(line.endMs),
+      text: line.text
+    });
+  }
+  return {
+    available: record.available,
+    recordingId,
+    lyricsId: optStr(record.lyricsId),
+    source: optStr(record.source),
+    sourceRecordId: optStr(record.sourceRecordId),
+    language: optStr(record.language),
+    plainText: optStr(record.plainText),
+    synced: bool(record.synced),
+    lines,
+    reason: optStr(record.reason),
+    detail: optStr(record.detail),
+    retryAfterSeconds: optNum(record.retryAfterSeconds)
+  };
+}
+
 export interface FavoriteOutcome {
   ok: boolean;
   statusCode: number | null;
@@ -699,6 +738,32 @@ export interface ProviderConfigUpdate {
   providerId: string;
   enabled: boolean;
   priority: number;
+}
+
+export interface LyricLineView {
+  lineNo: number;
+  startMs: number;
+  endMs: number | null;
+  text: string;
+}
+
+export interface LyricsView {
+  available: boolean;
+  recordingId: string;
+  lyricsId: string | null;
+  source: string | null;
+  sourceRecordId: string | null;
+  language: string | null;
+  plainText: string | null;
+  synced: boolean;
+  lines: LyricLineView[];
+  reason: string | null;
+  detail: string | null;
+  retryAfterSeconds: number | null;
+}
+
+export interface LyricsOutcome extends SimpleOutcome {
+  lyrics: LyricsView | null;
 }
 
 /**
@@ -1286,6 +1351,36 @@ export class RecognitionClient {
                        providers: ProviderConfigUpdate[]): Promise<SettingsOutcome> {
     const result = await this.requestJson('PUT', '/api/v1/settings', { lyrics, providers });
     return this.settingsOutcome(result);
+  }
+
+  async getLyrics(recordingId: string, language?: string | null,
+                  preferSynced?: boolean | null): Promise<LyricsOutcome> {
+    if (!UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' },
+        null, 0), lyrics: null };
+    }
+    const params: string[] = [];
+    if (language && language.trim()) {
+      params.push(`language=${encodeURIComponent(language.trim())}`);
+    }
+    if (preferSynced !== undefined && preferSynced !== null) {
+      params.push(`preferSynced=${preferSynced ? 'true' : 'false'}`);
+    }
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
+    const result = await this.requestJson('GET', `/api/v1/recordings/${recordingId}/lyrics${query}`);
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), lyrics: null };
+    }
+    const lyrics = parseLyrics(result.body);
+    if (!lyrics) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词响应格式非法' },
+        result.statusCode, result.durationMs), lyrics: null };
+    }
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      lyrics, error: null, unauthorized: false
+    };
   }
 
   private playlistSummaryOutcome(result: JsonRequestResult): PlaylistSummaryOutcome {

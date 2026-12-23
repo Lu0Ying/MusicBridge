@@ -45,6 +45,8 @@ const api = {
     ipcRenderer.invoke('playlist:item-add', playlistId, recordingId),
   removePlaylistItem: (playlistId: string, recordingId: string) =>
     ipcRenderer.invoke('playlist:item-remove', playlistId, recordingId),
+  getLyrics: (recordingId: string, language?: string | null, preferSynced?: boolean | null) =>
+    ipcRenderer.invoke('lyrics:get', recordingId, language ?? null, preferSynced ?? null),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (lyrics: unknown, providers: unknown) =>
     ipcRenderer.invoke('settings:update', lyrics, providers),

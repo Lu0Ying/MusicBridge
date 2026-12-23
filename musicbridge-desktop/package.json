@@ -11,7 +11,7 @@
     "build": "npm run build:electron && vite build",
     "preview": "npm run build && electron . --disable-gpu-sandbox",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build:electron && node --test tests/recognition-policy.test.cjs tests/capture.test.cjs tests/preview.test.cjs tests/apple-badge.test.cjs tests/m3-library-client.test.cjs"
+    "test": "npm run build:electron && node --test tests/recognition-policy.test.cjs tests/capture.test.cjs tests/preview.test.cjs tests/apple-badge.test.cjs tests/m3-library-client.test.cjs tests/m4-lyrics.test.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.7.0",

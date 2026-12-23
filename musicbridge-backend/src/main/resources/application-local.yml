@@ -16,7 +16,8 @@ musicbridge:
       mock-metadata:
         enabled: true
       mock-lyrics:
-        enabled: true
+        # M4 起歌词走真实 LRCLIB；禁止 Mock 歌词在 local 环境兜底冒充真实结果
+        enabled: false
       mock-translation:
         enabled: true
       mock-transliteration:

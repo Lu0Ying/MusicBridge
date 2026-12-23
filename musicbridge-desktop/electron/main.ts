@@ -338,6 +338,19 @@ function registerIpc(
     }
     return recognitionRef.removePlaylistItem(playlistId, recordingId);
   });
+  ipcMain.handle('lyrics:get', (_event, recordingId: unknown, language: unknown, preferSynced: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    if (language !== undefined && language !== null && typeof language !== 'string') {
+      throw new Error('language 必须是字符串');
+    }
+    if (preferSynced !== undefined && preferSynced !== null && typeof preferSynced !== 'boolean') {
+      throw new Error('preferSynced 必须是布尔值');
+    }
+    return recognitionRef.getLyrics(recordingId, typeof language === 'string' ? language : null,
+      typeof preferSynced === 'boolean' ? preferSynced : null);
+  });
   ipcMain.handle('settings:get', () => recognitionRef.getSettings());
   ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown) => {
     const lyricsRecord = typeof lyrics === 'object' && lyrics !== null

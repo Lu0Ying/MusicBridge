@@ -15,6 +15,7 @@ export interface LibrarySectionProps {
   detailError: string;
   favoriteOnly: boolean;
   onToggleFavorite: (recordingId: string, favorite: boolean) => void;
+  onOpenLyrics: (recordingId: string, title: string, durationMs: number | null) => void;
   onModeChange: (favoriteOnly: boolean) => void;
   onLoadPage: (page: number) => void;
   onOpenDetail: (recordingId: string) => void;
@@ -36,6 +37,7 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     detailError,
     favoriteOnly,
     onToggleFavorite,
+    onOpenLyrics,
     onModeChange,
     onLoadPage,
     onOpenDetail,
@@ -128,6 +130,17 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                           >
                             {item.favorite ? '取消收藏' : '收藏'}
                           </button>
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onOpenLyrics(item.recording.recordingId, item.recording.title,
+                                item.recording.durationMs);
+                            }}
+                          >
+                            歌词
+                          </button>
                         </header>
                         <p className="library-artists">
                           艺人：
@@ -199,6 +212,13 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                     onClick={() => onToggleFavorite(detail.recording.recordingId, !detail.favorite)}
                   >
                     {detail.favorite ? '取消收藏' : '收藏'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLyrics(detail.recording.recordingId, detail.recording.title,
+                      detail.recording.durationMs)}
+                  >
+                    查看歌词
                   </button>
                   <span className="hint">{detail.favorite ? '已收藏（点击可取消，不会删除曲库条目）' : '未收藏'}</span>
                 </div>

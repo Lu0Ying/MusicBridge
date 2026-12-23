@@ -178,7 +178,8 @@ musicbridge:
         cost-per-unit: 0
         base-url: ${ITUNES_BASE_URL:https://itunes.apple.com}
       lrclib:
-        enabled: false
+        # M4 歌词主源：免费无 Key，默认启用；可用环境变量关闭
+        enabled: ${LRCLIB_ENABLED:true}
         priority: 100
         requests-per-second: 0.4
         burst-capacity: 1

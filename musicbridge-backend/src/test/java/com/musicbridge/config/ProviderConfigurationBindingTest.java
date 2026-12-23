@@ -152,6 +152,21 @@ class ProviderConfigurationBindingTest {
                 });
     }
 
+    @Test
+    void lrclibLyricsProviderEnabledByDefaultWithoutKeyAndLocalMockLyricsDisabled() {
+        runner("mvp").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+            assertTrue(properties.settingFor("lrclib").isEnabled(), "LRCLIB 免费无 Key，默认启用");
+            assertEquals("https://lrclib.net/api", properties.settingFor("lrclib").getBaseUrl());
+        });
+        runner("local").run(context -> {
+            ProviderProperties properties = context.getBean(ProviderProperties.class);
+            assertFalse(properties.settingFor("mock-lyrics").isEnabled(),
+                    "M4 起 local 禁止 Mock 歌词兜底冒充真实歌词");
+            assertTrue(properties.settingFor("lrclib").isEnabled());
+        });
+    }
+
     private static RecognitionProvider fake(String id) {
         return new RecognitionProvider() {
             @Override

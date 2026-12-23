@@ -401,6 +401,34 @@ export interface ProviderConfigUpdate {
   priority: number;
 }
 
+/* ---------------- M4 歌词 ---------------- */
+
+export interface LyricLineView {
+  lineNo: number;
+  startMs: number;
+  endMs: number | null;
+  text: string;
+}
+
+export interface LyricsView {
+  available: boolean;
+  recordingId: string;
+  lyricsId: string | null;
+  source: string | null;
+  sourceRecordId: string | null;
+  language: string | null;
+  plainText: string | null;
+  synced: boolean;
+  lines: LyricLineView[];
+  reason: string | null;
+  detail: string | null;
+  retryAfterSeconds: number | null;
+}
+
+export interface LyricsOutcome extends SimpleOutcome {
+  lyrics: LyricsView | null;
+}
+
 /** DONE 只表示片段已上传并提交识曲，识别结论以 SUCCEEDED / NO_MATCH / FAILED（或 TIMEOUT）为准 */
 export type CaptureState =
   | 'IDLE'
@@ -634,6 +662,11 @@ export interface MusicBridgeApi {
     lyrics: LyricsPreference,
     providers: ProviderConfigUpdate[]
   ) => Promise<SettingsOutcome>;
+  getLyrics: (
+    recordingId: string,
+    language?: string | null,
+    preferSynced?: boolean | null
+  ) => Promise<LyricsOutcome>;
   getCaptureStatus: () => Promise<CaptureStatus>;
   getCaptureConsent: () => Promise<CaptureConsentState>;
   grantCaptureConsent: () => Promise<CaptureConsentState>;

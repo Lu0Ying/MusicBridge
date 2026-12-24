@@ -10,7 +10,8 @@ const {
   readLogTail,
   writePidFile,
   clearPidFile,
-  cleanupStaleBackend
+  cleanupStaleBackend,
+  matchesBackendCommandLine
 } = require('../dist-electron/backend.js');
 
 const CONTEXT_ID = '11111111-1111-4111-8111-111111111111';
@@ -196,4 +197,13 @@ test('M8 进程管理：日志摘要截断、PID 文件清理与残留后端进�
     }
     assert.equal(alive, false);
   }
+});
+
+test('退出清理：只识别带 musicbridge-backend 标识的命令行', () => {
+  assert.equal(matchesBackendCommandLine('java  -jar musicbridge-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=mvp'), true);
+  assert.equal(matchesBackendCommandLine('D:\Java\jdk-21\bin\java.exe -jar musicbridge-backend-0.1.0-SNAPSHOT.jar'), true);
+  assert.equal(matchesBackendCommandLine('-Dmaven.multiModuleProjectDirectory=C:\proj\musicbridge-backend spring-boot:run'), true);
+  assert.equal(matchesBackendCommandLine('C:\Java\jdk-21\bin\java.exe -version'), false);
+  assert.equal(matchesBackendCommandLine('java -jar other-app-1.0.jar'), false);
+  assert.equal(matchesBackendCommandLine(''), false);
 });

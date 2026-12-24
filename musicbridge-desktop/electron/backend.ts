@@ -170,10 +170,11 @@ export class BackendSupervisor {
     });
     this.log(`停止后端进程：pid=${pid ?? 'unknown'}`);
     if (pid) {
-      terminateProcessTree(pid);
+      terminateProcessTree(pid, this.log);
     } else {
       this.child.kill();
     }
+    // 终止流程结束后才清理 PID 文件，避免外部停止脚本失去依据
     clearPidFile(this.pidFile);
     return this.status;
   }
@@ -184,11 +185,15 @@ export class BackendSupervisor {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const pid = this.child?.pid;
+    const child = this.child;
     this.child = null;
+    const pid = child?.pid;
     if (pid) {
-      terminateProcessTree(pid);
+      // 同步终止（最多 5 秒），确保退出流程在 kill 落地后才继续；
+      // 仍在运行的子进程视为本实例所有，否则回退到命令行校验
+      terminateProcessTree(pid, this.log, { trusted: child?.exitCode === null });
     }
+    // PID 文件必须在终止流程完成后再清理
     clearPidFile(this.pidFile);
   }
 
@@ -347,35 +352,62 @@ export function readLogTail(file: string, maxLength = 180): string | null {
   }
 }
 
-/** 结束后端进程树：Windows 使用 taskkill /T，类 Unix 杀独立进程组 */
-export function terminateProcessTree(pid: number): void {
+/** 结束后端进程树：Windows 使用同步 taskkill /T，类 Unix 杀独立进程组 */
+export function terminateProcessTree(
+  pid: number,
+  log?: (message: string) => void,
+  options?: { trusted?: boolean }
+): boolean {
   if (!Number.isInteger(pid) || pid <= 0) {
-    return;
+    return false;
   }
+  const warn = (message: string): void => log?.(message);
   try {
     if (process.platform === 'win32') {
-      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true });
-    } else {
-      try {
-        process.kill(-pid, 'SIGTERM');
-      } catch {
-        process.kill(pid, 'SIGTERM');
+      // trusted 表示 pid 是本实例刚拉起、仍在运行的子进程；
+      // 其余情况先确认命令行带后端标识，避免 PID 被复用时误杀无关 Java 进程
+      if (options?.trusted !== true && !isOurBackendProcess(pid)) {
+        warn(`pid=${pid} 不是本应用启动的后端进程（可能已退出），跳过结束`);
+        return false;
       }
-      const timer = setTimeout(() => {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {
-            // 进程已退出
-          }
-        }
-      }, 1500);
-      timer.unref?.();
+      // 同步执行并限时 5 秒：退出流程必须等 kill 落地，且不能无限阻塞
+      const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        encoding: 'utf-8',
+        windowsHide: true,
+        timeout: 5000
+      });
+      if (result.error) {
+        warn(`结束后端进程 pid=${pid} 失败：${result.error.message}`);
+        return false;
+      }
+      if (result.status !== 0) {
+        const detail = (result.stderr ?? '').trim();
+        warn(`结束后端进程 pid=${pid} 返回 ${result.status}${detail ? `：${detail}` : ''}`);
+        return false;
+      }
+      return true;
     }
+    try {
+      process.kill(-pid, 'SIGTERM');
+    } catch {
+      process.kill(pid, 'SIGTERM');
+    }
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // 进程已退出
+        }
+      }
+    }, 1500);
+    timer.unref?.();
+    return true;
   } catch (error) {
-    // 进程可能已不存在
+    warn(`结束后端进程 pid=${pid} 异常：${error instanceof Error ? error.message : String(error)}`);
+    return false;
   }
 }
 
@@ -431,17 +463,25 @@ export function isOurBackendProcess(pid: number): boolean {
   try {
     if (process.platform === 'linux') {
       const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ');
-      return cmdline.includes('musicbridge-backend');
+      return matchesBackendCommandLine(cmdline);
     }
     if (process.platform === 'win32') {
       const result = spawnSync('powershell', ['-NoProfile', '-Command',
         `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`],
         { encoding: 'utf-8', windowsHide: true, timeout: 5000 });
-      return (result.stdout ?? '').toLowerCase().includes('musicbridge-backend');
+      return matchesBackendCommandLine(result.stdout ?? '');
     }
     const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' });
-    return (result.stdout ?? '').includes('musicbridge-backend');
+    return matchesBackendCommandLine(result.stdout ?? '');
   } catch {
     return false;
   }
+}
+
+/**
+ * 命令行是否属于本应用的后端进程。
+ * 只认 musicbridge-backend 标识，PID 被复用时避免误杀其他 Java 进程。
+ */
+export function matchesBackendCommandLine(commandLine: string): boolean {
+  return commandLine.toLowerCase().includes('musicbridge-backend');
 }

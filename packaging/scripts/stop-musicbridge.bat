@@ -13,4 +13,7 @@ if exist "%PID_FILE%" (
   del /F /Q "%PID_FILE%" >nul 2>nul
 )
 
+rem 兜底清理：PID 文件缺失或已失效时，按命令行特征精确匹配后端进程（只认 musicbridge-backend 的 jar，避免误杀其他 java）
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'Name=''java.exe''' | Where-Object { $_.CommandLine -like '*musicbridge-backend*.jar*' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F | Out-Null; Write-Output ('killed pid=' + $_.ProcessId) }" 2>nul
+
 echo 已停止 MusicBridge 界面与其启动的后端进程（若已退出则忽略）。

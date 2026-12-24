@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { AppConfig } from './config';
 import { ConfigStore } from './config';
 import { runProbe, type ProbeResult } from './health';
+import { evidencePath, safeAppendFile, safeWriteFile } from './logging';
 
 export type RuntimeState = 'STARTING' | 'UP' | 'NOT_READY' | 'DOWN' | 'STOPPING';
 
@@ -48,7 +49,8 @@ export class BackendSupervisor {
   constructor(
     private readonly store: ConfigStore,
     private readonly appRoot: string,
-    private readonly evidenceDir: string,
+    /** 日志与证据目录；null 表示没有可用目录，此时所有证据写入静默跳过 */
+    private readonly evidenceDir: string | null,
     private readonly onStatus: (status: RuntimeStatus) => void,
     private readonly log: (message: string) => void,
     options?: { pidFile?: string }
@@ -92,7 +94,7 @@ export class BackendSupervisor {
     const cwd = this.store.resolveBackendCwd(config);
     this.log(`启动后端：${config.backend.command} ${config.backend.args.join(' ')}（cwd=${cwd}）`);
 
-    const runLog = join(this.evidenceDir, `backend-run-${stamp()}.log`);
+    const runLog = evidencePath(this.evidenceDir, `backend-run-${stamp()}.log`);
     this.runLogFile = runLog;
     const child = spawn(config.backend.command, config.backend.args, {
       cwd,
@@ -106,12 +108,15 @@ export class BackendSupervisor {
     this.startupDeadline = Date.now() + config.backend.startupTimeoutMs;
     writePidFile(this.pidFile, child.pid ?? null);
 
-    child.stdout?.on('data', (chunk: Buffer) => appendFileSync(runLog, chunk.toString()));
-    child.stderr?.on('data', (chunk: Buffer) => appendFileSync(runLog, chunk.toString()));
+    // 证据写入失败只记录错误，不能影响后端监管
+    const writeRunLog = (text: string): void =>
+      safeAppendFile(runLog, text, (message) => this.log(message));
+    child.stdout?.on('data', (chunk: Buffer) => writeRunLog(chunk.toString()));
+    child.stderr?.on('data', (chunk: Buffer) => writeRunLog(chunk.toString()));
 
     child.on('error', (error) => {
       this.log(`后端进程启动失败：${error.message}`);
-      appendFileSync(runLog, `\n[spawn error] ${error.message}\n`);
+      writeRunLog(`\n[spawn error] ${error.message}\n`);
       this.child = null;
       clearPidFile(this.pidFile);
       this.updateStatus({
@@ -126,12 +131,12 @@ export class BackendSupervisor {
 
     child.on('exit', (code, signal) => {
       this.log(`后端进程退出：code=${code ?? 'null'} signal=${signal ?? 'null'}`);
-      appendFileSync(runLog, `\n[exit] code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
+      writeRunLog(`\n[exit] code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
       if (this.child === child) {
         this.child = null;
       }
       clearPidFile(this.pidFile);
-      const tail = readLogTail(runLog);
+      const tail = runLog ? readLogTail(runLog) : null;
       this.updateStatus({
         ...this.status,
         managedByApp: false,
@@ -269,9 +274,10 @@ export class BackendSupervisor {
     const prev = this.status;
     this.status = next;
     if (prev.state !== next.state || prev.message !== next.message) {
-      appendFileSync(
-        join(this.evidenceDir, 'runtime.log'),
-        `[${new Date().toISOString()}] ${prev.state} -> ${next.state} | ${next.message}\n`
+      safeAppendFile(
+        evidencePath(this.evidenceDir, 'runtime.log'),
+        `[${new Date().toISOString()}] ${prev.state} -> ${next.state} | ${next.message}\n`,
+        (message) => this.log(message)
       );
     }
     this.onStatus(next);
@@ -292,10 +298,15 @@ export class BackendSupervisor {
       health,
       ready
     };
-    appendFileSync(join(this.evidenceDir, 'probe-history.jsonl'), `${JSON.stringify(record)}\n`);
-    writeFileSync(
-      join(this.evidenceDir, 'probe-latest.json'),
-      `${JSON.stringify(record, null, 2)}\n`
+    safeAppendFile(
+      evidencePath(this.evidenceDir, 'probe-history.jsonl'),
+      `${JSON.stringify(record)}\n`,
+      (message) => this.log(message)
+    );
+    safeWriteFile(
+      evidencePath(this.evidenceDir, 'probe-latest.json'),
+      `${JSON.stringify(record, null, 2)}\n`,
+      (message) => this.log(message)
     );
   }
 

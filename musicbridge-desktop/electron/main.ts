@@ -1,6 +1,15 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage, shell } from 'electron';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  createLogger,
+  describeError,
+  evidencePath,
+  resolveLogDir,
+  type Logger,
+  type LogDirCandidate
+} from './logging';
 import { ConfigStore } from './config';
 import { BackendSupervisor, cleanupStaleBackend, type RuntimeStatus } from './backend';
 import { AuthManager, type AuthPublicStatus } from './auth';
@@ -29,22 +38,67 @@ protocol.registerSchemesAsPrivileged([
 
 const appRoot = resolve(__dirname, '..');
 const projectRoot = resolve(appRoot, '..');
-// 发布包把日志写入用户数据目录，避免污染程序目录（升级时可整体替换程序目录）
-const evidenceDir = app.isPackaged
-  ? join(app.getPath('userData'), 'logs')
-  : join(projectRoot, 'evidence', 'phase1.4');
-mkdirSync(evidenceDir, { recursive: true });
 
-const mainLogFile = join(evidenceDir, `desktop-main-${stamp()}.log`);
+// 单实例锁：必须在 app ready 之前获取。拿不到锁的实例立即退出，
+// 不初始化窗口、不拉起后端，避免出现两个后端争抢同一端口。
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  // 已有实例在运行：立即退出，不初始化窗口、不拉起后端，锁的释放交给 Electron 生命周期
+  app.quit();
+}
+
+// 日志与证据目录在应用初始化阶段解析，模块顶层不再直接 mkdir：
+// 目录不可写时逐级降级，全部失败则进入无文件日志模式，应用仍须正常启动。
+let evidenceDir: string | null = null;
+let logger: Logger = { file: null, log: fallbackLog };
+
+function fallbackLog(message: string): void {
+  console.error(`[${new Date().toISOString()}] ${message}`);
+}
 
 function stamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
+/** 发布包优先 userData/logs，可降级到 app.getPath('logs') 与临时目录；开发态先写仓库 evidence 目录 */
+function initLogging(): void {
+  const onError = (message: string): void => fallbackLog(message);
+  let userDataLogs: string | null = null;
+  try {
+    userDataLogs = join(app.getPath('userData'), 'logs');
+  } catch (error) {
+    onError(`读取 userData 目录失败：${describeError(error)}`);
+  }
+  let electronLogs: string | null = null;
+  try {
+    electronLogs = app.getPath('logs');
+  } catch (error) {
+    onError(`读取系统日志目录失败：${describeError(error)}`);
+  }
+
+  const candidates: LogDirCandidate[] = [];
+  if (!app.isPackaged) {
+    candidates.push({ label: 'project evidence', dir: join(projectRoot, 'evidence', 'phase1.4') });
+  }
+  if (userDataLogs) {
+    candidates.push({ label: 'userData/logs', dir: userDataLogs });
+  }
+  if (electronLogs) {
+    candidates.push({ label: 'app.getPath(logs)', dir: electronLogs });
+  }
+  candidates.push({ label: 'temp', dir: join(tmpdir(), 'MusicBridge-logs') });
+
+  evidenceDir = resolveLogDir(candidates, onError);
+  logger = createLogger(evidenceDir, `desktop-main-${stamp()}.log`);
+  if (evidenceDir) {
+    log(`日志与证据目录：${evidenceDir}`);
+  } else {
+    fallbackLog('所有候选日志目录都不可用，进入无文件日志模式（仅输出 stderr）；应用继续启动');
+  }
+}
+
 function log(message: string): void {
-  const line = `[${new Date().toISOString()}] ${message}\n`;
-  appendFileSync(mainLogFile, line);
-  console.log(line.trim());
+  logger.log(message);
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -179,7 +233,11 @@ async function capture(tag: string): Promise<string | null> {
   }
   try {
     const image = await mainWindow.webContents.capturePage();
-    const file = join(evidenceDir, `${tag}-${stamp()}.png`);
+    const file = evidencePath(evidenceDir, `${tag}-${stamp()}.png`);
+    if (!file) {
+      log('没有可用的证据目录，跳过窗口截图');
+      return null;
+    }
     writeFileSync(file, image.toPNG());
     log(`窗口截图已保存 ${file}`);
     return file;
@@ -220,7 +278,7 @@ function registerIpc(
   ipcMain.handle('backend:start', () => supervisorRef.startBackend());
   ipcMain.handle('backend:stop', () => supervisorRef.stopBackend());
   ipcMain.handle('evidence:capture', () => capture('window-manual'));
-  ipcMain.handle('evidence:get-dir', () => evidenceDir);
+  ipcMain.handle('evidence:get-dir', () => evidenceDir ?? '');
 
   // 认证 IPC 只返回公开状态与错误，Renderer 永远拿不到令牌
   ipcMain.handle('auth:login', (_event, username: unknown, password: unknown) => {
@@ -746,6 +804,11 @@ function registerIpc(
 }
 
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) {
+    return;
+  }
+  // 日志目录必须在任何一次 log() 之前解析好，且这里只做降级、不阻断启动
+  initLogging();
   const userDataDir = app.getPath('userData');
   const store = new ConfigStore(appRoot, userDataDir);
   const pidFile = join(userDataDir, 'backend.pid');
@@ -891,6 +954,20 @@ app.whenReady().then(() => {
 
   // 每分钟检查一次到期，过期或进入 24 小时提醒由公开状态展示
   expiryTimer = setInterval(() => authManager?.checkExpiry(), 60 * 1000);
+});
+
+// 已运行实例收到第二次启动请求：只恢复并置前现有窗口。
+// 托盘最小化时窗口对象仍然存在，因此这里不会创建窗口，也不会再拉起后端。
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+  log('检测到第二个实例启动，已恢复并置前现有窗口');
 });
 
 app.on('window-all-closed', () => {

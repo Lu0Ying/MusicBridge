@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -22,17 +22,39 @@ const releaseRoot = join(root, 'release');
 const packageName = `MusicBridge-${version}-${platform}-${arch}`;
 const stageRoot = join(releaseRoot, '.stage');
 const packagerOut = join(releaseRoot, `.packager-${platform}`);
+// 构建机平台：决定用哪套命令包装（Maven wrapper、npm、electron-packager、压缩工具）
+const isWindows = process.platform === 'win32';
+
+function quoteArg(arg) {
+  return /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+}
+
+// 目录复制不依赖 fs.cpSync：部分 Node 版本在 Windows 上复制目录会以 EIO 中断，
+// 这里用 mkdir + copyFile 递归实现，行为与 cpSync(recursive) 对普通文件的复制一致。
+function copyTree(src, dest) {
+  if (statSync(src).isDirectory()) {
+    mkdirSync(dest, { recursive: true });
+    for (const name of readdirSync(src)) {
+      copyTree(join(src, name), join(dest, name));
+    }
+    return;
+  }
+  copyFileSync(src, dest);
+}
 
 function run(command, args, cwd) {
   console.log(`$ ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
+  // Windows 下 npm、mvnw.cmd、electron-packager.cmd 均为批处理，spawnSync 不能直接执行，需经 shell 解析
+  const result = isWindows
+    ? spawnSync([command, ...args.map(quoteArg)].join(' '), { cwd, stdio: 'inherit', shell: true })
+    : spawnSync(command, args, { cwd, stdio: 'inherit' });
   if (result.status !== 0) {
     throw new Error(`命令失败：${command} ${args.join(' ')} (exit=${result.status})`);
   }
 }
 
-run(process.platform === 'win32' ? 'mvnw.cmd' : 'sh',
-  process.platform === 'win32'
+run(isWindows ? 'mvnw.cmd' : 'sh',
+  isWindows
     ? ['-B', '-q', '-DskipTests', 'package']
     : ['./mvnw', '-B', '-q', '-DskipTests', 'package'],
   join(root, 'musicbridge-backend'));
@@ -44,8 +66,8 @@ rmSync(packagerOut, { recursive: true, force: true });
 const stageApp = join(stageRoot, 'app');
 mkdirSync(stageApp, { recursive: true });
 
-cpSync(join(root, 'musicbridge-desktop', 'dist'), join(stageApp, 'dist'), { recursive: true });
-cpSync(join(root, 'musicbridge-desktop', 'dist-electron'), join(stageApp, 'dist-electron'), { recursive: true });
+copyTree(join(root, 'musicbridge-desktop', 'dist'), join(stageApp, 'dist'));
+copyTree(join(root, 'musicbridge-desktop', 'dist-electron'), join(stageApp, 'dist-electron'));
 mkdirSync(join(stageApp, 'config'), { recursive: true });
 const packagedConfig = {
   apiBaseUrl: 'http://127.0.0.1:18080',
@@ -72,7 +94,8 @@ writeFileSync(join(stageApp, 'package.json'), `${JSON.stringify({
   main: 'dist-electron/main.js'
 }, null, 2)}\n`);
 
-const packagerBin = join(root, 'musicbridge-desktop', 'node_modules', '.bin', 'electron-packager');
+const packagerBin = join(root, 'musicbridge-desktop', 'node_modules', '.bin',
+  isWindows ? 'electron-packager.cmd' : 'electron-packager');
 run(packagerBin, [
   stageApp,
   'MusicBridge',
@@ -93,18 +116,18 @@ if (!existsSync(producedDir)) {
 const finalDir = join(releaseRoot, packageName);
 rmSync(finalDir, { recursive: true, force: true });
 mkdirSync(releaseRoot, { recursive: true });
-cpSync(producedDir, finalDir, { recursive: true });
+copyTree(producedDir, finalDir);
 
 mkdirSync(join(finalDir, 'backend'), { recursive: true });
 const jar = join(root, 'musicbridge-backend', 'target', 'musicbridge-backend-0.1.0-SNAPSHOT.jar');
-cpSync(jar, join(finalDir, 'backend', 'musicbridge-backend-0.1.0-SNAPSHOT.jar'));
+copyTree(jar, join(finalDir, 'backend', 'musicbridge-backend-0.1.0-SNAPSHOT.jar'));
 
-cpSync(join(root, 'musicbridge-extension', 'dist', 'chrome'), join(finalDir, 'extension', 'chrome'), { recursive: true });
-cpSync(join(root, 'musicbridge-extension', 'dist', 'firefox'), join(finalDir, 'extension', 'firefox'), { recursive: true });
+copyTree(join(root, 'musicbridge-extension', 'dist', 'chrome'), join(finalDir, 'extension', 'chrome'));
+copyTree(join(root, 'musicbridge-extension', 'dist', 'firefox'), join(finalDir, 'extension', 'firefox'));
 
-cpSync(join(root, 'packaging', 'config'), join(finalDir, 'config'), { recursive: true });
-cpSync(join(root, 'packaging', 'scripts'), join(finalDir, 'scripts'), { recursive: true });
-cpSync(join(root, 'packaging', 'README.md'), join(finalDir, 'README.md'));
+copyTree(join(root, 'packaging', 'config'), join(finalDir, 'config'));
+copyTree(join(root, 'packaging', 'scripts'), join(finalDir, 'scripts'));
+copyTree(join(root, 'packaging', 'README.md'), join(finalDir, 'README.md'));
 writeFileSync(join(finalDir, 'VERSION.txt'), `MusicBridge ${version}\nplatform=${platform}\narch=${arch}\n`);
 
 for (const name of ['node_modules', '.git', 'src', 'tests']) {
@@ -138,7 +161,10 @@ const zipFile = join(releaseRoot, `${packageName}.zip`);
 if (existsSync(zipFile)) {
   rmSync(zipFile);
 }
-run('zip', ['-r', '-q', '-9', zipFile, packageName], releaseRoot);
+// Windows 没有 Info-ZIP 的 zip 命令，改用系统自带 bsdtar 生成同结构的 zip 包
+run(isWindows ? 'tar' : 'zip',
+  isWindows ? ['-a', '-c', '-f', zipFile, packageName] : ['-r', '-q', '-9', zipFile, packageName],
+  releaseRoot);
 const zipStat = statSync(zipFile);
 const sha256 = createHash('sha256').update(readFileSync(zipFile)).digest('hex');
 writeFileSync(join(releaseRoot, `${packageName}.zip.sha256`), `${sha256}  ${packageName}.zip\n`);

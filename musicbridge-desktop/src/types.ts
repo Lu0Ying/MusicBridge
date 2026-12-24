@@ -934,6 +934,11 @@ export interface LyricsDraftGenerateInput {
   structure?: string | null;
 }
 
+export interface WebContextOpenResult {
+  ok: boolean;
+  error: string | null;
+}
+
 export interface MusicBridgeApi {
   getConfig: () => Promise<AppConfig>;
   updateApiBaseUrl: (value: string) => Promise<AppConfig>;
@@ -1022,6 +1027,14 @@ export interface MusicBridgeApi {
   getLyricsDraft: (draftId: string) => Promise<LyricsDraftOutcome>;
   updateLyricsDraft: (draftId: string, content: string) => Promise<LyricsDraftOutcome>;
   deleteLyricsDraft: (draftId: string) => Promise<SimpleOutcome>;
+  listWebContexts: (page: number, size: number, recordingId?: string | null) => Promise<WebContextListOutcome>;
+  getWebContext: (contextId: string) => Promise<WebContextOutcome>;
+  linkWebContext: (contextId: string, recordingId: string) => Promise<WebContextOutcome>;
+  unlinkWebContext: (contextId: string) => Promise<WebContextOutcome>;
+  openWebContext: (contextId: string) => Promise<WebContextOpenResult>;
+  getExtensionPairing: () => Promise<ExtensionPairingOutcome>;
+  regenerateExtensionPairing: () => Promise<ExtensionPairingOutcome>;
+  getServiceStatus: () => Promise<ServiceStatusOutcome>;
   getCaptureStatus: () => Promise<CaptureStatus>;
   getCaptureConsent: () => Promise<CaptureConsentState>;
   grantCaptureConsent: () => Promise<CaptureConsentState>;
@@ -1056,4 +1069,69 @@ export interface MusicBridgeApi {
     node: string;
     chrome: string;
   };
+}
+
+/* ---------------- M8 浏览器扩展网页上下文与配置状态 ---------------- */
+
+export interface WebContextView {
+  id: string;
+  pageTitle: string;
+  pageUrl: string;
+  pageOrigin: string;
+  videoTitle: string | null;
+  playbackPositionMs: number | null;
+  capturedAt: string | null;
+  recordingId: string | null;
+  recordingTitle: string | null;
+  favorite: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface WebContextPage {
+  items: WebContextView[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface WebContextOutcome extends SimpleOutcome {
+  context: WebContextView | null;
+}
+
+export interface WebContextListOutcome extends SimpleOutcome {
+  page: WebContextPage | null;
+}
+
+export interface ExtensionPairingView {
+  token: string;
+  boundUserId: string;
+  extensionEndpoint: {
+    available: boolean;
+    statusPath: string;
+  };
+}
+
+export interface ExtensionPairingOutcome extends SimpleOutcome {
+  pairing: ExtensionPairingView | null;
+}
+
+export interface ServiceStatusView {
+  backend: string;
+  database: { status: string; detail: string };
+  preview: { enabled: boolean; detail: string; complianceDetail: string | null };
+  argosModel: {
+    available: boolean;
+    reason: string | null;
+    detail: string | null;
+    sampleSourceLanguage: string;
+    sampleTargetLanguage: string;
+  };
+  extensionPairingConfigured: boolean;
+  checkedAt: string | null;
+}
+
+export interface ServiceStatusOutcome extends SimpleOutcome {
+  status: ServiceStatusView | null;
 }

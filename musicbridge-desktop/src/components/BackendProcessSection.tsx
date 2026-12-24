@@ -38,10 +38,11 @@ export function BackendProcessSection(props: BackendProcessSectionProps): JSX.El
         </button>
       </div>
       <p className="hint">
-        手动启动指引：在 <code>musicbridge-backend</code> 目录设置 <code>MB_SERVER_PORT</code>、
+        开发环境手动启动：在 <code>musicbridge-backend</code> 目录配置 <code>MB_SERVER_PORT</code>、
         <code>MYSQL_USER</code>、<code>MYSQL_PASSWORD</code>、<code>MUSICBRIDGE_LOCAL_USERNAME</code>、
         <code>MUSICBRIDGE_LOCAL_PASSWORD</code> 后执行 <code>.\mvnw.cmd spring-boot:run</code>。应用内启动读取本地未跟踪配置{' '}
-        <code>.local/backend.env.json</code>。
+        <code>.local/backend.env.json</code>（免安装版读取 <code>%APPDATA%\MusicBridge\backend.env.json</code>，
+       日志位于 <code>%APPDATA%\MusicBridge\logs</code>）。
       </p>
     </section>
   );

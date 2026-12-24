@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { AppConfig } from './config';
 import { ConfigStore } from './config';
@@ -40,13 +42,19 @@ export class BackendSupervisor {
     message: '尚未检查后端状态'
   };
 
+  private runLogFile: string | null = null;
+  private pidFile: string | null = null;
+
   constructor(
     private readonly store: ConfigStore,
     private readonly appRoot: string,
     private readonly evidenceDir: string,
     private readonly onStatus: (status: RuntimeStatus) => void,
-    private readonly log: (message: string) => void
-  ) {}
+    private readonly log: (message: string) => void,
+    options?: { pidFile?: string }
+  ) {
+    this.pidFile = options?.pidFile ?? null;
+  }
 
   getStatus(): RuntimeStatus {
     return this.status;
@@ -85,15 +93,18 @@ export class BackendSupervisor {
     this.log(`启动后端：${config.backend.command} ${config.backend.args.join(' ')}（cwd=${cwd}）`);
 
     const runLog = join(this.evidenceDir, `backend-run-${stamp()}.log`);
+    this.runLogFile = runLog;
     const child = spawn(config.backend.command, config.backend.args, {
       cwd,
       env: { ...process.env, ...env },
       shell: true,
-      windowsHide: true
+      windowsHide: true,
+      detached: process.platform !== 'win32'
     });
 
     this.child = child;
     this.startupDeadline = Date.now() + config.backend.startupTimeoutMs;
+    writePidFile(this.pidFile, child.pid ?? null);
 
     child.stdout?.on('data', (chunk: Buffer) => appendFileSync(runLog, chunk.toString()));
     child.stderr?.on('data', (chunk: Buffer) => appendFileSync(runLog, chunk.toString()));
@@ -101,18 +112,32 @@ export class BackendSupervisor {
     child.on('error', (error) => {
       this.log(`后端进程启动失败：${error.message}`);
       appendFileSync(runLog, `\n[spawn error] ${error.message}\n`);
-    });
-
-    child.on('exit', (code, signal) => {
-      this.log(`后端进程退出：code=${code ?? 'null'} signal=${signal ?? 'null'}`);
-      appendFileSync(runLog, `\n[exit] code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
       this.child = null;
+      clearPidFile(this.pidFile);
       this.updateStatus({
         ...this.status,
         managedByApp: false,
         pid: null,
         state: 'DOWN',
-        message: `后端进程已退出（code=${code ?? 'null'}）`
+        message: `后端进程启动失败：${error.message}（请确认已安装 Java 21 并检查后端配置）`
+      });
+      void this.refreshThenSchedule();
+    });
+
+    child.on('exit', (code, signal) => {
+      this.log(`后端进程退出：code=${code ?? 'null'} signal=${signal ?? 'null'}`);
+      appendFileSync(runLog, `\n[exit] code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
+      if (this.child === child) {
+        this.child = null;
+      }
+      clearPidFile(this.pidFile);
+      const tail = readLogTail(runLog);
+      this.updateStatus({
+        ...this.status,
+        managedByApp: false,
+        pid: null,
+        state: 'DOWN',
+        message: `后端进程已退出（code=${code ?? 'null'}）${tail ? `：${tail}` : ''}`
       });
       void this.refreshThenSchedule();
     });
@@ -140,10 +165,11 @@ export class BackendSupervisor {
     });
     this.log(`停止后端进程：pid=${pid ?? 'unknown'}`);
     if (pid) {
-      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: true, windowsHide: true });
+      terminateProcessTree(pid);
     } else {
       this.child.kill();
     }
+    clearPidFile(this.pidFile);
     return this.status;
   }
 
@@ -156,8 +182,9 @@ export class BackendSupervisor {
     const pid = this.child?.pid;
     this.child = null;
     if (pid) {
-      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: true, windowsHide: true });
+      terminateProcessTree(pid);
     }
+    clearPidFile(this.pidFile);
   }
 
   private async refreshThenSchedule(): Promise<void> {
@@ -229,7 +256,8 @@ export class BackendSupervisor {
       return '后端进程启动中，等待存活与就绪检查';
     }
     if (this.child) {
-      return '启动超时仍未通过存活检查，请查看证据目录下的后端运行日志';
+      const tail = this.runLogFile ? readLogTail(this.runLogFile) : null;
+      return `启动超时仍未通过存活检查${tail ? `：${tail}` : '，请查看日志目录下的后端运行日志'}`;
     }
     if (health.failure) {
       return `后端未启动或不可达：${health.failure.message}`;
@@ -290,4 +318,119 @@ export class BackendSupervisor {
 
 function stamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+
+/** 日志尾部摘要：只取最后一行并截断，避免把完整日志或潜在敏感内容塞进状态栏 */
+export function readLogTail(file: string, maxLength = 180): string | null {
+  try {
+    const text = readFileSync(file, 'utf-8');
+    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      return null;
+    }
+    const last = lines[lines.length - 1];
+    return last.length > maxLength ? `${last.slice(0, maxLength)}…` : last;
+  } catch {
+    return null;
+  }
+}
+
+/** 结束后端进程树：Windows 使用 taskkill /T，类 Unix 杀独立进程组 */
+export function terminateProcessTree(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return;
+  }
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true });
+    } else {
+      try {
+        process.kill(-pid, 'SIGTERM');
+      } catch {
+        process.kill(pid, 'SIGTERM');
+      }
+      const timer = setTimeout(() => {
+        try {
+          process.kill(-pid, 'SIGKILL');
+        } catch {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // 进程已退出
+          }
+        }
+      }, 1500);
+      timer.unref?.();
+    }
+  } catch (error) {
+    // 进程可能已不存在
+  }
+}
+
+export function writePidFile(file: string | null, pid: number | null): void {
+  if (!file || !pid) {
+    return;
+  }
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ pid, startedAt: new Date().toISOString(), marker: 'musicbridge-backend' })}\n`, 'utf-8');
+  } catch {
+    // 非关键路径
+  }
+}
+
+export function clearPidFile(file: string | null): void {
+  if (!file) {
+    return;
+  }
+  try {
+    if (existsSync(file)) {
+      unlinkSync(file);
+    }
+  } catch {
+    // 忽略清理失败
+  }
+}
+
+/**
+ * 启动时清理上次异常退出残留的后端进程。
+ * 只在 PID 文件中的进程命令行包含 musicbridge-backend 标识时结束它，避免误杀被复用的无关 PID。
+ */
+export function cleanupStaleBackend(pidFile: string, log: (message: string) => void): void {
+  if (!existsSync(pidFile)) {
+    return;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(pidFile, 'utf-8')) as { pid?: unknown; marker?: unknown };
+    const pid = typeof parsed.pid === 'number' ? parsed.pid : null;
+    if (!pid || !isOurBackendProcess(pid)) {
+      clearPidFile(pidFile);
+      return;
+    }
+    log(`发现上次残留的后端进程 pid=${pid}，正在清理`);
+    terminateProcessTree(pid);
+    clearPidFile(pidFile);
+  } catch {
+    clearPidFile(pidFile);
+  }
+}
+
+export function isOurBackendProcess(pid: number): boolean {
+  try {
+    if (process.platform === 'linux') {
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ');
+      return cmdline.includes('musicbridge-backend');
+    }
+    if (process.platform === 'win32') {
+      const result = spawnSync('powershell', ['-NoProfile', '-Command',
+        `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`],
+        { encoding: 'utf-8', windowsHide: true, timeout: 5000 });
+      return (result.stdout ?? '').toLowerCase().includes('musicbridge-backend');
+    }
+    const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' });
+    return (result.stdout ?? '').includes('musicbridge-backend');
+  } catch {
+    return false;
+  }
 }

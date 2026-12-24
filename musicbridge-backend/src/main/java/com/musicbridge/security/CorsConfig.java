@@ -32,6 +32,15 @@ public class CorsConfig {
         configuration.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        // 更具体的扩展路径必须先注册：UrlBasedCorsConfigurationSource 按注册顺序取首个匹配
+        CorsConfiguration extensionConfiguration = new CorsConfiguration();
+        // 跨源响应头放行扩展协议；AuthFilter 会对 /api/v1/extension/** 严格校验 Origin 必须为扩展协议并校验配对令牌
+        extensionConfiguration.setAllowedOriginPatterns(List.of("*"));
+        extensionConfiguration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        extensionConfiguration.setAllowedHeaders(List.of("Content-Type", "X-MusicBridge-Extension-Token"));
+        extensionConfiguration.setAllowCredentials(false);
+        extensionConfiguration.setMaxAge(3600L);
+        source.registerCorsConfiguration("/api/v1/extension/**", extensionConfiguration);
         source.registerCorsConfiguration("/api/**", configuration);
         return new CorsFilter(source);
     }

@@ -1,0 +1,78 @@
+{
+  "browser": "Chromium Chrome/156.0.8078.159",
+  "extensionId": "eflgoemelkmhdcdnkmpmggbfkbgcdegf",
+  "extensionDir": "/tmp/mb-win-clean/MusicBridge-0.1.0-win32-x64/extension/chrome",
+  "checks": [
+    {
+      "name": "后端启动就绪",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "读取扩展配对令牌",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "扩展目录包含 manifest.json 与打包后的 background.js/popup.js",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Chromium 启动并开放 DevTools",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "Chromium 加载扩展成功",
+      "passed": true,
+      "detail": "{\"id\":\"eflgoemelkmhdcdnkmpmggbfkbgcdegf\"}"
+    },
+    {
+      "name": "扩展 popup 页面成功加载",
+      "passed": true,
+      "detail": "[\"chrome-extension://eflgoemelkmhdcdnkmpmggbfkbgcdegf/popup.html\",\"about:blank\",\"chrome://omnibox-popup.top-chrome/\",\"chrome://omnibox-popup.top-chrome/omnibox_popup_aim.html\",\"chrome-extension://eflgoemelkmhdcdnkmpmggbfkbgcdegf/background.js\"]"
+    },
+    {
+      "name": "扩展后台保存配对设置成功",
+      "passed": true,
+      "detail": "{\"response\":{\"ok\":true,\"config\":{\"apiBaseUrl\":\"http://127.0.0.1:34805\",\"token\":\"<redacted>\"}},\"lastError\":null}"
+    },
+    {
+      "name": "扩展拒绝非本机后端地址",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "扩展 Service Worker 经真实 HTTP 向后端发送网页上下文",
+      "passed": true,
+      "detail": "{\"response\":{\"ok\":true,\"statusCode\":201,\"data\":{\"context\":{\"id\":\"0c3edc92-2066-4a23-9292-b544c449f50e\",\"pageTitle\":\"Chromium 扩展真实测试页面（非歌曲名）\",\"pageUrl\":\"https://example.com/video/chromium-e2e\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"Chromium 测试视频标题\",\"playbackPositionMs\":12345,\"capturedAt\":\"2026-12-24T01:24:14.555Z\",\"favorite\":false,\"createdAt\":\"2026-12-24T01:24:14.577Z\",\"updatedAt\":\"2026-12-24T01:24:14.577Z\"},\"deduplicated\":false},\"error\":null,\"code\":null,\"message\":\"已发送到 MusicBridge\"},\"lastError\":null}"
+    },
+    {
+      "name": "扩展重复发送由后端幂等去重",
+      "passed": true,
+      "detail": "{\"ok\":true,\"statusCode\":200,\"data\":{\"context\":{\"id\":\"0c3edc92-2066-4a23-9292-b544c449f50e\",\"pageTitle\":\"Chromium 扩展真实测试页面（非歌曲名）\",\"pageUrl\":\"https://example.com/video/chromium-e2e\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"Chromium 测试视频标题\",\"playbackPositionMs\":12345,\"capturedAt\":\"2026-12-24T01:24:14.555Z\",\"favorite\":false,\"createdAt\":\"2026-12-24T01:24:14.577Z\",\"updatedAt\":\"2026-12-24T01:24:14.577Z\"},\"deduplicated\":true},\"error\":null,\"code\":null,\"message\":\"发送成功（重复发送已幂等复用已有记录）\"}"
+    },
+    {
+      "name": "扩展可读取已发送的网页上下文",
+      "passed": true,
+      "detail": "{\"ok\":true,\"statusCode\":200,\"data\":{\"items\":[{\"id\":\"0c3edc92-2066-4a23-9292-b544c449f50e\",\"pageTitle\":\"Chromium 扩展真实测试页面（非歌曲名）\",\"pageUrl\":\"https://example.com/video/chromium-e2e\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"Chromium 测试视频标题\",\"playbackPositionMs\":12345,\"capturedAt\":\"2026-12-24T01:24:14.555Z\",\"favorite\":false,\"createdAt\":\"2026-12-24T01:24:14.577Z\",\"updatedAt\":\"2026-12-24T01:24:14.577Z\"}],\"page\":0,\"size\":20,\"totalElements\":1,\"totalPages\":1},\"error\":null,\"code\":null,\"message\":\"已读取网页上下文\"}"
+    },
+    {
+      "name": "扩展能反馈后端连接/鉴权失败状态",
+      "passed": true,
+      "detail": "{\"ok\":false,\"statusCode\":401,\"data\":null,\"error\":{\"code\":\"EXTENSION_UNAUTHORIZED\",\"message\":\"配对令牌无效或已重置，请从桌面端重新复制\"},\"code\":\"EXTENSION_UNAUTHORIZED\",\"message\":\"配对令牌无效或已重置，请从桌面端重新复制\"}"
+    },
+    {
+      "name": "Popup UI 显示桌面端已连接与最近网页上下文",
+      "passed": true,
+      "detail": "{\"status\":\"已连接桌面端 · 用户 local-user · 已有网页上下文 1 条\",\"statusClass\":\"ok\",\"contexts\":\"Chromium 扩展真实测试页面（非歌曲名）https://example.com/video/chromium-e2e视频：Chromium 测试视频标题 · 位置：0:12（12345 ms）采集时间：2026-12-24T01:24:14.555Z尚未关联曲目：在桌面端确认识别候选时会自动关联当前选中的网页上下文。\",\"apiBaseUrl\":\"http://127.0.0.1:34805\"}"
+    },
+    {
+      "name": "Service Worker 停止后消息唤醒仍可恢复连接",
+      "passed": true,
+      "detail": "{\"ok\":true,\"statusCode\":200,\"data\":{\"connected\":true,\"userId\":\"local-user\",\"serverTime\":\"2026-12-24T01:24:16.145380585Z\",\"contextCount\":1},\"error\":null,\"code\":null,\"message\":\"已连接 MusicBridge 桌面端\"}"
+    }
+  ],
+  "passed": true
+}

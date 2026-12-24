@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.musicbridge.provider.error.ProviderErrorCode;
 import com.musicbridge.provider.error.ProviderException;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
@@ -46,6 +47,7 @@ public class ProcessArgosTranslateClient implements ArgosTranslateClient {
     private BufferedWriter writer;
     private BufferedReader reader;
 
+    @Autowired
     public ProcessArgosTranslateClient(ObjectMapper objectMapper) {
         this(objectMapper, System.getenv().getOrDefault("ARGOS_PYTHON", DEFAULT_PYTHON));
     }

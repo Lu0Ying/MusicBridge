@@ -1,7 +1,7 @@
 # MusicBridge 项目进度记录
 
-> 更新日期：2026-12-20
-> 当前阶段：Phase 2.1 后端（资料落库修正与详情读模型）已完成——V7 迁移（`release.is_local_placeholder` + `external_ref` 三列留痕）、确认入库保留候选专辑/发行日期并落“本地占位发行”、新增 `GET /api/v1/library/recordings/{recordingId}`；Phase 1.10 服务端 Mock 入库防护与 Phase 0 验收 61/61 均保持通过
+> 更新日期：2026-12-24
+> 当前阶段：M8 已完成（浏览器扩展、桌面端联动、Windows 免安装包与 M1–M7 端到端验收）；最终验收记录见 `research/musicbridge-mvp/M8_ACCEPTANCE.md`
 
 ## 一、Phase 0 冻结状态
 
@@ -152,6 +152,13 @@
 - 真实音乐识别 Provider 接入与配额/降级策略实测
 - 歌词、翻译、外部标识等扩展能力的产品化
 
+### M8 浏览器扩展、桌面端联动、免安装打包与端到端验收（2026-12-24）
+
+- **交付**：`musicbridge-extension/`（TypeScript + MV3，Chrome/Edge 构建 + Firefox 兼容构建）、桌面端网页上下文与扩展配对/服务状态、V12 `web_context`、`packaging/` 与 `scripts/package-release.mjs`、`scripts/m8-e2e.cjs`、`scripts/verify-extension-chromium.cjs`。
+- **最终 Windows 免安装包**：`release/MusicBridge-0.1.0-win32-x64.zip`（173,240,952 字节，SHA-256 `39bedd6cac8e71942c7766f5dfd32d2ddfea9ed695c01494eb1a5d475ec95b2d`），154 个文件。
+- **验收结果**：后端 619 项测试全过（含 MySQL 8.4.4 集成与 V1–V12 空库/升级迁移）；桌面 100 项测试全过；扩展 5 项测试全过，Chromium 真实加载/消息/Service Worker 休眠恢复/跨真实后端发送通过；流程 A–E 自动化（本地受控桩 + 真实后端/MySQL/桌面下载模块）通过，另跑真实 LRCLIB 与真实 iTunes 部分流程；真实 AudD/Internet Archive 下载/真实模型因环境或密钥未验证，均已在验收记录中如实标注。
+- **说明**：修复运行期 Spring Bean 多构造器歧义（`HttpDownloadRemoteClient`、`ProcessArgosTranslateClient`、`RestClientImageFetcher`）与 `CorsConfig` 扩展路径优先注册问题；完整报告见 [`research/musicbridge-mvp/M8_ACCEPTANCE.md`](research/musicbridge-mvp/M8_ACCEPTANCE.md)。
+
 ## 二·补充、Phase 1.2 技术约定
 
 - **监听地址与端口**：后端默认 `127.0.0.1:18080`，只绑定回环地址（`server.address=127.0.0.1`，不允许任意网卡）；端口可用 `MB_SERVER_PORT` 覆盖，默认值固定 18080。桌面端 API Base URL 默认为 `http://127.0.0.1:18080`，OpenAPI `servers` 与实际监听地址一致。
@@ -169,14 +176,14 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 规划（校准 + MVP） | 已完成 | 校准提交 `ad5579e`、MVP 规划提交 `93ec493`，本次同步决策 |
-| M1 呼出 + 采集 + 真实识别 | **进行中（后端配套完成）** | AudD Token 仍为阻塞前置；本批只完成 `mvp` profile、`CAPTURE_LOOPBACK` 授权与错误文案三项后端前置，真实识别、桌面端与采集链路未验证，**不得标记完整通过** |
-| M2 元数据 + 封面 + 试听 | **契约已定稿（未实现）** | 依赖 M1；CAA(archive.org) 不可达与 iTunes 条款未核实为阻塞项 |
-| M3 曲库 / 歌单 / 历史 / 设置 | 未开始 | 依赖 M1 |
-| M4 歌词 | 未开始 | 依赖 M3 |
-| M5 翻译 + 音译 | 未开始 | 依赖 M4；Argos 为默认 Provider |
-| M6 合法下载 | 未开始 | 依赖 M3；Jamendo `client_id` 到位后才启用 Jamendo 源 |
-| M7 歌词生成 + 错误透明化 | 未开始 | 依赖 M5；生成能力默认关闭 |
-| M8 浏览器扩展 + 免安装包 + 端到端 | 未开始 | 依赖 M1、M2 |
+| M1 呼出 + 采集 + 真实识别 | 已完成（真实 AudD 待授权验证） | 提交历史已实现；真实 AudD 调用仍需 Token 授权，详见 M8 验收记录 |
+| M2 元数据 + 封面 + 试听 | 已完成（试听默认关闭） | 资料/封面/商店入口已实现；试听保持合规默认关闭 |
+| M3 曲库 / 歌单 / 历史 / 设置 | 已完成 | 见提交 `28ee4df` |
+| M4 歌词 | 已完成 | 见提交 `ea84348` |
+| M5 翻译 + 音译 | 已完成 | 见提交 `e0fa29b` |
+| M6 合法下载 | 已完成（Jamendo 待 Client ID） | 见提交 `662eced`；Internet Archive 可用 |
+| M7 歌词生成 + 错误透明化 | 已完成 | 见提交 `a493984`；生成默认关闭 |
+| M8 浏览器扩展 + 免安装包 + 端到端 | 已完成 | 见 [`research/musicbridge-mvp/M8_ACCEPTANCE.md`](research/musicbridge-mvp/M8_ACCEPTANCE.md) 与 `evidence/m8/` |
 
 **MVP 全程不改已冻结契约**（`/clips`、`/recognitions`、`/api/v1/library/recordings*`），新增能力一律走新增端点；第一版不需要数据库迁移。
 

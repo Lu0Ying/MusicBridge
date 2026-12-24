@@ -62,7 +62,7 @@ export class ConfigStore {
 
   constructor(
     private readonly appRoot: string,
-    userDataDir: string
+    private readonly userDataDir: string
   ) {
     this.defaultFile = join(appRoot, 'config', 'app.config.json');
     this.overrideFile = join(userDataDir, 'app-config.json');
@@ -94,7 +94,21 @@ export class ConfigStore {
   }
 
   resolveEnvFile(config: AppConfig): string {
-    return resolve(this.appRoot, config.backend.envFile);
+    const raw = config.backend.envFile;
+    if (raw.startsWith('@userData/')) {
+      return join(this.userDataDir, raw.slice('@userData/'.length));
+    }
+    return resolve(this.appRoot, raw);
+  }
+
+  /** 发布包首次启动：环境变量文件缺失时创建不含真实密钥的配置模板 */
+  ensureEnvTemplate(config: AppConfig, template: Record<string, string>): string | null {
+    const target = this.resolveEnvFile(config);
+    if (existsSync(target)) {
+      return null;
+    }
+    writeFileSync(target, `${JSON.stringify(template, null, 2)}\n`, 'utf-8');
+    return target;
   }
 
   private readDefault(): AppConfig {

@@ -9,6 +9,7 @@ import type {
   AppInfo,
   LibraryItem,
   LibraryPage,
+  WebContextView,
   RecognitionConfirmResult,
   RecognitionSubmitResult,
   RecognitionTask,
@@ -47,6 +48,7 @@ import { formatErrorText } from './lib/errors';
 import { LocalMusicSection } from './components/LocalMusicSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { CaptureSection } from './components/CaptureSection';
+import { WebContextSection } from './components/WebContextSection';
 
 const LAST_RECOGNITION_KEY = 'musicbridge.lastRecognitionId';
 
@@ -97,6 +99,9 @@ export default function App(): JSX.Element {
     durationMs: number | null;
   } | null>(null);
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
+  const [selectedWebContextId, setSelectedWebContextId] = useState<string | null>(null);
+  const [webContextRefreshKey, setWebContextRefreshKey] = useState(0);
+  const [libraryContexts, setLibraryContexts] = useState<WebContextView[]>([]);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [recognizer, setRecognizer] = useState<RecognizerAvailability | null>(null);
   const pollTokenRef = useRef(0);
@@ -620,6 +625,20 @@ export default function App(): JSX.Element {
     await queryTaskOnce(id, true);
   }
 
+  async function handleUseWebContext(contextId: string): Promise<string> {
+    setSelectedWebContextId(contextId);
+    try {
+      const started = await window.musicbridge.startCapture();
+      setCapture(started);
+      if (started.state === 'ERROR' && started.error) {
+        return `已选中网页上下文，但未能开始采集：${started.error.message}`;
+      }
+      return `已选中网页上下文并开始一次手动系统音频采集（${started.message}）。识别结果确认后会自动关联该网页上下文。`;
+    } catch (error) {
+      return `已选中网页上下文，但启动采集失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
   async function handleConfirmCandidate(): Promise<void> {
     if (!recognitionTask || !selectedCandidateId || confirming) {
       return;
@@ -662,10 +681,18 @@ export default function App(): JSX.Element {
         return;
       }
       setConfirmResult(outcome.result);
+      let contextNotice = '';
+      if (selectedWebContextId) {
+        const linked = await window.musicbridge.linkWebContext(selectedWebContextId, outcome.result.recordingId);
+        contextNotice = linked.ok
+          ? '已关联当前选中的网页上下文。'
+          : `关联网页上下文失败：${formatErrorText(linked.error, '关联失败')}`;
+        setWebContextRefreshKey((value) => value + 1);
+      }
       setRecognitionNotice(
-        outcome.result.addedToLibrary
+        (outcome.result.addedToLibrary
           ? '候选已确认并加入个人曲库；后端幂等，重复确认不会重复入库。'
-          : '候选已确认（未加入曲库）。'
+          : '候选已确认（未加入曲库）。') + (contextNotice ? ` ${contextNotice}` : '')
       );
       void loadLibrary(0);
     } catch (error) {
@@ -734,6 +761,7 @@ export default function App(): JSX.Element {
     setLibraryDetailId(recordingId);
     setLibraryDetail(null);
     setLibraryDetailError('');
+    setLibraryContexts([]);
     if (!canRefreshLibrary({ backendReady, authenticated }, false)) {
       setLibraryDetailError('后端未连接或未登录：曲目详情加载已停用，请等待后端就绪后重试。');
       return;
@@ -751,6 +779,10 @@ export default function App(): JSX.Element {
         return;
       }
       setLibraryDetail(outcome.item);
+      const contextOutcome = await window.musicbridge.listWebContexts(0, 20, recordingId);
+      if (contextOutcome.ok && contextOutcome.page) {
+        setLibraryContexts(contextOutcome.page.items);
+      }
     } catch (error) {
       setLibraryDetailError(`详情加载异常：${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -762,6 +794,14 @@ export default function App(): JSX.Element {
     setLibraryDetailId(null);
     setLibraryDetail(null);
     setLibraryDetailError('');
+    setLibraryContexts([]);
+  }
+
+  async function openWebContextFromLibrary(contextId: string): Promise<void> {
+    const outcome = await window.musicbridge.openWebContext(contextId);
+    if (!outcome.ok) {
+      setLibraryError(outcome.error ?? '打开网页失败');
+    }
   }
 
   const health = status?.health ?? null;
@@ -866,6 +906,16 @@ export default function App(): JSX.Element {
         onConfirm={() => void handleConfirmCandidate()}
       />
 
+      <WebContextSection
+        authenticated={authenticated}
+        backendReady={backendReady}
+        state={status?.state ?? 'DOWN'}
+        selectedContextId={selectedWebContextId}
+        refreshKey={webContextRefreshKey}
+        onSelectContext={setSelectedWebContextId}
+        onUseContext={handleUseWebContext}
+      />
+
       <RecognitionHistorySection
         authenticated={authenticated}
         backendReady={backendReady}
@@ -884,6 +934,8 @@ export default function App(): JSX.Element {
         detailLoading={libraryDetailLoading}
         detailError={libraryDetailError}
         favoriteOnly={libraryFavoriteOnly}
+        recordingContexts={libraryContexts}
+        onOpenWebContext={(contextId) => void openWebContextFromLibrary(contextId)}
         onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
         onOpenLyrics={(recordingId, title, durationMs) =>
           setLyricsTarget({ recordingId, title, durationMs })

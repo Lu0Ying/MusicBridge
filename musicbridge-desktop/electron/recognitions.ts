@@ -251,6 +251,67 @@ export interface DownloadTaskListOutcome {
   unauthorized: boolean;
 }
 
+
+export interface WebContextView {
+  id: string;
+  pageTitle: string;
+  pageUrl: string;
+  pageOrigin: string;
+  videoTitle: string | null;
+  playbackPositionMs: number | null;
+  capturedAt: string | null;
+  recordingId: string | null;
+  recordingTitle: string | null;
+  favorite: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface WebContextPage {
+  items: WebContextView[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface WebContextOutcome extends SimpleOutcome {
+  context: WebContextView | null;
+}
+
+export interface WebContextListOutcome extends SimpleOutcome {
+  page: WebContextPage | null;
+}
+
+export interface ExtensionPairingView {
+  token: string;
+  boundUserId: string;
+  extensionEndpoint: { available: boolean; statusPath: string };
+}
+
+export interface ExtensionPairingOutcome extends SimpleOutcome {
+  pairing: ExtensionPairingView | null;
+}
+
+export interface ServiceStatusView {
+  backend: string;
+  database: { status: string; detail: string };
+  preview: { enabled: boolean; detail: string; complianceDetail: string | null };
+  argosModel: {
+    available: boolean;
+    reason: string | null;
+    detail: string | null;
+    sampleSourceLanguage: string;
+    sampleTargetLanguage: string;
+  };
+  extensionPairingConfigured: boolean;
+  checkedAt: string | null;
+}
+
+export interface ServiceStatusOutcome extends SimpleOutcome {
+  status: ServiceStatusView | null;
+}
+
 interface JsonRequestResult {
   ok: boolean;
   statusCode: number | null;
@@ -418,6 +479,104 @@ function parseCandidate(value: unknown): RecognitionCandidate | null {
     confidence: optNum(record.confidence),
     externalIds: stringMap(record.externalIds),
     recordingId: optStr(record.recordingId)
+  };
+}
+
+
+function parseWebContext(value: unknown): WebContextView | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const id = str(record.id);
+  const pageTitle = str(record.pageTitle);
+  const pageUrl = str(record.pageUrl);
+  if (!id || !pageTitle || !pageUrl) {
+    return null;
+  }
+  return {
+    id,
+    pageTitle,
+    pageUrl,
+    pageOrigin: str(record.pageOrigin),
+    videoTitle: optStr(record.videoTitle),
+    playbackPositionMs: optNum(record.playbackPositionMs),
+    capturedAt: optStr(record.capturedAt),
+    recordingId: optStr(record.recordingId),
+    recordingTitle: optStr(record.recordingTitle),
+    favorite: bool(record.favorite),
+    createdAt: optStr(record.createdAt),
+    updatedAt: optStr(record.updatedAt)
+  };
+}
+
+function parseWebContextPage(value: unknown): WebContextPage | null {
+  const record = asRecord(value);
+  if (!record || !Array.isArray(record.items)) {
+    return null;
+  }
+  const items: WebContextView[] = [];
+  for (const raw of record.items) {
+    const context = parseWebContext(raw);
+    if (!context) {
+      return null;
+    }
+    items.push(context);
+  }
+  return {
+    items,
+    page: num(record.page),
+    size: num(record.size, 20),
+    totalElements: num(record.totalElements, items.length),
+    totalPages: num(record.totalPages, items.length > 0 ? 1 : 0)
+  };
+}
+
+function parsePairing(value: unknown): ExtensionPairingView | null {
+  const record = asRecord(value);
+  const token = str(record?.token);
+  if (!record || !token) {
+    return null;
+  }
+  const endpoint = asRecord(record.extensionEndpoint);
+  return {
+    token,
+    boundUserId: str(record.boundUserId),
+    extensionEndpoint: {
+      available: bool(endpoint?.available),
+      statusPath: str(endpoint?.statusPath)
+    }
+  };
+}
+
+function parseServiceStatus(value: unknown): ServiceStatusView | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  const database = asRecord(record.database);
+  const preview = asRecord(record.preview);
+  const argos = asRecord(record.argosModel);
+  if (!database || !preview || !argos) {
+    return null;
+  }
+  return {
+    backend: str(record.backend, 'UNKNOWN'),
+    database: { status: str(database.status, 'UNKNOWN'), detail: str(database.detail) },
+    preview: {
+      enabled: bool(preview.enabled),
+      detail: str(preview.detail),
+      complianceDetail: optStr(preview.complianceDetail)
+    },
+    argosModel: {
+      available: bool(argos.available),
+      reason: optStr(argos.reason),
+      detail: optStr(argos.detail),
+      sampleSourceLanguage: str(argos.sampleSourceLanguage),
+      sampleTargetLanguage: str(argos.sampleTargetLanguage)
+    },
+    extensionPairingConfigured: bool(record.extensionPairingConfigured),
+    checkedAt: optStr(record.checkedAt)
   };
 }
 
@@ -2045,6 +2204,112 @@ export class RecognitionClient {
       ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
       draft, error: null, unauthorized: false
     };
+  }
+
+
+  async listWebContexts(page: number, size: number, recordingId?: string | null): Promise<WebContextListOutcome> {
+    if (!Number.isInteger(page) || page < 0) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'page 必须是非负整数' }, null, 0), page: null };
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'size 必须是 1–100 的整数' }, null, 0), page: null };
+    }
+    let query = `?page=${page}&size=${size}`;
+    if (recordingId) {
+      if (!UUID_PATTERN.test(recordingId)) {
+        return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' }, null, 0), page: null };
+      }
+      query += `&recordingId=${encodeURIComponent(recordingId)}`;
+    }
+    const result = await this.requestJson('GET', `/api/v1/web-contexts${query}`);
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), page: null };
+    }
+    const parsed = parseWebContextPage(result.body);
+    if (!parsed) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '网页上下文响应格式非法' },
+        result.statusCode, result.durationMs), page: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      page: parsed, error: null, unauthorized: false };
+  }
+
+  async getWebContext(contextId: string): Promise<WebContextOutcome> {
+    if (!UUID_PATTERN.test(contextId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'contextId 不是合法 UUID' }, null, 0), context: null };
+    }
+    const result = await this.requestJson('GET', `/api/v1/web-contexts/${contextId}`);
+    return this.webContextOutcome(result);
+  }
+
+  async linkWebContext(contextId: string, recordingId: string): Promise<WebContextOutcome> {
+    if (!UUID_PATTERN.test(contextId) || !UUID_PATTERN.test(recordingId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'contextId/recordingId 必须是合法 UUID' }, null, 0), context: null };
+    }
+    const result = await this.requestJson('POST', `/api/v1/web-contexts/${contextId}/link`, { recordingId });
+    return this.webContextOutcome(result);
+  }
+
+  async unlinkWebContext(contextId: string): Promise<WebContextOutcome> {
+    if (!UUID_PATTERN.test(contextId)) {
+      return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'contextId 不是合法 UUID' }, null, 0), context: null };
+    }
+    const result = await this.requestJson('DELETE', `/api/v1/web-contexts/${contextId}/link`);
+    return this.webContextOutcome(result);
+  }
+
+  private webContextOutcome(result: JsonRequestResult): WebContextOutcome {
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), context: null };
+    }
+    const context = parseWebContext(result.body);
+    if (!context) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '网页上下文响应格式非法' },
+        result.statusCode, result.durationMs), context: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      context, error: null, unauthorized: false };
+  }
+
+  async getExtensionPairing(): Promise<ExtensionPairingOutcome> {
+    const result = await this.requestJson('GET', '/api/v1/extension-pairing');
+    return this.pairingOutcome(result);
+  }
+
+  async regenerateExtensionPairing(): Promise<ExtensionPairingOutcome> {
+    const result = await this.requestJson('POST', '/api/v1/extension-pairing/regenerate', {});
+    return this.pairingOutcome(result);
+  }
+
+  private pairingOutcome(result: JsonRequestResult): ExtensionPairingOutcome {
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), pairing: null };
+    }
+    const pairing = parsePairing(result.body);
+    if (!pairing) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '扩展配对响应格式非法' },
+        result.statusCode, result.durationMs), pairing: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      pairing, error: null, unauthorized: false };
+  }
+
+  async getServiceStatus(): Promise<ServiceStatusOutcome> {
+    const result = await this.requestJson('GET', '/api/v1/settings/service-status');
+    if (!result.ok) {
+      return { ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized), status: null };
+    }
+    const status = parseServiceStatus(result.body);
+    if (!status) {
+      return { ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '服务状态响应格式非法' },
+        result.statusCode, result.durationMs), status: null };
+    }
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      status, error: null, unauthorized: false };
   }
 
   async getSettings(): Promise<SettingsOutcome> {

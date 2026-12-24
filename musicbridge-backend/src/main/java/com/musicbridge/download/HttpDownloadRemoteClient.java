@@ -1,6 +1,7 @@
 package com.musicbridge.download;
 
 import com.musicbridge.config.DownloadProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -29,6 +30,7 @@ public class HttpDownloadRemoteClient implements RemoteDownloadClient {
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
 
+    @Autowired
     public HttpDownloadRemoteClient(DownloadProperties properties) {
         this.connectTimeoutMs = Math.max(100, properties.getConnectTimeoutMs());
         this.readTimeoutMs = Math.max(100, properties.getReadTimeoutMs());

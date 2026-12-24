@@ -142,6 +142,7 @@ musicbridge:
       audd:
         enabled: false
         priority: 100
+        base-url: ${AUDD_BASE_URL:https://api.audd.io/}
         timeout-ms: 30000
         requests-per-second: 5
         burst-capacity: 5

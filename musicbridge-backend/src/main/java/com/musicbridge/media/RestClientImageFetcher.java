@@ -2,6 +2,7 @@ package com.musicbridge.media;
 
 import com.musicbridge.provider.http.HttpClientSupport;
 import org.springframework.http.MediaType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -26,6 +27,7 @@ public class RestClientImageFetcher implements ImageFetcher {
 
     private final RestClient restClient;
 
+    @Autowired
     public RestClientImageFetcher() {
         this(HttpClientSupport.builder(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS));
     }

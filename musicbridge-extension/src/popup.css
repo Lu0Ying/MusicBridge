@@ -1,0 +1,110 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 13px;
+}
+body {
+  margin: 0;
+  padding: 12px;
+  width: 380px;
+  background: #f5f7fb;
+  color: #1d2433;
+}
+header h1 {
+  margin: 0;
+  font-size: 18px;
+}
+.subtitle, .hint, .muted {
+  color: #5c677d;
+  margin: 4px 0;
+}
+.card {
+  background: #fff;
+  border: 1px solid #dfe4ee;
+  border-radius: 8px;
+  padding: 10px;
+  margin-top: 10px;
+}
+.card h2 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+label {
+  display: block;
+  margin: 8px 0 4px;
+  font-size: 12px;
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 3px;
+  padding: 6px;
+  border: 1px solid #c9d1e0;
+  border-radius: 5px;
+  font-size: 12px;
+}
+button {
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid #c9d1e0;
+  background: #fff;
+  cursor: pointer;
+}
+button.primary {
+  background: #2457c5;
+  color: #fff;
+  border-color: #2457c5;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+button.link {
+  border: none;
+  background: none;
+  color: #2457c5;
+  padding: 2px 4px;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.ok {
+  color: #197a45;
+}
+.err {
+  color: #b42318;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+.key {
+  flex: 0 0 88px;
+  color: #5c677d;
+}
+.value, .break {
+  word-break: break-all;
+}
+.context-card {
+  border-top: 1px solid #eceff5;
+  padding: 8px 0;
+}
+.context-card:first-child {
+  border-top: none;
+}
+.linked {
+  margin-top: 4px;
+}
+footer {
+  margin-top: 10px;
+  color: #8792a6;
+  font-size: 11px;
+}

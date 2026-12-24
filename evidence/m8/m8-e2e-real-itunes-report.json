@@ -1,0 +1,297 @@
+{
+  "flows": {
+    "A": "stub-pass (AudD stub; extension HTTP/desktop modules automated; Windows loopback 实机未验证)",
+    "C": "stub-pass (LRCLIB/DeepL stub; icu4j transliteration real local)",
+    "D": "stub-pass (Internet Archive stub; real desktop DownloadManager/LocalMusicService file validation; real archive.org live probe not required)",
+    "E": "stub-pass (OpenAI-compatible stub; real model key not available)"
+  },
+  "checks": [
+    {
+      "name": "后端启动并通过 /ready",
+      "passed": true,
+      "detail": "/tmp/mb-m8-e2e-5nEJRc/backend.log"
+    },
+    {
+      "name": "登录成功",
+      "passed": true,
+      "detail": "{\"token\":\"<redacted>\",\"expiresAt\":\"2026-12-31T01:17:10.872118964Z\",\"userId\":\"local-user\"}"
+    },
+    {
+      "name": "桌面端可读取扩展配对令牌",
+      "passed": true,
+      "detail": "{\"token\":\"<redacted>\",\"boundUserId\":\"local-user\",\"extensionEndpoint\":{\"available\":true,\"statusPath\":\"GET /api/v1/extension/status\"}}"
+    },
+    {
+      "name": "扩展接口缺少配对令牌返回 401",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "扩展接口拒绝网页 Origin",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "扩展连接状态可用",
+      "passed": true,
+      "detail": "{\"connected\":true,\"userId\":\"local-user\",\"serverTime\":\"2026-12-24T01:17:10.931315668Z\",\"contextCount\":0}"
+    },
+    {
+      "name": "扩展提交网页上下文 201",
+      "passed": true,
+      "detail": "{\"context\":{\"id\":\"281068f0-8956-43ad-90c4-2ba5e775fa38\",\"pageTitle\":\"网页视频标题（非歌曲名）\",\"pageUrl\":\"https://example.com/watch?v=m8\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"M8 演示视频标题\",\"playbackPositionMs\":42000,\"capturedAt\":\"2026-12-24T01:17:10.938Z\",\"favorite\":false,\"createdAt\":\"2026-12-24T01:17:10.950Z\",\"updatedAt\":\"2026-12-24T01:17:10.950Z\"},\"deduplicated\":false}"
+    },
+    {
+      "name": "重复发送网页上下文幂等去重",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "创建采集授权",
+      "passed": true,
+      "detail": "{\"id\":\"5aabd2c9-474b-431b-9032-3dafeebe0371\",\"scope\":\"CAPTURE_LOOPBACK\",\"purpose\":\"M8 端到端系统声音采集测试\",\"grantedAt\":\"2026-12-24T01:17:10.982260600Z\",\"retentionDays\":1,\"active\":true}"
+    },
+    {
+      "name": "上传 WAV 片段",
+      "passed": true,
+      "detail": "{\"clipId\":\"9cb7e1d5-9047-41e7-8aa1-663ab4ec646a\",\"consentId\":\"5aabd2c9-474b-431b-9032-3dafeebe0371\",\"format\":\"WAV\",\"contentType\":\"audio/wav\",\"sizeBytes\":32044,\"durationMs\":1000,\"fileName\":\"e2e.wav\",\"createdAt\":\"2026-12-24T01:17:11.059222803Z\",\"expiresAt\":\"2026-12-25T01:17:11.059222803Z\",\"retentionDays\":1,\"status\":\"STORED\"}"
+    },
+    {
+      "name": "提交识别任务 202",
+      "passed": true,
+      "detail": "{\"recognitionId\":\"4de991e2-19e3-43e9-80b6-c84b213a7973\",\"status\":\"PENDING\",\"inputType\":\"RAW_AUDIO\",\"deduplicated\":false,\"requestedAt\":\"2026-12-24T01:17:11.079917756Z\",\"expiresAt\":\"2026-12-25T01:17:11.079917756Z\",\"pollAfterMs\":1000,\"pollUrl\":\"/api/v1/recognitions/4de991e2-19e3-43e9-80b6-c84b213a7973\"}"
+    },
+    {
+      "name": "识别成功且非 Mock",
+      "passed": true,
+      "detail": "{\"recognitionId\":\"4de991e2-19e3-43e9-80b6-c84b213a7973\",\"status\":\"SUCCEEDED\",\"inputType\":\"RAW_AUDIO\",\"clipId\":\"9cb7e1d5-9047-41e7-8aa1-663ab4ec646a\",\"requestedAt\":\"2026-12-24T01:17:11.080Z\",\"startedAt\":\"2026-12-24T01:17:11.098Z\",\"finishedAt\":\"2026-12-24T01:17:11.145Z\",\"expiresAt\":\"2026-12-25T01:17:11.080Z\",\"providerId\":\"audd\",\"mock\":false,\"cacheHit\":false,\"stale\":false,\"externalCalls\":1,\"switches\":0,\"candidates\":[{\"candidateId\":\"ec26b55c-074c-4c53-81dd-df0b39cf49fd\",\"title\":\"晴天\",\"artists\":[\"周杰倫\"],\"album\":\"葉惠美\",\"durationMs\":269000,\"candidateReleaseHint\":\"2003-07-31\",\"confidence\":0.92,\"externalIds\":{\"ISRC\":\"TWK970300101\",\"ITUNES_ID\":\"123456789\"}}]}"
+    },
+    {
+      "name": "候选资料补全成功",
+      "passed": true,
+      "detail": "{\"recognitionId\":\"4de991e2-19e3-43e9-80b6-c84b213a7973\",\"candidateId\":\"ec26b55c-074c-4c53-81dd-df0b39cf49fd\",\"matchStatus\":\"PARTIAL\",\"confidence\":0.75,\"metadata\":{\"title\":\"晴天\",\"artists\":[\"周杰倫\"],\"album\":\"葉惠美\",\"releaseDate\":\"2003-07-31\",\"durationMs\":269000,\"isrc\":null,\"recordingMbid\":null,\"releaseMbid\":null,\"storePageUrl\":\"https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738&uo=4\"},\"cover\":{\"available\":true,\"url\":\"/api/v1/recognitions/4de991e2-19e3-43e9-80b6-c84b213a7973/candidates/ec26b55c-074c-4c53-81dd-df0b39cf49fd/cover?size=500\",\"size\":500,\"source\":\"ITUNES\",\"reason\":null,\"error\":null},\"provenance\":{\"title\":\"ITUNES\",\"durationMs\":\"RECOGNITION_CANDIDATE\",\"artists\":\"ITUNES\",\"album\":\"ITUNES\",\"releaseDate\":\"ITUNES\",\"storePageUrl\":\"ITUNES\"},\"conflicts\":[{\"field\":\"durationMs\",\"chosen\":269000,\"rejected\":269747,\"source\":\"ITUNES\",\"reason\":\"SOURCE_PRIORITY\"}],\"cached\":false,\"generatedAt\":\"2026-12-24T01:17:11.999205553Z\",\"error\":null,\"warnings\":[{\"code\":\"METADATA_CONFLICT\",\"message\":\"多个来源资料不一致，已按置信度选择并保留冲突详情。\",\"retryable\":false,\"details\":{\"conflictCount\":1},\"source\":\"metadata\",\"timestamp\":\"2026-12-24T01:17:11.999392050Z\"}]}"
+    },
+    {
+      "name": "候选封面返回 JPEG 字节",
+      "passed": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "试听保持默认关闭与合规门禁",
+      "passed": true,
+      "detail": "{\"available\":false,\"source\":null,\"region\":null,\"durationSeconds\":null,\"mimeType\":null,\"streamUrl\":null,\"expiresAt\":null,\"license\":\"STREAMING_PREVIEW_ONLY\",\"downloadAllowed\":false,\"reason\":\"TERMS_UNVERIFIED\",\"detail\":\"未确认满足 Apple Promo Content 条件：STORE_PAGE_LINK_MISSING,INDEPENDENT_ENTERTAINMENT_UNCONFIRMED\",\"retryAfterSeconds\":null,\"error\":{\"code\":\"TERMS_UNVERIFIED\",\"message\":\"试听来源的使用条款尚未核实，暂不提供试听。\",\"retryable\":false,\"details\":{},\"source\":\"preview\",\"timestamp\":\"2026-12-24T01:17:12.060749352Z\"}}"
+    },
+    {
+      "name": "确认候选并加入曲库",
+      "passed": true,
+      "detail": "{\"recognitionId\":\"4de991e2-19e3-43e9-80b6-c84b213a7973\",\"candidateId\":\"ec26b55c-074c-4c53-81dd-df0b39cf49fd\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"addedToLibrary\":true,\"confirmedAt\":\"2026-12-24T01:17:12.118Z\"}"
+    },
+    {
+      "name": "网页上下文关联 Recording",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "桌面端收藏歌曲",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "收藏列表包含歌曲",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "曲库详情包含四层与占位发行",
+      "passed": true,
+      "detail": "{\"addedAt\":\"2026-12-24T01:17:12.070Z\",\"favorite\":true,\"source\":\"RECOGNITION\",\"recording\":{\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"title\":\"晴天\",\"artists\":[\"周杰倫\"],\"durationMs\":269000,\"versionType\":\"ORIGINAL\",\"externalIds\":{\"ITUNES_ID\":\"123456789\",\"ISRC\":\"TWK970300101\"}},\"work\":{\"workId\":\"167e819f-bed1-4631-931e-b2a52724a56d\",\"title\":\"晴天\",\"localPlaceholder\":true},\"releaseTrack\":{\"releaseTrackId\":\"da51c8fb-ec08-4312-a2a8-853e2866c328\",\"discNumber\":1,\"trackNumber\":1,\"position\":0,\"durationMs\":269000},\"release\":{\"releaseId\":\"46f109ff-dc0b-4fcd-abf9-3d47357027bd\",\"title\":\"葉惠美\",\"releaseDate\":\"2003-07-31\",\"isLocalPlaceholder\":true}}"
+    },
+    {
+      "name": "可从曲库按 Recording 查看关联网页",
+      "passed": true,
+      "detail": "{\"items\":[{\"id\":\"281068f0-8956-43ad-90c4-2ba5e775fa38\",\"pageTitle\":\"网页视频标题（非歌曲名）\",\"pageUrl\":\"https://example.com/watch?v=m8\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"M8 演示视频标题\",\"playbackPositionMs\":42000,\"capturedAt\":\"2026-12-24T01:17:10.938Z\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"recordingTitle\":\"晴天\",\"favorite\":true,\"createdAt\":\"2026-12-24T01:17:10.950Z\",\"updatedAt\":\"2026-12-24T01:17:12.132Z\"}],\"page\":0,\"size\":20,\"totalElements\":1,\"totalPages\":1}"
+    },
+    {
+      "name": "扩展可查看已关联的 MusicBridge 内容",
+      "passed": true,
+      "detail": "{\"items\":[{\"id\":\"281068f0-8956-43ad-90c4-2ba5e775fa38\",\"pageTitle\":\"网页视频标题（非歌曲名）\",\"pageUrl\":\"https://example.com/watch?v=m8\",\"pageOrigin\":\"https://example.com\",\"videoTitle\":\"M8 演示视频标题\",\"playbackPositionMs\":42000,\"capturedAt\":\"2026-12-24T01:17:10.938Z\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"recordingTitle\":\"晴天\",\"favorite\":true,\"createdAt\":\"2026-12-24T01:17:10.950Z\",\"updatedAt\":\"2026-12-24T01:17:12.132Z\"}],\"page\":0,\"size\":20,\"totalElements\":1,\"totalPages\":1}"
+    },
+    {
+      "name": "扩展快捷取消收藏不删除曲库条目",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "取消收藏后曲库条目保留",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "网页上下文不创建重复歌曲实体",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "LRCLIB 歌词获取与时间轴解析（桩）",
+      "passed": true,
+      "detail": "{\"available\":true,\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"lyricsId\":\"5e4bd791-80dd-4543-9828-528273869818\",\"source\":\"lrclib\",\"sourceRecordId\":\"1001\",\"language\":\"zh-CN\",\"plainText\":\"故事的小黄花\\n从出生那年就飘着\",\"synced\":true,\"lines\":[{\"lineNo\":1,\"startMs\":0,\"text\":\"故事的小黄花\"},{\"lineNo\":2,\"startMs\":5500,\"text\":\"从出生那年就飘着\"}],\"reason\":null,\"detail\":null,\"retryAfterSeconds\":null,\"error\":null,\"persisted\":true,\"persistenceError\":null}"
+    },
+    {
+      "name": "设置翻译 Provider 为 DeepL（桩配置）",
+      "passed": true,
+      "detail": "{\"lyrics\":{\"language\":\"zh-CN\",\"preferSynced\":true},\"translation\":{\"provider\":\"deepl\",\"targetLanguage\":\"zh-CN\",\"deeplKeyConfigured\":true},\"aiLyrics\":{\"enabled\":false,\"provider\":\"openai-compatible\",\"apiKeyConfigured\":false,\"providerReady\":false,\"providerEnabled\":false,\"missingConfigItems\":[\"base-url\",\"model\",\"api-key\"]},\"providers\":[{\"providerId\":\"archiveorg\",\"capability\":\"DOWNLOAD\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"argos\",\"capability\":\"TRANSLATION\",\"enabled\":false,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"audd\",\"capability\":\"RECOGNITION\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"deepl\",\"capability\":\"TRANSLATION\",\"enabled\":true,\"priority\":200,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"itunes\",\"capability\":\"METADATA\",\"enabled\":true,\"priority\":200,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"lrclib\",\"capability\":\"LYRICS\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-lyrics\",\"capability\":\"LYRICS\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-metadata\",\"capability\":\"METADATA\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-recognition\",\"capability\":\"RECOGNITION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-translation\",\"capability\":\"TRANSLATION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-transliteration\",\"capability\":\"TRANSLITERATION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"musicbrainz\",\"capability\":\"METADATA\",\"enabled\":false,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"openai-compatible\",\"capability\":\"LYRICS_GENERATION\",\"enabled\":false,\"priority\":100,\"configReady\":false,\"missingConfigItems\":[\"base-url\",\"model\",\"api-key\"],\"runtimeDisabled\":false},{\"providerId\":\"icu4j\",\"capability\":\"TRANSLITERATION\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false}]}"
+    },
+    {
+      "name": "触发翻译并与原文时间轴对齐（DeepL 桩）",
+      "passed": true,
+      "detail": "{\"available\":true,\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"kind\":\"TRANSLATION\",\"language\":\"en\",\"provider\":\"deepl\",\"sourceLyricsId\":\"5e4bd791-80dd-4543-9828-528273869818\",\"plainText\":\"[译]故事的小黄花\\n[译]从出生那年就飘着\",\"synced\":true,\"lines\":[{\"lineNo\":1,\"startMs\":0,\"text\":\"[译]故事的小黄花\"},{\"lineNo\":2,\"startMs\":5500,\"text\":\"[译]从出生那年就飘着\"}],\"partial\":false,\"failedLineNos\":[],\"cached\":false,\"persisted\":true}"
+    },
+    {
+      "name": "触发音译并与原文行关联",
+      "passed": true,
+      "detail": "{\"available\":true,\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"kind\":\"TRANSLITERATION\",\"language\":\"zh-CN\",\"provider\":\"icu4j\",\"scheme\":\"PINYIN\",\"sourceLyricsId\":\"5e4bd791-80dd-4543-9828-528273869818\",\"plainText\":\"gu shi de xiao huang hua\\ncong chu sheng na nian jiu piao zhe\",\"synced\":true,\"lines\":[{\"lineNo\":1,\"startMs\":0,\"text\":\"gu shi de xiao huang hua\"},{\"lineNo\":2,\"startMs\":5500,\"text\":\"cong chu sheng na nian jiu piao zhe\"}],\"partial\":false,\"failedLineNos\":[],\"cached\":false,\"persisted\":true}"
+    },
+    {
+      "name": "翻译失败时返回明确不可用状态",
+      "passed": true,
+      "detail": "{\"available\":false,\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"kind\":\"TRANSLATION\",\"language\":\"ja\",\"provider\":\"deepl\",\"synced\":false,\"lines\":[],\"partial\":false,\"failedLineNos\":[],\"reason\":\"UPSTREAM_LIMITED\",\"detail\":\"外部调用预算耗尽\",\"retryAfterSeconds\":30,\"cached\":false,\"error\":{\"code\":\"UPSTREAM_LIMITED\",\"message\":\"上游服务限流，请稍后重试。\",\"retryable\":true,\"details\":{},\"source\":\"translation\",\"timestamp\":\"2026-12-24T01:17:14.248066373Z\"},\"persisted\":false}"
+    },
+    {
+      "name": "翻译失败后原始歌词仍保留",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "翻译失败后已保存译文变体仍保留",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "查询真实来源能力（Internet Archive 桩）",
+      "passed": true,
+      "detail": "{\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"downloadAvailable\":true,\"downloadSources\":[{\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"providerId\":\"archiveorg\",\"providerName\":\"Internet Archive\",\"capability\":\"DOWNLOAD\",\"title\":\"晴天\",\"artists\":[\"周杰倫\"],\"album\":\"葉惠美\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"sizeBytes\":4099,\"quality\":\"MP3 有损音频\",\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\"}],\"capabilities\":[{\"capability\":\"DOWNLOAD\",\"available\":true},{\"capability\":\"PREVIEW\",\"available\":false,\"reason\":\"TERMS_UNVERIFIED\",\"detail\":\"未确认满足 Apple Promo Content 条件：STORE_PAGE_LINK_MISSING,INDEPENDENT_ENTERTAINMENT_UNCONFIRMED\",\"error\":{\"code\":\"TERMS_UNVERIFIED\",\"message\":\"试听来源的使用条款尚未核实，暂不提供试听。\",\"retryable\":false,\"details\":{},\"source\":\"preview\",\"timestamp\":\"2026-12-24T01:17:14.281457542Z\"}},{\"capability\":\"STORE_PAGE\",\"available\":true,\"detail\":\"由元数据 Provider 返回的商店页面\",\"url\":\"https://music.apple.com/tw/album/%E6%99%B4%E5%A4%A9/535824731?i=535824738&uo=4\"},{\"capability\":\"LOCAL_FILE\",\"available\":true,\"detail\":\"本地文件由桌面端本地索引管理，本地路径不写入后端数据库\"}]}"
+    },
+    {
+      "name": "桌面端创建并启动下载任务",
+      "passed": true,
+      "detail": "{\"ok\":true,\"task\":{\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"providerId\":\"archiveorg\",\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"expectedSizeBytes\":4099,\"bytesDownloaded\":0,\"totalBytes\":4099,\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"status\":\"READY\",\"errorCode\":null,\"errorMessage\":null,\"deduplicated\":false,\"createdAt\":\"2026-12-24T01:17:14.391365093Z\",\"startedAt\":null,\"finishedAt\":null,\"error\":null},\"started\":true,\"error\":null,\"unauthorized\":false}"
+    },
+    {
+      "name": "下载完成并保存到本地目录",
+      "passed": true,
+      "detail": "[{\"task\":{\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"providerId\":\"archiveorg\",\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"expectedSizeBytes\":4099,\"bytesDownloaded\":0,\"totalBytes\":4099,\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"status\":\"READY\",\"errorCode\":null,\"errorMessage\":null,\"deduplicated\":false,\"createdAt\":\"2026-12-24T01:17:14.391365093Z\",\"startedAt\":null,\"finishedAt\":null,\"error\":null},\"phase\":\"READY\",\"localFile\":null,\"error\":null},{\"task\":{\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"providerId\":\"archiveorg\",\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"expectedSizeBytes\":4099,\"bytesDownloaded\":4099,\"totalBytes\":4099,\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"status\":\"RUNNING\",\"errorCode\":null,\"errorMessage\":null,\"deduplicated\":false,\"createdAt\":\"2026-12-24T01:17:14.391365093Z\",\"startedAt\":null,\"finishedAt\":null,\"error\":null},\"phase\":\"RUNNING\",\"localFile\":null,\"error\":null},{\"task\":{\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"providerId\":\"archiveorg\",\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"expectedSizeBytes\":4099,\"bytesDownloaded\":4099,\"totalBytes\":4099,\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"status\":\"COMPLETED\",\"errorCode\":null,\"errorMessage\":null,\"deduplicated\":false,\"createdAt\":\"2026-12-24T01:17:14.391365093Z\",\"startedAt\":null,\"finishedAt\":null,\"error\":null},\"phase\":\"SAVED\",\"localFile\":{\"id\":\"b7ce3560-43fb-445a-80eb-64e47d809cb3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"title\":\"晴天\",\"artists\":[\"周杰伦\"],\"fileName\":\"晴天.mp3\",\"filePath\":\"/tmp/mb-m8-e2e-5nEJRc/music/周杰伦/晴天.mp3\",\"format\":\"MP3\",\"sizeBytes\":4099,\"durationMs\":null,\"sourceProvider\":\"archiveorg\",\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"addedAt\":\"2026-12-24T01:17:14.426Z\",\"managed\":true,\"exists\":true,\"sizeMatches\":true,\"status\":\"OK\"},\"error\":null}]"
+    },
+    {
+      "name": "后端下载任务状态已完成（桌面端回报）",
+      "passed": true,
+      "detail": "{\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"providerId\":\"archiveorg\",\"sourceId\":\"4d430229-6308-4d33-a8d6-0016d56b5364\",\"fileName\":\"qingtian.mp3\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"expectedSizeBytes\":4099,\"bytesDownloaded\":4099,\"totalBytes\":4099,\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"status\":\"COMPLETED\",\"deduplicated\":false,\"createdAt\":\"2026-12-24T01:17:14.391Z\",\"startedAt\":\"2026-12-24T01:17:14.403Z\",\"finishedAt\":\"2026-12-24T01:17:14.419Z\"}"
+    },
+    {
+      "name": "下载任务列表可查看",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "本地文件关联到 Recording",
+      "passed": true,
+      "detail": "{\"ok\":true,\"files\":[{\"id\":\"b7ce3560-43fb-445a-80eb-64e47d809cb3\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"title\":\"晴天\",\"artists\":[\"周杰伦\"],\"fileName\":\"晴天.mp3\",\"filePath\":\"/tmp/mb-m8-e2e-5nEJRc/music/周杰伦/晴天.mp3\",\"format\":\"MP3\",\"sizeBytes\":4099,\"durationMs\":null,\"sourceProvider\":\"archiveorg\",\"license\":\"CC BY 4.0\",\"licenseUrl\":\"https://creativecommons.org/licenses/by/4.0/\",\"pageUrl\":\"http://127.0.0.1:33183/archiveorg/details/item-clear\",\"taskId\":\"57e8203a-57f8-4eaf-97f9-4d953a9bf2b3\",\"addedAt\":\"2026-12-24T01:17:14.426Z\",\"managed\":true,\"exists\":true,\"sizeMatches\":true,\"status\":\"OK\"}],\"error\":null}"
+    },
+    {
+      "name": "本地文件变化检测为 MODIFIED",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "本地文件丢失检测为 MISSING",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "移除本地文件关联",
+      "passed": true,
+      "detail": "{\"ok\":true,\"deletedFile\":false,\"error\":null}"
+    },
+    {
+      "name": "移除本地关联不误删曲库内容",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "AI 歌词生成默认关闭时后端拒绝",
+      "passed": true,
+      "detail": "{\"code\":\"AI_FEATURE_DISABLED\",\"message\":\"AI 歌词草稿生成功能未启用，请先在设置中主动开启。\",\"providerId\":null,\"retryable\":false,\"details\":{},\"source\":\"ai-lyrics\",\"timestamp\":\"2026-12-24T01:17:14.527876963Z\"}"
+    },
+    {
+      "name": "用户主动启用 AI 草稿并配置兼容模型服务（桩）",
+      "passed": true,
+      "detail": "{\"lyrics\":{\"language\":\"zh-CN\",\"preferSynced\":true},\"translation\":{\"provider\":\"deepl\",\"targetLanguage\":\"zh-CN\",\"deeplKeyConfigured\":true},\"aiLyrics\":{\"enabled\":true,\"provider\":\"openai-compatible\",\"model\":\"stub-model\",\"baseUrl\":\"http://127.0.0.1:33183/openai\",\"apiKeyConfigured\":true,\"providerReady\":true,\"providerEnabled\":true,\"missingConfigItems\":[]},\"providers\":[{\"providerId\":\"archiveorg\",\"capability\":\"DOWNLOAD\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"argos\",\"capability\":\"TRANSLATION\",\"enabled\":false,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"audd\",\"capability\":\"RECOGNITION\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"deepl\",\"capability\":\"TRANSLATION\",\"enabled\":true,\"priority\":200,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"itunes\",\"capability\":\"METADATA\",\"enabled\":true,\"priority\":200,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"lrclib\",\"capability\":\"LYRICS\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-lyrics\",\"capability\":\"LYRICS\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-metadata\",\"capability\":\"METADATA\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-recognition\",\"capability\":\"RECOGNITION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-translation\",\"capability\":\"TRANSLATION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"mock-transliteration\",\"capability\":\"TRANSLITERATION\",\"enabled\":false,\"priority\":999,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"musicbrainz\",\"capability\":\"METADATA\",\"enabled\":false,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"openai-compatible\",\"capability\":\"LYRICS_GENERATION\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false},{\"providerId\":\"icu4j\",\"capability\":\"TRANSLITERATION\",\"enabled\":true,\"priority\":100,\"configReady\":true,\"missingConfigItems\":[],\"runtimeDisabled\":false}]}"
+    },
+    {
+      "name": "生成 AI 原创歌词草稿并带 AI_DRAFT 标识",
+      "passed": true,
+      "detail": "{\"draftId\":\"2fefa376-b361-4f23-8f09-9a1ccd3f8e28\",\"recordingId\":\"a62485fd-bf88-40fb-8ed9-71e48699c3bb\",\"type\":\"AI_DRAFT\",\"status\":\"DRAFT\",\"content\":\"原创歌词草稿第一行\\n原创歌词草稿第二行\",\"targetLanguage\":\"zh-CN\",\"providerId\":\"openai-compatible\",\"model\":\"stub-model\",\"theme\":\"雨夜归途的原创故事\",\"mood\":\"安静\",\"style\":\"民谣\",\"structure\":\"主歌/副歌\",\"createdAt\":\"2026-12-24T01:17:14.562370381Z\",\"updatedAt\":\"2026-12-24T01:17:14.562370381Z\"}"
+    },
+    {
+      "name": "编辑 AI 草稿",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "草稿列表可查看",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "删除 AI 草稿 204",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "删除后草稿不存在",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "AI 草稿不影响原始歌词",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "AI 草稿不影响翻译/音译变体",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "服务状态接口显示数据库/试听/Argos/扩展配对且不泄露密钥",
+      "passed": true,
+      "detail": "{\"backend\":\"UP\",\"database\":{\"status\":\"UP\",\"detail\":\"数据库可连接\"},\"preview\":{\"enabled\":false,\"detail\":\"试听默认关闭\",\"complianceDetail\":\"未确认满足 Apple Promo Content 条件：STORE_PAGE_LINK_MISSING,INDEPENDENT_ENTERTAINMENT_UNCONFIRMED\"},\"argosModel\":{\"available\":false,\"reason\":\"ARGOS_NOT_INSTALLED\",\"detail\":\"ModuleNotFoundError\",\"sampleSourceLanguage\":\"en\",\"sampleTargetLanguage\":\"zh-CN\"},\"extensionPairingConfigured\":true,\"checkedAt\":\"2026-12-24T01:17:14.619784229Z\"}"
+    },
+    {
+      "name": "设置读取不回显任何密钥",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "网页上下文保持独立且未写入歌曲标题",
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "lrclib": "local stub",
+  "itunes": "real https://itunes.apple.com",
+  "stubServices": [
+    "AudD",
+    "LRCLIB",
+    "Internet Archive",
+    "DeepL",
+    "OpenAI-compatible"
+  ],
+  "stubCalls": {
+    "deeplFail": false,
+    "auddCalls": 1,
+    "lrclibCalls": 1,
+    "archiveDownloadCalls": 1,
+    "openaiCalls": 1
+  },
+  "passed": true
+}

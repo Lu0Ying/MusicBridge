@@ -86,6 +86,16 @@ const api = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, aiLyrics?: unknown) =>
     ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, aiLyrics ?? null),
+  listWebContexts: (page: number, size: number, recordingId?: string | null) =>
+    ipcRenderer.invoke('web-context:list', page, size, recordingId ?? null),
+  getWebContext: (contextId: string) => ipcRenderer.invoke('web-context:get', contextId),
+  linkWebContext: (contextId: string, recordingId: string) =>
+    ipcRenderer.invoke('web-context:link', contextId, recordingId),
+  unlinkWebContext: (contextId: string) => ipcRenderer.invoke('web-context:unlink', contextId),
+  openWebContext: (contextId: string) => ipcRenderer.invoke('web-context:open', contextId),
+  getExtensionPairing: () => ipcRenderer.invoke('extension:pairing'),
+  regenerateExtensionPairing: () => ipcRenderer.invoke('extension:regenerate'),
+  getServiceStatus: () => ipcRenderer.invoke('service:status'),
   // 系统音频采集：状态、授权与启停都在主进程执行，渲染进程只读投影后的状态
   getCaptureStatus: () => ipcRenderer.invoke('capture:status'),
   getCaptureConsent: () => ipcRenderer.invoke('capture:consent'),

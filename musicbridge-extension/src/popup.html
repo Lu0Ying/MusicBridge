@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MusicBridge 网页上下文</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>MusicBridge</h1>
+    <p class="subtitle">网页上下文辅助采集（不采集音频）</p>
+  </header>
+
+  <section class="card">
+    <h2>桌面端连接状态</h2>
+    <p id="connection-status" class="muted">正在检查连接…</p>
+    <details>
+      <summary>连接设置</summary>
+      <label>本机后端地址
+        <input id="api-base-url" type="url" placeholder="http://127.0.0.1:18080" />
+      </label>
+      <label>扩展配对令牌（从桌面端“设置/浏览器扩展”复制）
+        <input id="pairing-token" type="password" autocomplete="off" placeholder="粘贴配对令牌" />
+      </label>
+      <button id="save-settings" type="button">保存并测试连接</button>
+      <p id="settings-message" class="muted"></p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>当前网页</h2>
+    <p class="hint">所有采集均由你主动点击触发；不读取密码、Cookie、表单或浏览历史。</p>
+    <div class="actions">
+      <button id="collect" type="button" class="primary">获取当前网页信息</button>
+      <button id="send" type="button" disabled>发送到 MusicBridge</button>
+    </div>
+    <p id="action-message" class="muted"></p>
+    <div id="preview"></div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>最近的网页上下文</h2>
+      <button id="refresh-contexts" type="button" class="link">刷新</button>
+    </div>
+    <div id="contexts"></div>
+  </section>
+
+  <footer>
+    识别音频请回到 MusicBridge 桌面端，手动启动 Windows 系统 Loopback 采集。
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

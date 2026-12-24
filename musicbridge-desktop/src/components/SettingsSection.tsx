@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { LocalMusicSettings, ProviderConfigView, RuntimeStatus } from '../types';
+import type { LocalMusicSettings, ProviderConfigView, RuntimeStatus, ServiceStatusView } from '../types';
 import { STATE_LABEL } from '../lib/format';
 import { formatErrorText } from '../lib/errors';
 
@@ -31,6 +31,8 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [localSettings, setLocalSettings] = useState<LocalMusicSettings | null>(null);
+  const [serviceStatus, setServiceStatus] = useState<ServiceStatusView | null>(null);
+  const [serviceStatusError, setServiceStatusError] = useState('');
   const [localDirectory, setLocalDirectory] = useState('');
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -79,6 +81,24 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       void load();
     }
   }, [ready, load]);
+
+  useEffect(() => {
+    if (!ready) {
+      setServiceStatus(null);
+      return;
+    }
+    setServiceStatusError('');
+    window.musicbridge.getServiceStatus()
+      .then((outcome) => {
+        if (!outcome.ok || !outcome.status) {
+          setServiceStatusError(formatErrorText(outcome.error, '服务状态读取失败'));
+          return;
+        }
+        setServiceStatus(outcome.status);
+      })
+      .catch((err: unknown) =>
+        setServiceStatusError(`服务状态读取异常：${err instanceof Error ? err.message : String(err)}`));
+  }, [ready]);
 
   useEffect(() => {
     window.musicbridge.getLocalMusicSettings()
@@ -221,6 +241,69 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       {!backendReady ? <p className="failure">后端未连接（{STATE_LABEL[state]}）：设置加载与保存已停用。</p> : null}
       {error ? <p className="failure">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
+
+      <h3>服务状态总览</h3>
+      <p className="hint">
+        未配置的可选项不会阻止其他功能启动；密钥仅保存在后端/本机，不会在此回显。试听默认关闭，AI 歌词默认关闭。
+      </p>
+      {serviceStatusError ? <p className="failure">{serviceStatusError}</p> : null}
+      <dl className="facts">
+        <div>
+          <dt>后端服务</dt>
+          <dd>{serviceStatus ? serviceStatus.backend : backendReady ? 'UP' : STATE_LABEL[state]}</dd>
+        </div>
+        <div>
+          <dt>数据库（MySQL）</dt>
+          <dd>{serviceStatus
+            ? `${serviceStatus.database.status} · ${serviceStatus.database.detail}`
+            : '读取中…'}</dd>
+        </div>
+        <div>
+          <dt>AudD 识别 Token</dt>
+          <dd>{(() => {
+            const audd = providers.find((provider) => provider.providerId === 'audd');
+            if (!audd) return '读取中…';
+            if (audd.configReady) return audd.enabled ? '已配置并启用' : '已配置，未启用';
+            return `未配置（缺少：${audd.missingConfigItems.join('、') || 'api-key'}）`;
+          })()}</dd>
+        </div>
+        <div>
+          <dt>歌词生成 Provider</dt>
+          <dd>{aiProviderReady
+            ? `配置就绪 · ${aiEnabled ? '用户已启用' : '功能默认关闭'}`
+            : `未配置完整（缺少：${aiMissingItems.join('、') || 'base-url/model'}） · 功能默认关闭`}</dd>
+        </div>
+        <div>
+          <dt>DeepL（可选）</dt>
+          <dd>{deeplKeyConfigured ? '已配置 Key（不会回显）' : '未配置'} · {
+            deeplProvider?.enabled ? '已启用' : '默认关闭'
+          }</dd>
+        </div>
+        <div>
+          <dt>Argos 本地语言模型</dt>
+          <dd>{serviceStatus
+            ? serviceStatus.argosModel.available
+              ? `可用（示例 ${serviceStatus.argosModel.sampleSourceLanguage}→${serviceStatus.argosModel.sampleTargetLanguage}）`
+              : `不可用 · ${serviceStatus.argosModel.reason ?? 'MODEL_MISSING'} · ${serviceStatus.argosModel.detail ?? ''}`
+            : '读取中…'}</dd>
+        </div>
+        <div>
+          <dt>试听合规开关</dt>
+          <dd>{serviceStatus
+            ? `${serviceStatus.preview.enabled ? '已启用' : '默认关闭'} · ${serviceStatus.preview.detail}`
+            : '读取中…'}</dd>
+        </div>
+        <div>
+          <dt>本地音乐目录</dt>
+          <dd>{localSettings ? localSettings.downloadDirectory : '读取中…'}</dd>
+        </div>
+        <div>
+          <dt>浏览器扩展配对</dt>
+          <dd>{serviceStatus
+            ? serviceStatus.extensionPairingConfigured ? '已配置本地配对令牌' : '尚未生成配对令牌'
+            : '读取中…'}</dd>
+        </div>
+      </dl>
 
       <div className="field">
         <label htmlFor="settings-lyrics-language">歌词语言偏好</label>

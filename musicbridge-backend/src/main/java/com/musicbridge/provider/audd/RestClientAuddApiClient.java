@@ -5,7 +5,9 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import com.musicbridge.config.ProviderProperties;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -28,14 +30,29 @@ public class RestClientAuddApiClient implements AuddApiClient {
     private static final int READ_TIMEOUT_MS = 30_000;
 
     private final RestClient restClient;
+    private final String endpoint;
 
-    public RestClientAuddApiClient() {
-        this(defaultBuilder());
+    @Autowired
+    public RestClientAuddApiClient(ProviderProperties properties) {
+        this(defaultBuilder(), baseUrlOf(properties));
     }
 
     /** 供测试绑定 MockRestServiceServer，验证 multipart 编码而不发起真实请求 */
     RestClientAuddApiClient(RestClient.Builder builder) {
+        this(builder, ENDPOINT);
+    }
+
+    RestClientAuddApiClient(RestClient.Builder builder, String endpoint) {
         this.restClient = builder.build();
+        this.endpoint = endpoint == null || endpoint.isBlank() ? ENDPOINT : endpoint;
+    }
+
+    static String baseUrlOf(ProviderProperties properties) {
+        String baseUrl = properties == null ? null : properties.settingFor("audd").getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return ENDPOINT;
+        }
+        return baseUrl.trim();
     }
 
     private static RestClient.Builder defaultBuilder() {
@@ -62,7 +79,7 @@ public class RestClientAuddApiClient implements AuddApiClient {
         body.add("file", new HttpEntity<>(file, fileHeaders));
 
         return restClient.post()
-                .uri(ENDPOINT)
+                .uri(endpoint)
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(body)
                 .exchange((request, response) -> new AuddApiResponse(

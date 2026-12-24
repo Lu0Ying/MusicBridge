@@ -1,8 +1,8 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage, shell } from 'electron';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ConfigStore } from './config';
-import { BackendSupervisor, type RuntimeStatus } from './backend';
+import { BackendSupervisor, cleanupStaleBackend, type RuntimeStatus } from './backend';
 import { AuthManager, type AuthPublicStatus } from './auth';
 import { ClipUploader } from './clips';
 import { RecognitionClient } from './recognitions';
@@ -29,7 +29,10 @@ protocol.registerSchemesAsPrivileged([
 
 const appRoot = resolve(__dirname, '..');
 const projectRoot = resolve(appRoot, '..');
-const evidenceDir = join(projectRoot, 'evidence', 'phase1.4');
+// 发布包把日志写入用户数据目录，避免污染程序目录（升级时可整体替换程序目录）
+const evidenceDir = app.isPackaged
+  ? join(app.getPath('userData'), 'logs')
+  : join(projectRoot, 'evidence', 'phase1.4');
 mkdirSync(evidenceDir, { recursive: true });
 
 const mainLogFile = join(evidenceDir, `desktop-main-${stamp()}.log`);
@@ -530,6 +533,58 @@ function registerIpc(
     );
   });
 
+  // M8 网页上下文、扩展配对与服务状态：全部经主进程附加令牌，渲染进程只拿投影结果
+  ipcMain.handle('web-context:list', (_event, page: unknown, size: unknown, recordingId: unknown) => {
+    if (typeof page !== 'number' || typeof size !== 'number') {
+      throw new Error('page 与 size 必须是数字');
+    }
+    if (recordingId !== undefined && recordingId !== null && typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return recognitionRef.listWebContexts(page, size, typeof recordingId === 'string' ? recordingId : null);
+  });
+  ipcMain.handle('web-context:get', (_event, contextId: unknown) => {
+    if (typeof contextId !== 'string') {
+      throw new Error('contextId 必须是字符串');
+    }
+    return recognitionRef.getWebContext(contextId);
+  });
+  ipcMain.handle('web-context:link', (_event, contextId: unknown, recordingId: unknown) => {
+    if (typeof contextId !== 'string' || typeof recordingId !== 'string') {
+      throw new Error('contextId 与 recordingId 必须是字符串');
+    }
+    return recognitionRef.linkWebContext(contextId, recordingId);
+  });
+  ipcMain.handle('web-context:unlink', (_event, contextId: unknown) => {
+    if (typeof contextId !== 'string') {
+      throw new Error('contextId 必须是字符串');
+    }
+    return recognitionRef.unlinkWebContext(contextId);
+  });
+  ipcMain.handle('web-context:open', async (_event, contextId: unknown) => {
+    if (typeof contextId !== 'string') {
+      throw new Error('contextId 必须是字符串');
+    }
+    const outcome = await recognitionRef.getWebContext(contextId);
+    if (!outcome.ok || !outcome.context) {
+      return { ok: false, error: outcome.error?.message ?? '网页上下文不存在' };
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(outcome.context.pageUrl);
+    } catch {
+      return { ok: false, error: '网页 URL 格式非法' };
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      return { ok: false, error: '只允许打开 http/https 网页' };
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true, error: null };
+  });
+  ipcMain.handle('extension:pairing', () => recognitionRef.getExtensionPairing());
+  ipcMain.handle('extension:regenerate', () => recognitionRef.regenerateExtensionPairing());
+  ipcMain.handle('service:status', () => recognitionRef.getServiceStatus());
+
   // 系统音频采集：状态机与采集窗口都在主进程，渲染进程只能读投影后的状态
   ipcMain.handle('capture:status', () => captureRef.getStatus());
   ipcMain.handle('capture:consent', () => captureRef.getConsent());
@@ -691,10 +746,35 @@ function registerIpc(
 }
 
 app.whenReady().then(() => {
-  const store = new ConfigStore(appRoot, app.getPath('userData'));
+  const userDataDir = app.getPath('userData');
+  const store = new ConfigStore(appRoot, userDataDir);
+  const pidFile = join(userDataDir, 'backend.pid');
   log(`Electron ${process.versions.electron} / Node ${process.versions.node} / Chrome ${process.versions.chrome}`);
   log(`本地覆盖配置文件 ${store.getOverrideFile()}`);
   log(`safeStorage 加密可用：${safeStorage.isEncryptionAvailable()}`);
+  let envTemplateCreated = false;
+  if (app.isPackaged) {
+    const created = store.ensureEnvTemplate(store.get(), {
+      MB_PROFILE: 'mvp',
+      MB_SERVER_PORT: '18080',
+      MYSQL_URL: 'jdbc:mysql://127.0.0.1:3306/musicbridge?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true',
+      MYSQL_USER: 'musicbridge',
+      MYSQL_PASSWORD: '',
+      MUSICBRIDGE_LOCAL_USERNAME: 'local',
+      MUSICBRIDGE_LOCAL_PASSWORD: '',
+      AUDD_RECOGNITION_ENABLED: 'false',
+      AUDD_API_KEY: '',
+      ARGOS_ENABLED: 'true',
+      LRCLIB_ENABLED: 'true',
+      ARCHIVE_ORG_ENABLED: 'true'
+    });
+    if (created) {
+      envTemplateCreated = true;
+      log(`首次启动已创建后端配置模板 ${created}，请填写 MySQL 密码与本地登录密码后启动后端`);
+    } else {
+      cleanupStaleBackend(pidFile, log);
+    }
+  }
 
   authManager = new AuthManager(store, app.getPath('userData'), broadcastAuth, log);
   authManager.restore();
@@ -755,7 +835,7 @@ app.whenReady().then(() => {
 
   const recognizerProbe = new RecognizerProbe(authManager, log);
 
-  supervisor = new BackendSupervisor(store, appRoot, evidenceDir, broadcast, log);
+  supervisor = new BackendSupervisor(store, appRoot, evidenceDir, broadcast, log, { pidFile });
   registerIpc(
     store,
     supervisor,
@@ -772,6 +852,10 @@ app.whenReady().then(() => {
   );
   createWindow();
   supervisor.start();
+  if (app.isPackaged && !envTemplateCreated && existsSync(store.resolveEnvFile(store.get()))) {
+    // 免安装发布包：配置已存在时自动启动后端，由健康检查状态驱动界面显示
+    void supervisor.startBackend();
+  }
 
   trayController = new TrayController({
     log,
@@ -819,6 +903,14 @@ app.on('window-all-closed', () => {
   supervisor?.shutdown();
   app.quit();
 });
+
+// 终端 / 系统发送的退出信号也走统一清理路径，避免留下无主 Java/Electron 进程
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    log(`收到 ${signal}，准备退出`);
+    app.quit();
+  });
+}
 
 app.on('before-quit', () => {
   if (expiryTimer) {

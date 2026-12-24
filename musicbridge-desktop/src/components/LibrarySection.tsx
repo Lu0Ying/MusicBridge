@@ -1,4 +1,4 @@
-import type { LibraryItem, LibraryPage, RuntimeStatus } from '../types';
+import type { LibraryItem, LibraryPage, RuntimeStatus, WebContextView } from '../types';
 import { formatAlbum, formatDurationMs, formatExternalIds, formatTime, STATE_LABEL } from '../lib/format';
 import { canRefreshLibrary, shouldShowStaleLibrary } from '../../electron/recognition-policy';
 import { SongAcquisitionPanel } from './SongAcquisitionPanel';
@@ -15,6 +15,8 @@ export interface LibrarySectionProps {
   detailLoading: boolean;
   detailError: string;
   favoriteOnly: boolean;
+  recordingContexts?: WebContextView[];
+  onOpenWebContext?: (contextId: string) => void;
   onToggleFavorite: (recordingId: string, favorite: boolean) => void;
   onOpenLyrics: (recordingId: string, title: string, durationMs: number | null) => void;
   onModeChange: (favoriteOnly: boolean) => void;
@@ -37,6 +39,8 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     detailLoading,
     detailError,
     favoriteOnly,
+    recordingContexts,
+    onOpenWebContext,
     onToggleFavorite,
     onOpenLyrics,
     onModeChange,
@@ -301,6 +305,36 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                     </dd>
                   </div>
                 </dl>
+                <div className="detail-web-contexts">
+                  <h4>关联的网页上下文</h4>
+                  {(recordingContexts ?? []).length === 0 ? (
+                    <p className="hint">该曲目尚未关联浏览器网页上下文。</p>
+                  ) : (
+                    <ul className="candidates">
+                      {(recordingContexts ?? []).map((context) => (
+                        <li key={context.id}>
+                          <strong>{context.pageTitle}</strong> · {context.pageOrigin}
+                          {context.videoTitle ? ` · 视频：${context.videoTitle}` : ''}
+                          {context.playbackPositionMs !== null
+                            ? ` · 位置 ${Math.floor(context.playbackPositionMs / 1000)} 秒`
+                            : ''}
+                          {context.capturedAt ? ` · 采集于 ${formatTime(context.capturedAt)}` : ''}
+                          <br />
+                          <span className="local-path">{context.pageUrl}</span>
+                          {onOpenWebContext ? (
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => onOpenWebContext(context.id)}
+                            >
+                              打开网页
+                            </button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 <SongAcquisitionPanel
                   recordingId={detail.recording.recordingId}
                   title={detail.recording.title}

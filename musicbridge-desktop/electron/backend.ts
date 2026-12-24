@@ -1,9 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
-import type { AppConfig } from './config';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import type { AppConfig, BackendLaunchConfig } from './config';
 import { ConfigStore } from './config';
 import { runProbe, type ProbeResult } from './health';
 import { evidencePath, safeAppendFile, safeWriteFile } from './logging';
@@ -23,6 +22,105 @@ export interface RuntimeStatus {
   message: string;
 }
 
+const INSTANCE_MARKER_PROPERTY = '-Dmusicbridge.managed.instance=';
+
+export interface BackendSpawnPlan {
+  command: string;
+  args: string[];
+  shell: boolean;
+  /** 后端必须脱离 Electron 生命周期：Windows 下非 detached 子进程会被 libuv kill-on-close Job 连带结束 */
+  detached: boolean;
+  /** 仅直接拉起 Java 时注入；用于严格确认孤儿进程属于当前实例 */
+  instanceToken: string | null;
+}
+
+/**
+ * 组装后端启动参数。
+ * Windows 下只有批处理（.cmd/.bat）需要 shell；java 直接 spawn，
+ * 避免 child.pid 指向 cmd.exe 而不是实际 Java 进程。
+ */
+export function buildBackendSpawnPlan(
+  launch: Pick<BackendLaunchConfig, 'command' | 'args'>,
+  platform: NodeJS.Platform = process.platform,
+  token: string = randomUUID()
+): BackendSpawnPlan {
+  const base = basename(launch.command).toLowerCase();
+  const needsShell = platform === 'win32' && (base.endsWith('.cmd') || base.endsWith('.bat'));
+  if (needsShell) {
+    return { command: launch.command, args: [...launch.args], shell: true, detached: true, instanceToken: null };
+  }
+  const isJava = base === 'java' || base === 'java.exe' || base === 'javaw' || base === 'javaw.exe';
+  if (!isJava) {
+    return { command: launch.command, args: [...launch.args], shell: false, detached: true, instanceToken: null };
+  }
+  const marker = `${INSTANCE_MARKER_PROPERTY}${token}`;
+  return {
+    command: launch.command,
+    args: [marker, ...launch.args],
+    shell: false,
+    detached: true,
+    instanceToken: token
+  };
+}
+
+/**
+ * 解析真实 Java 可执行文件路径。
+ * Windows 下 PATH 里的 java 可能是 Oracle javapath 启动器（会再派生真正的 java.exe 子进程），
+ * 直接 spawn 会导致 PID 文件记录启动器而不是实际 JVM；这里通过 java.home 定位真实 java。
+ */
+export function resolveJavaExecutable(
+  command: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const base = basename(command).toLowerCase();
+  const isJava = base === 'java' || base === 'java.exe' || base === 'javaw' || base === 'javaw.exe';
+  if (!isJava) {
+    return command;
+  }
+  const cacheKey = `${platform}|${command}`;
+  const cached = javaExecutableCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const result = spawnSync(command, ['-XshowSettings:properties', '-version'], {
+    encoding: 'utf-8',
+    windowsHide: true,
+    timeout: 10000
+  });
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const home = parseJavaHome(output);
+  if (home) {
+    const exe = join(home, 'bin', platform === 'win32' ? 'java.exe' : 'java');
+    if (existsSync(exe)) {
+      javaExecutableCache.set(cacheKey, exe);
+      return exe;
+    }
+  }
+  return command;
+}
+
+const javaExecutableCache = new Map<string, string>();
+
+export function parseJavaHome(output: string): string | null {
+  const match = output.match(/^\s*java\.home\s*=\s*(.+?)\s*$/m);
+  return match && match[1] ? match[1] : null;
+}
+
+/** 把 -jar 后的相对路径解析成绝对路径，便于按安装目录严格识别当前实例的后端 */
+export function resolveJarArgument(args: string[], cwd: string): string[] {
+  const index = args.indexOf('-jar');
+  if (index < 0 || index + 1 >= args.length) {
+    return [...args];
+  }
+  const raw = args[index + 1];
+  if (!raw || isAbsolute(raw)) {
+    return [...args];
+  }
+  const next = [...args];
+  next[index + 1] = resolve(cwd, raw);
+  return next;
+}
+
 /**
  * 后端进程与状态监管：
  * - 先 /health 判断进程存活，再 /ready 判断业务就绪，结果推送给渲染进程；
@@ -30,6 +128,7 @@ export interface RuntimeStatus {
  */
 export class BackendSupervisor {
   private child: ChildProcess | null = null;
+  private childToken: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private refreshing = false;
   private startupDeadline = 0;
@@ -92,21 +191,30 @@ export class BackendSupervisor {
 
     const env = this.readLocalEnv(envFile);
     const cwd = this.store.resolveBackendCwd(config);
-    this.log(`启动后端：${config.backend.command} ${config.backend.args.join(' ')}（cwd=${cwd}）`);
+    const plan = buildBackendSpawnPlan({
+      command: resolveJavaExecutable(config.backend.command),
+      args: resolveJarArgument(config.backend.args, cwd)
+    });
+    this.log(`启动后端：${plan.command} ${plan.args.join(' ')}（cwd=${cwd}）`);
 
     const runLog = evidencePath(this.evidenceDir, `backend-run-${stamp()}.log`);
     this.runLogFile = runLog;
-    const child = spawn(config.backend.command, config.backend.args, {
+    const child = spawn(plan.command, plan.args, {
       cwd,
       env: { ...process.env, ...env },
-      shell: true,
+      shell: plan.shell,
       windowsHide: true,
-      detached: process.platform !== 'win32'
+      detached: plan.detached
     });
 
     this.child = child;
+    this.childToken = plan.instanceToken;
     this.startupDeadline = Date.now() + config.backend.startupTimeoutMs;
-    writePidFile(this.pidFile, child.pid ?? null);
+    writePidFile(this.pidFile, child.pid ?? null, {
+      instanceToken: plan.instanceToken,
+      shell: plan.shell,
+      command: plan.command
+    });
 
     // 证据写入失败只记录错误，不能影响后端监管
     const writeRunLog = (text: string): void =>
@@ -118,6 +226,7 @@ export class BackendSupervisor {
       this.log(`后端进程启动失败：${error.message}`);
       writeRunLog(`\n[spawn error] ${error.message}\n`);
       this.child = null;
+      this.childToken = null;
       clearPidFile(this.pidFile);
       this.updateStatus({
         ...this.status,
@@ -134,6 +243,7 @@ export class BackendSupervisor {
       writeRunLog(`\n[exit] code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
       if (this.child === child) {
         this.child = null;
+        this.childToken = null;
       }
       clearPidFile(this.pidFile);
       const tail = runLog ? readLogTail(runLog) : null;
@@ -170,7 +280,10 @@ export class BackendSupervisor {
     });
     this.log(`停止后端进程：pid=${pid ?? 'unknown'}`);
     if (pid) {
-      terminateProcessTree(pid, this.log);
+      terminateProcessTree(pid, this.log, {
+        trusted: this.child.exitCode === null,
+        instanceToken: this.childToken
+      });
     } else {
       this.child.kill();
     }
@@ -187,11 +300,13 @@ export class BackendSupervisor {
     }
     const child = this.child;
     this.child = null;
+    const token = this.childToken;
+    this.childToken = null;
     const pid = child?.pid;
     if (pid) {
       // 同步终止（最多 5 秒），确保退出流程在 kill 落地后才继续；
-      // 仍在运行的子进程视为本实例所有，否则回退到命令行校验
-      terminateProcessTree(pid, this.log, { trusted: child?.exitCode === null });
+      // 仍在运行的子进程视为本实例所有，否则回退到实例令牌校验
+      terminateProcessTree(pid, this.log, { trusted: child?.exitCode === null, instanceToken: token });
     }
     // PID 文件必须在终止流程完成后再清理
     clearPidFile(this.pidFile);
@@ -356,20 +471,20 @@ export function readLogTail(file: string, maxLength = 180): string | null {
 export function terminateProcessTree(
   pid: number,
   log?: (message: string) => void,
-  options?: { trusted?: boolean }
+  options?: { trusted?: boolean; instanceToken?: string | null }
 ): boolean {
   if (!Number.isInteger(pid) || pid <= 0) {
     return false;
   }
   const warn = (message: string): void => log?.(message);
   try {
+    // trusted 表示 pid 是本实例刚拉起、仍在运行的子进程；
+    // 其余情况先确认命令行属于当前实例，避免 PID 被复用时误杀无关进程或其他实例
+    if (options?.trusted !== true && !isOurBackendProcess(pid, options?.instanceToken)) {
+      warn(`pid=${pid} 不是当前 MusicBridge 实例的后端进程（可能已退出），跳过结束`);
+      return false;
+    }
     if (process.platform === 'win32') {
-      // trusted 表示 pid 是本实例刚拉起、仍在运行的子进程；
-      // 其余情况先确认命令行带后端标识，避免 PID 被复用时误杀无关 Java 进程
-      if (options?.trusted !== true && !isOurBackendProcess(pid)) {
-        warn(`pid=${pid} 不是本应用启动的后端进程（可能已退出），跳过结束`);
-        return false;
-      }
       // 同步执行并限时 5 秒：退出流程必须等 kill 落地，且不能无限阻塞
       const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
         encoding: 'utf-8',
@@ -411,13 +526,37 @@ export function terminateProcessTree(
   }
 }
 
-export function writePidFile(file: string | null, pid: number | null): void {
+export interface PidFileOptions {
+  instanceToken?: string | null;
+  shell?: boolean;
+  command?: string;
+}
+
+export function writePidFile(
+  file: string | null,
+  pid: number | null,
+  options?: PidFileOptions
+): void {
   if (!file || !pid) {
     return;
   }
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify({ pid, startedAt: new Date().toISOString(), marker: 'musicbridge-backend' })}\n`, 'utf-8');
+    const record: Record<string, unknown> = {
+      pid,
+      startedAt: new Date().toISOString(),
+      marker: 'musicbridge-backend'
+    };
+    if (options?.instanceToken) {
+      record.instanceToken = options.instanceToken;
+    }
+    if (typeof options?.shell === 'boolean') {
+      record.shell = options.shell;
+    }
+    if (options?.command) {
+      record.command = options.command;
+    }
+    writeFileSync(file, `${JSON.stringify(record)}\n`, 'utf-8');
   } catch {
     // 非关键路径
   }
@@ -438,50 +577,188 @@ export function clearPidFile(file: string | null): void {
 
 /**
  * 启动时清理上次异常退出残留的后端进程。
- * 只在 PID 文件中的进程命令行包含 musicbridge-backend 标识时结束它，避免误杀被复用的无关 PID。
+ * PID 文件记录的是实际 Java 进程 PID 与本次启动注入的实例令牌；
+ * 只有命令行同时匹配后端标识和实例令牌时才结束，无法确认时保留现场不扩大查杀范围。
  */
 export function cleanupStaleBackend(pidFile: string, log: (message: string) => void): void {
   if (!existsSync(pidFile)) {
     return;
   }
+  let parsed: { pid?: unknown; instanceToken?: unknown };
   try {
-    const parsed = JSON.parse(readFileSync(pidFile, 'utf-8')) as { pid?: unknown; marker?: unknown };
-    const pid = typeof parsed.pid === 'number' ? parsed.pid : null;
-    if (!pid || !isOurBackendProcess(pid)) {
-      clearPidFile(pidFile);
-      return;
-    }
-    log(`发现上次残留的后端进程 pid=${pid}，正在清理`);
-    terminateProcessTree(pid);
-    clearPidFile(pidFile);
+    parsed = JSON.parse(readFileSync(pidFile, 'utf-8')) as { pid?: unknown; instanceToken?: unknown };
   } catch {
     clearPidFile(pidFile);
+    return;
+  }
+  const pid = typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0
+    ? parsed.pid
+    : null;
+  if (!pid) {
+    clearPidFile(pidFile);
+    return;
+  }
+  const instanceToken = typeof parsed.instanceToken === 'string' && parsed.instanceToken.length > 0
+    ? parsed.instanceToken
+    : null;
+  const query = queryProcessCommandLine(pid);
+  if (!query.ok) {
+    log(`无法查询 PID 文件中的后端进程 pid=${pid} 命令行，保留 PID 文件与进程现场`);
+    return;
+  }
+  if (query.commandLine === null) {
+    // 记录进程已退出时，仍按本次实例令牌精确定位可能存活的孤儿后端（如启动器退出但 JVM 仍在）
+    const orphans = instanceToken ? findBackendProcessIdsByToken(instanceToken) : [];
+    if (orphans.length > 0) {
+      log(`PID 文件记录的后端进程 pid=${pid} 已不存在，发现同一实例令牌的残留后端 pid=${orphans.join(',')}，正在清理`);
+      let allTerminated = true;
+      for (const orphanPid of orphans) {
+        if (!terminateProcessTree(orphanPid, log, { instanceToken })) {
+          allTerminated = false;
+        }
+      }
+      if (allTerminated) {
+        clearPidFile(pidFile);
+        log(`已清理残留后端进程 pid=${orphans.join(',')}`);
+      } else {
+        log('清理残留后端进程未成功，保留 PID 文件以便排查');
+      }
+      return;
+    }
+    log(`PID 文件记录的后端进程 pid=${pid} 已不存在，清理过期 PID 文件`);
+    clearPidFile(pidFile);
+    return;
+  }
+  if (!matchesBackendCommandLine(query.commandLine, instanceToken)) {
+    log(`pid=${pid} 不是当前 MusicBridge 实例的后端进程，跳过清理并保留 PID 文件`);
+    return;
+  }
+  log(`发现上次残留的后端进程 pid=${pid}，正在清理`);
+  const terminated = terminateProcessTree(pid, log, { instanceToken });
+  if (terminated) {
+    clearPidFile(pidFile);
+    log(`已清理残留后端进程 pid=${pid}`);
+  } else {
+    log(`清理残留后端进程 pid=${pid} 未成功，保留 PID 文件以便排查`);
   }
 }
 
-export function isOurBackendProcess(pid: number): boolean {
+export interface ProcessCommandLineQuery {
+  /** 查询本身是否成功；false 表示无法确认进程状态 */
+  ok: boolean;
+  /** null 表示进程不存在 */
+  commandLine: string | null;
+}
+
+export function queryProcessCommandLine(pid: number): ProcessCommandLineQuery {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { ok: false, commandLine: null };
+  }
   try {
     if (process.platform === 'linux') {
-      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ');
-      return matchesBackendCommandLine(cmdline);
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ').trim();
+      return { ok: true, commandLine: cmdline.length > 0 ? cmdline : null };
     }
     if (process.platform === 'win32') {
       const result = spawnSync('powershell', ['-NoProfile', '-Command',
-        `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`],
+        `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { $p.CommandLine }`],
         { encoding: 'utf-8', windowsHide: true, timeout: 5000 });
-      return matchesBackendCommandLine(result.stdout ?? '');
+      if (result.error || result.status !== 0) {
+        return { ok: false, commandLine: null };
+      }
+      const text = (result.stdout ?? '').trim();
+      return { ok: true, commandLine: text.length > 0 ? text : null };
     }
     const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' });
-    return matchesBackendCommandLine(result.stdout ?? '');
-  } catch {
-    return false;
+    if (result.error) {
+      return { ok: false, commandLine: null };
+    }
+    if (result.status !== 0) {
+      if (result.status === 1 && !(result.stderr ?? '').trim()) {
+        return { ok: true, commandLine: null };
+      }
+      return { ok: false, commandLine: null };
+    }
+    const text = (result.stdout ?? '').trim();
+    return { ok: true, commandLine: text.length > 0 ? text : null };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ok: true, commandLine: null };
+    }
+    return { ok: false, commandLine: null };
   }
 }
 
 /**
- * 命令行是否属于本应用的后端进程。
- * 只认 musicbridge-backend 标识，PID 被复用时避免误杀其他 Java 进程。
+ * 按本次启动注入的实例令牌查找残留的后端进程。
+ * 令牌是每次启动生成的 UUID，且命令行必须同时包含后端标识，不会命中其他 Java 程序或其他 MusicBridge 实例。
  */
-export function matchesBackendCommandLine(commandLine: string): boolean {
-  return commandLine.toLowerCase().includes('musicbridge-backend');
+export function findBackendProcessIdsByToken(instanceToken: string): number[] {
+  if (!instanceToken) {
+    return [];
+  }
+  try {
+    if (process.platform === 'win32') {
+      const marker = `${INSTANCE_MARKER_PROPERTY}${instanceToken}`.toLowerCase();
+      // 查询用的 PowerShell 自身命令行也包含脚本中的标识与令牌，必须排除
+      const script =
+        `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ` +
+        `$_.CommandLine.ToLower().Contains('musicbridge-backend') -and ` +
+        `$_.CommandLine.ToLower().Contains('${marker.replace(/'/g, "''")}') } | ` +
+        `Select-Object -ExpandProperty ProcessId`;
+      const result = spawnSync('powershell', ['-NoProfile', '-Command', script], {
+        encoding: 'utf-8',
+        windowsHide: true,
+        timeout: 8000
+      });
+      if (result.error || result.status !== 0) {
+        return [];
+      }
+      return (result.stdout ?? '')
+        .split(/\r?\n/)
+        .map((line) => Number.parseInt(line.trim(), 10))
+        .filter((value) => Number.isInteger(value) && value > 0 && value !== process.pid);
+    }
+    const result = spawnSync('ps', ['-eo', 'pid=,command='], { encoding: 'utf-8' });
+    if (result.error || result.status !== 0) {
+      return [];
+    }
+    const pids: number[] = [];
+    for (const line of (result.stdout ?? '').split(/\r?\n/)) {
+      const match = line.match(/^\s*(\d+)\s+(.*)$/);
+      if (!match) {
+        continue;
+      }
+      const pid = Number.parseInt(match[1], 10);
+      if (pid > 0 && pid !== process.pid && matchesBackendCommandLine(match[2], instanceToken)) {
+        pids.push(pid);
+      }
+    }
+    return pids;
+  } catch {
+    return [];
+  }
+}
+
+export function isOurBackendProcess(pid: number, instanceToken?: string | null): boolean {
+  const query = queryProcessCommandLine(pid);
+  return query.ok && query.commandLine !== null
+    && matchesBackendCommandLine(query.commandLine, instanceToken);
+}
+
+/**
+ * 命令行是否属于当前 MusicBridge 实例的后端进程。
+ * 必须包含 musicbridge-backend 标识；带实例令牌时还必须包含本次启动注入的令牌，
+ * 避免 PID 复用或其他 MusicBridge 实例被误杀。
+ */
+export function matchesBackendCommandLine(commandLine: string, instanceToken?: string | null): boolean {
+  const lower = commandLine.toLowerCase();
+  if (!lower.includes('musicbridge-backend')) {
+    return false;
+  }
+  if (instanceToken) {
+    const marker = `${INSTANCE_MARKER_PROPERTY}${instanceToken}`.toLowerCase();
+    return lower.includes(marker);
+  }
+  return true;
 }

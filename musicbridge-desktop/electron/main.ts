@@ -1,5 +1,5 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, protocol, safeStorage, shell } from 'electron';
-import { existsSync, writeFileSync } from 'node:fs';
+import { app, BrowserWindow, globalShortcut, ipcMain, protocol, shell } from 'electron';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -12,7 +12,7 @@ import {
 } from './logging';
 import { ConfigStore } from './config';
 import { BackendSupervisor, cleanupStaleBackend, type RuntimeStatus } from './backend';
-import { AuthManager, type AuthPublicStatus } from './auth';
+import { AuthManager } from './auth';
 import { ClipUploader } from './clips';
 import { RecognitionClient } from './recognitions';
 import { CaptureConsentStore } from './capture/consent';
@@ -113,7 +113,6 @@ let trayController: TrayController | null = null;
 let localMusicStore: LocalMusicStore | null = null;
 let localMusicService: LocalMusicService | null = null;
 let downloadManager: DownloadManager | null = null;
-let expiryTimer: NodeJS.Timeout | null = null;
 let firstUpCaptured = false;
 
 const CAPTURE_SHORTCUT = 'Control+Shift+M';
@@ -181,13 +180,6 @@ function broadcast(status: RuntimeStatus): void {
   }
 }
 
-/** 认证状态广播只携带公开字段，token 始终留在主进程 */
-function broadcastAuth(status: AuthPublicStatus): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('auth:status', status);
-  }
-}
-
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -250,7 +242,6 @@ async function capture(tag: string): Promise<string | null> {
 function registerIpc(
   store: ConfigStore,
   supervisorRef: BackendSupervisor,
-  authRef: AuthManager,
   clipsRef: ClipUploader,
   recognitionRef: RecognitionClient,
   captureRef: CaptureController,
@@ -279,24 +270,6 @@ function registerIpc(
   ipcMain.handle('backend:stop', () => supervisorRef.stopBackend());
   ipcMain.handle('evidence:capture', () => capture('window-manual'));
   ipcMain.handle('evidence:get-dir', () => evidenceDir ?? '');
-
-  // 认证 IPC 只返回公开状态与错误，Renderer 永远拿不到令牌
-  ipcMain.handle('auth:login', (_event, username: unknown, password: unknown) => {
-    if (typeof username !== 'string' || typeof password !== 'string') {
-      throw new Error('用户名和密码必须是字符串');
-    }
-    return authRef.login(username.trim(), password);
-  });
-  ipcMain.handle('auth:logout', () => authRef.logout());
-  ipcMain.handle('auth:status', () => authRef.getStatus());
-
-  // 业务请求按方法 + 路径精确白名单转发，令牌由主进程附加
-  ipcMain.handle('api:request', (_event, method: unknown, path: unknown) => {
-    if (typeof method !== 'string' || typeof path !== 'string') {
-      throw new Error('method 与 path 必须是字符串');
-    }
-    return authRef.request(method.toUpperCase(), path);
-  });
 
   // 文件导入：文件路径只保留在主进程，渲染进程只拿到展示用信息
   ipcMain.handle('clip:select', () => clipsRef.selectFile(mainWindow));
@@ -507,7 +480,7 @@ function registerIpc(
   });
   ipcMain.handle('settings:get', () => recognitionRef.getSettings());
   ipcMain.handle('settings:update', (_event, lyrics: unknown, providers: unknown, translation: unknown,
-                                     aiLyrics: unknown) => {
+                                     aiLyrics: unknown, recognition: unknown) => {
     const lyricsRecord = typeof lyrics === 'object' && lyrics !== null
       ? lyrics as Record<string, unknown> : null;
     if (!lyricsRecord || typeof lyricsRecord.language !== 'string'
@@ -583,11 +556,26 @@ function registerIpc(
         aiUpdate.apiKey = record.apiKey;
       }
     }
+    let recognitionUpdate: { apiKey?: string } | undefined;
+    if (recognition !== undefined && recognition !== null) {
+      const record = typeof recognition === 'object' ? recognition as Record<string, unknown> : null;
+      if (!record) {
+        throw new Error('recognition 必须是对象');
+      }
+      recognitionUpdate = {};
+      if (record.apiKey !== undefined) {
+        if (typeof record.apiKey !== 'string') {
+          throw new Error('recognition.apiKey 必须是字符串');
+        }
+        recognitionUpdate.apiKey = record.apiKey;
+      }
+    }
     return recognitionRef.updateSettings(
       { language: lyricsRecord.language, preferSynced: lyricsRecord.preferSynced },
       updates,
       translationUpdate,
-      aiUpdate
+      aiUpdate,
+      recognitionUpdate
     );
   });
 
@@ -814,33 +802,9 @@ app.whenReady().then(() => {
   const pidFile = join(userDataDir, 'backend.pid');
   log(`Electron ${process.versions.electron} / Node ${process.versions.node} / Chrome ${process.versions.chrome}`);
   log(`本地覆盖配置文件 ${store.getOverrideFile()}`);
-  log(`safeStorage 加密可用：${safeStorage.isEncryptionAvailable()}`);
-  let envTemplateCreated = false;
-  if (app.isPackaged) {
-    const created = store.ensureEnvTemplate(store.get(), {
-      MB_PROFILE: 'mvp',
-      MB_SERVER_PORT: '18080',
-      MYSQL_URL: 'jdbc:mysql://127.0.0.1:3306/musicbridge?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true',
-      MYSQL_USER: 'musicbridge',
-      MYSQL_PASSWORD: '',
-      MUSICBRIDGE_LOCAL_USERNAME: 'local',
-      MUSICBRIDGE_LOCAL_PASSWORD: '',
-      AUDD_RECOGNITION_ENABLED: 'false',
-      AUDD_API_KEY: '',
-      ARGOS_ENABLED: 'true',
-      LRCLIB_ENABLED: 'true',
-      ARCHIVE_ORG_ENABLED: 'true'
-    });
-    if (created) {
-      envTemplateCreated = true;
-      log(`首次启动已创建后端配置模板 ${created}，请填写 MySQL 密码与本地登录密码后启动后端`);
-    } else {
-      cleanupStaleBackend(pidFile, log);
-    }
-  }
+  cleanupStaleBackend(pidFile, log);
 
-  authManager = new AuthManager(store, app.getPath('userData'), broadcastAuth, log);
-  authManager.restore();
+  authManager = new AuthManager(store, log);
   clipUploader = new ClipUploader(store, authManager, log);
   recognitionClient = new RecognitionClient(store, authManager, log);
   previewController = new PreviewController(store, authManager, log);
@@ -902,7 +866,6 @@ app.whenReady().then(() => {
   registerIpc(
     store,
     supervisor,
-    authManager,
     clipUploader,
     recognitionClient,
     captureController,
@@ -915,10 +878,6 @@ app.whenReady().then(() => {
   );
   createWindow();
   supervisor.start();
-  if (app.isPackaged && !envTemplateCreated && existsSync(store.resolveEnvFile(store.get()))) {
-    // 免安装发布包：配置已存在时自动启动后端，由健康检查状态驱动界面显示
-    void supervisor.startBackend();
-  }
 
   trayController = new TrayController({
     log,
@@ -951,9 +910,6 @@ app.whenReady().then(() => {
   } else {
     log(`全局快捷键 ${CAPTURE_SHORTCUT} 已注册`);
   }
-
-  // 每分钟检查一次到期，过期或进入 24 小时提醒由公开状态展示
-  expiryTimer = setInterval(() => authManager?.checkExpiry(), 60 * 1000);
 });
 
 // 已运行实例收到第二次启动请求：只恢复并置前现有窗口。
@@ -971,10 +927,6 @@ app.on('second-instance', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (expiryTimer) {
-    clearInterval(expiryTimer);
-    expiryTimer = null;
-  }
   previewController?.dispose();
   captureController?.dispose();
   supervisor?.shutdown();
@@ -990,10 +942,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 app.on('before-quit', () => {
-  if (expiryTimer) {
-    clearInterval(expiryTimer);
-    expiryTimer = null;
-  }
   globalShortcut.unregisterAll();
   // 先让面板停止拦截窗口关闭，否则 quit 会被面板的 close 处理取消，进程留在后台
   panelController?.beginQuit();

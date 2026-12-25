@@ -14,7 +14,6 @@
     "test": "npm run build:electron && node --test tests/logging.test.cjs tests/recognition-policy.test.cjs tests/capture.test.cjs tests/preview.test.cjs tests/apple-badge.test.cjs tests/m3-library-client.test.cjs tests/m4-lyrics.test.cjs tests/m5-lyrics.test.cjs tests/m6-local-music.test.cjs tests/m6-download.test.cjs tests/m7-ai-errors.test.cjs tests/m8-web-context.test.cjs tests/backend-process.test.cjs"
   },
   "devDependencies": {
-    "@electron/packager": "^20.3.1",
     "@types/node": "^22.7.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",

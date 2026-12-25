@@ -180,4 +180,40 @@ class SettingsServiceTest {
 
         assertEquals("stored-deepl-key", providerProperties.settingFor("deepl").getApiKey());
     }
+
+    @Test
+    void auddKeyIsWriteOnlyAndAppliedToProviderProperties() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.empty());
+        when(registry.find("audd")).thenReturn(Optional.of(mock(MusicProvider.class)));
+
+        SettingsService.SettingsView view = service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                        new SettingsService.RecognitionUpdate("audd-test-key")));
+
+        verify(repository).upsertAppSetting(org.mockito.ArgumentMatchers.eq(SettingsService.AUDD_API_KEY_APP_SETTING),
+                anyString());
+        assertEquals("audd-test-key", providerProperties.settingFor("audd").getApiKey());
+        assertTrue(view.recognition().apiKeyConfigured());
+        assertFalse(view.toString().contains("audd-test-key"));
+    }
+
+    @Test
+    void rejectsInvalidAuddKey() {
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                        new SettingsService.RecognitionUpdate("bad\nkey"))));
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                        new SettingsService.RecognitionUpdate("x".repeat(513)))));
+    }
+
+    @Test
+    void storedAuddKeyIsRestoredOnBootstrap() {
+        when(repository.findAppSetting(SettingsService.AUDD_API_KEY_APP_SETTING))
+                .thenReturn(Optional.of("\"stored-aud-key\""));
+
+        service.applyStoredProviderOverrides();
+
+        assertEquals("stored-aud-key", providerProperties.settingFor("audd").getApiKey());
+    }
 }

@@ -9,11 +9,6 @@ const api = {
   stopBackend: () => ipcRenderer.invoke('backend:stop'),
   captureScreenshot: () => ipcRenderer.invoke('evidence:capture'),
   getEvidenceDir: () => ipcRenderer.invoke('evidence:get-dir'),
-  // 认证接口只暴露公开状态；token 始终保留在主进程
-  login: (username: string, password: string) => ipcRenderer.invoke('auth:login', username, password),
-  logout: () => ipcRenderer.invoke('auth:logout'),
-  getAuthStatus: () => ipcRenderer.invoke('auth:status'),
-  requestApi: (method: string, path: string) => ipcRenderer.invoke('api:request', method, path),
   // 文件导入：路径与令牌都留在主进程，渲染进程只拿到展示信息与结果
   selectClipFile: () => ipcRenderer.invoke('clip:select'),
   getClipSelection: () => ipcRenderer.invoke('clip:selection'),
@@ -84,8 +79,10 @@ const api = {
     ipcRenderer.invoke('lyrics-draft:update', draftId, content),
   deleteLyricsDraft: (draftId: string) => ipcRenderer.invoke('lyrics-draft:delete', draftId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, aiLyrics?: unknown) =>
-    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, aiLyrics ?? null),
+  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, aiLyrics?: unknown,
+                   recognition?: unknown) =>
+    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, aiLyrics ?? null,
+      recognition ?? null),
   listWebContexts: (page: number, size: number, recordingId?: string | null) =>
     ipcRenderer.invoke('web-context:list', page, size, recordingId ?? null),
   getWebContext: (contextId: string) => ipcRenderer.invoke('web-context:get', contextId),
@@ -128,11 +125,6 @@ const api = {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('backend:status', listener);
     return () => ipcRenderer.removeListener('backend:status', listener);
-  },
-  onAuthStatus: (callback: (status: unknown) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
-    ipcRenderer.on('auth:status', listener);
-    return () => ipcRenderer.removeListener('auth:status', listener);
   },
   onCaptureStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);

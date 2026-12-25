@@ -1,0 +1,9 @@
+{
+  "name": "musicbridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MusicBridge 本地桌面音乐工具（开发入口）",
+  "scripts": {
+    "dev": "node scripts/dev.mjs"
+  }
+}

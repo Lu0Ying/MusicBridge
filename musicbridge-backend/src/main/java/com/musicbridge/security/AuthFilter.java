@@ -77,13 +77,30 @@ public class AuthFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith(BEARER_PREFIX)) {
             context = sessionService.authenticate(header.substring(BEARER_PREFIX.length()).trim());
         }
-        if (context.isEmpty()) {
-            writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHENTICATED",
-                    "缺少或无效的会话令牌");
+        if (context.isPresent()) {
+            request.setAttribute(AuthContext.REQUEST_ATTRIBUTE, context.get());
+            filterChain.doFilter(request, response);
             return;
         }
-        request.setAttribute(AuthContext.REQUEST_ATTRIBUTE, context.get());
-        filterChain.doFilter(request, response);
+        // 本机单用户模式：回环地址未携带有效会话时直接使用本地用户身份（无需登录）
+        if (sessionService.localAutoLoginEnabled() && isLoopbackRequest(request)) {
+            request.setAttribute(AuthContext.REQUEST_ATTRIBUTE,
+                    new AuthContext(sessionService.localUserId(), null, null));
+            filterChain.doFilter(request, response);
+            return;
+        }
+        writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHENTICATED",
+                "缺少或无效的会话令牌");
+    }
+
+    private static boolean isLoopbackRequest(HttpServletRequest request) {
+        String address = request.getRemoteAddr();
+        if (address == null) {
+            return false;
+        }
+        return "127.0.0.1".equals(address)
+                || "0:0:0:0:0:0:0:1".equals(address)
+                || "::1".equals(address);
     }
 
     private void authenticateExtension(HttpServletRequest request, HttpServletResponse response,

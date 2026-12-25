@@ -36,7 +36,9 @@ public class SettingsService {
     static final String DEEPL_API_KEY_APP_SETTING = "deepl_api_key";
     static final String AI_LYRICS_CONFIG_APP_SETTING = "ai_lyrics_config";
     static final String AI_LYRICS_API_KEY_APP_SETTING = "ai_lyrics_api_key";
+    static final String AUDD_API_KEY_APP_SETTING = "audd_api_key";
     static final String AI_PROVIDER_ID = "openai-compatible";
+    static final String AUDD_PROVIDER_ID = "audd";
     private static final String DEFAULT_LYRICS_LANGUAGE = "zh-CN";
     private static final String DEFAULT_TRANSLATION_PROVIDER = "argos";
     private static final String DEFAULT_TRANSLATION_LANGUAGE = "zh-CN";
@@ -78,7 +80,8 @@ public class SettingsService {
         TranslationSettings translation = new TranslationSettings(setting.translationProvider(),
                 setting.translationLanguage(), deeplConfigured);
         return new SettingsView(new LyricsPreference(setting.lyricsLanguage(), setting.lyricsPreferSynced()),
-                translation, buildAiLyricsSettings(setting.aiLyricsEnabled()), providerViews());
+                translation, buildAiLyricsSettings(setting.aiLyricsEnabled()),
+                buildRecognitionSettings(), providerViews());
     }
 
     @Transactional
@@ -166,6 +169,9 @@ public class SettingsService {
                         translationProvider, translationLanguage);
             }
         }
+        if (request.recognition() != null && request.recognition().apiKey() != null) {
+            applyAuddApiKey(request.recognition().apiKey());
+        }
         if (request.providers() != null) {
             Map<String, ProviderOverride> overrides = validateProviderUpdates(request.providers());
             repository.upsertAppSetting(PROVIDER_OVERRIDES_KEY, writeJson(overrides));
@@ -227,6 +233,16 @@ public class SettingsService {
                 throw new IllegalStateException("DeepL 密钥配置解析失败", e);
             }
         });
+        repository.findAppSetting(AUDD_API_KEY_APP_SETTING).ifPresent(json -> {
+            try {
+                String key = objectMapper.readValue(json, String.class);
+                if (key != null && !key.isBlank()) {
+                    applyAuddKeyToProperties(key);
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("AudD 密钥配置解析失败", e);
+            }
+        });
         if (overrides != null) {
             applyOverrides(overrides);
         }
@@ -281,6 +297,35 @@ public class SettingsService {
         repository.upsertAppSetting(AI_LYRICS_API_KEY_APP_SETTING, writeJson(key));
         aiProviderSetting().setApiKey(key);
         runtimeState.enableProvider(AI_PROVIDER_ID);
+    }
+
+    private RecognitionSettings buildRecognitionSettings() {
+        ProviderConfigStatus status = registry.find(AUDD_PROVIDER_ID)
+                .map(MusicProvider::checkConfig)
+                .orElse(ProviderConfigStatus.missing("provider"));
+        ProviderProperties.ProviderSetting setting = providerProperties.settingFor(AUDD_PROVIDER_ID);
+        boolean apiKeyConfigured = setting.getApiKey() != null && !setting.getApiKey().isBlank();
+        return new RecognitionSettings(apiKeyConfigured, status.ready(), setting.isEnabled(),
+                status.missingItems());
+    }
+
+    private void applyAuddApiKey(String rawKey) {
+        String key = rawKey.trim();
+        if (key.isEmpty()) {
+            return;
+        }
+        if (key.length() > MAX_API_KEY_LENGTH || key.contains("\n") || key.contains("\r")) {
+            throw new InvalidRequestException("recognition.apiKey 格式非法");
+        }
+        repository.upsertAppSetting(AUDD_API_KEY_APP_SETTING, writeJson(key));
+        applyAuddKeyToProperties(key);
+    }
+
+    private void applyAuddKeyToProperties(String key) {
+        ProviderProperties.ProviderSetting setting = providerProperties.getEntries()
+                .computeIfAbsent(AUDD_PROVIDER_ID, id -> new ProviderProperties.ProviderSetting());
+        setting.setApiKey(key);
+        runtimeState.enableProvider(AUDD_PROVIDER_ID);
     }
 
     private boolean isDeeplKeyConfigured() {
@@ -434,10 +479,21 @@ public class SettingsService {
                 List.of("provider"));
     }
 
+    private static RecognitionSettings defaultRecognitionSettings() {
+        return new RecognitionSettings(false, false, false, List.of("provider"));
+    }
+
     public record LyricsPreference(String language, boolean preferSynced) {
     }
 
     public record TranslationSettings(String provider, String targetLanguage, boolean deeplKeyConfigured) {
+    }
+
+    public record RecognitionSettings(boolean apiKeyConfigured, boolean providerReady,
+                                      boolean providerEnabled, List<String> missingConfigItems) {
+        public RecognitionSettings {
+            missingConfigItems = missingConfigItems == null ? List.of() : List.copyOf(missingConfigItems);
+        }
     }
 
     public record AiLyricsSettings(boolean enabled,
@@ -459,16 +515,23 @@ public class SettingsService {
     }
 
     public record SettingsView(LyricsPreference lyrics, TranslationSettings translation,
-                               AiLyricsSettings aiLyrics, List<ProviderConfigView> providers) {
+                               AiLyricsSettings aiLyrics, RecognitionSettings recognition,
+                               List<ProviderConfigView> providers) {
+
+        public SettingsView(LyricsPreference lyrics, TranslationSettings translation,
+                            AiLyricsSettings aiLyrics, List<ProviderConfigView> providers) {
+            this(lyrics, translation, aiLyrics, defaultRecognitionSettings(), providers);
+        }
 
         public SettingsView(LyricsPreference lyrics, TranslationSettings translation,
                             List<ProviderConfigView> providers) {
-            this(lyrics, translation, defaultAiSettings(), providers);
+            this(lyrics, translation, defaultAiSettings(), defaultRecognitionSettings(), providers);
         }
 
         public SettingsView(LyricsPreference lyrics, List<ProviderConfigView> providers) {
             this(lyrics, new TranslationSettings(DEFAULT_TRANSLATION_PROVIDER,
-                    DEFAULT_TRANSLATION_LANGUAGE, false), defaultAiSettings(), providers);
+                    DEFAULT_TRANSLATION_LANGUAGE, false), defaultAiSettings(),
+                    defaultRecognitionSettings(), providers);
         }
     }
 
@@ -481,19 +544,28 @@ public class SettingsService {
     public record AiLyricsUpdate(Boolean enabled, String baseUrl, String model, String apiKey) {
     }
 
+    public record RecognitionUpdate(String apiKey) {
+    }
+
     public record ProviderUpdate(String providerId, Boolean enabled, Integer priority) {
     }
 
     public record SettingsUpdateRequest(LyricsUpdate lyrics, List<ProviderUpdate> providers,
-                                        TranslationUpdate translation, AiLyricsUpdate aiLyrics) {
+                                        TranslationUpdate translation, AiLyricsUpdate aiLyrics,
+                                        RecognitionUpdate recognition) {
 
         public SettingsUpdateRequest(LyricsUpdate lyrics, List<ProviderUpdate> providers) {
-            this(lyrics, providers, null, null);
+            this(lyrics, providers, null, null, null);
         }
 
         public SettingsUpdateRequest(LyricsUpdate lyrics, List<ProviderUpdate> providers,
                                      TranslationUpdate translation) {
-            this(lyrics, providers, translation, null);
+            this(lyrics, providers, translation, null, null);
+        }
+
+        public SettingsUpdateRequest(LyricsUpdate lyrics, List<ProviderUpdate> providers,
+                                     TranslationUpdate translation, AiLyricsUpdate aiLyrics) {
+            this(lyrics, providers, translation, aiLyrics, null);
         }
     }
 

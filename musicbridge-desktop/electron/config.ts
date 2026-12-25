@@ -6,8 +6,6 @@ export interface BackendLaunchConfig {
   cwd: string;
   command: string;
   args: string[];
-  /** 相对桌面端工程根目录的本地环境变量文件（不入库） */
-  envFile: string;
   startupTimeoutMs: number;
 }
 
@@ -30,7 +28,6 @@ const FALLBACK_CONFIG: AppConfig = {
     cwd: '../musicbridge-backend',
     command: 'mvnw.cmd',
     args: ['-q', 'spring-boot:run'],
-    envFile: '.local/backend.env.json',
     startupTimeoutMs: 120000
   }
 };
@@ -91,24 +88,6 @@ export class ConfigStore {
 
   resolveBackendCwd(config: AppConfig): string {
     return resolve(this.appRoot, config.backend.cwd);
-  }
-
-  resolveEnvFile(config: AppConfig): string {
-    const raw = config.backend.envFile;
-    if (raw.startsWith('@userData/')) {
-      return join(this.userDataDir, raw.slice('@userData/'.length));
-    }
-    return resolve(this.appRoot, raw);
-  }
-
-  /** 发布包首次启动：环境变量文件缺失时创建不含真实密钥的配置模板 */
-  ensureEnvTemplate(config: AppConfig, template: Record<string, string>): string | null {
-    const target = this.resolveEnvFile(config);
-    if (existsSync(target)) {
-      return null;
-    }
-    writeFileSync(target, `${JSON.stringify(template, null, 2)}\n`, 'utf-8');
-    return target;
   }
 
   private readDefault(): AppConfig {

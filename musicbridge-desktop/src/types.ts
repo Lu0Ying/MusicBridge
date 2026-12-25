@@ -434,10 +434,22 @@ export interface AiLyricsSettingsUpdate {
   apiKey?: string;
 }
 
+export interface RecognitionSettingsView {
+  apiKeyConfigured: boolean;
+  providerReady: boolean;
+  providerEnabled: boolean;
+  missingConfigItems: string[];
+}
+
+export interface RecognitionSettingsUpdate {
+  apiKey?: string;
+}
+
 export interface SettingsView {
   lyrics: LyricsPreference;
   translation: TranslationSettingsView;
   aiLyrics: AiLyricsSettingsView;
+  recognition: RecognitionSettingsView;
   providers: ProviderConfigView[];
 }
 
@@ -948,10 +960,6 @@ export interface MusicBridgeApi {
   stopBackend: () => Promise<RuntimeStatus>;
   captureScreenshot: () => Promise<string | null>;
   getEvidenceDir: () => Promise<string>;
-  login: (username: string, password: string) => Promise<AuthOutcome>;
-  logout: () => Promise<AuthOutcome>;
-  getAuthStatus: () => Promise<AuthPublicStatus>;
-  requestApi: (method: string, path: string) => Promise<ApiResult>;
   selectClipFile: () => Promise<ClipSelection | null>;
   getClipSelection: () => Promise<ClipSelection | null>;
   createConsent: (retentionDays: number) => Promise<ConsentOutcome>;
@@ -1005,7 +1013,8 @@ export interface MusicBridgeApi {
     lyrics: LyricsPreference,
     providers: ProviderConfigUpdate[],
     translation?: TranslationSettingsUpdate,
-    aiLyrics?: AiLyricsSettingsUpdate
+    aiLyrics?: AiLyricsSettingsUpdate,
+    recognition?: RecognitionSettingsUpdate
   ) => Promise<SettingsOutcome>;
   getLyrics: (
     recordingId: string,
@@ -1062,7 +1071,6 @@ export interface MusicBridgeApi {
   showPanel: () => Promise<void>;
   hidePanel: () => Promise<void>;
   onStatus: (callback: (status: RuntimeStatus) => void) => () => void;
-  onAuthStatus: (callback: (status: AuthPublicStatus) => void) => () => void;
   onCaptureStatus: (callback: (status: CaptureStatus) => void) => () => void;
   versions: {
     electron: string;

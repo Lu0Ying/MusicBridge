@@ -38,11 +38,9 @@ export function BackendProcessSection(props: BackendProcessSectionProps): JSX.El
         </button>
       </div>
       <p className="hint">
-        开发环境手动启动：在 <code>musicbridge-backend</code> 目录配置 <code>MB_SERVER_PORT</code>、
-        <code>MYSQL_USER</code>、<code>MYSQL_PASSWORD</code>、<code>MUSICBRIDGE_LOCAL_USERNAME</code>、
-        <code>MUSICBRIDGE_LOCAL_PASSWORD</code> 后执行 <code>.\mvnw.cmd spring-boot:run</code>。应用内启动读取本地未跟踪配置{' '}
-        <code>.local/backend.env.json</code>（免安装版读取 <code>%APPDATA%\MusicBridge\backend.env.json</code>，
-       日志位于 <code>%APPDATA%\MusicBridge\logs</code>）。
+        推荐直接在项目根目录执行 <code>npm run dev</code>：自动检查 MySQL、启动并等待后端就绪，再拉起桌面端。
+        数据库与可选第三方服务配置见 <code>musicbridge-backend/.env.example</code>（复制为 <code>.env</code> 即可），
+        本机单用户模式无需登录。本应用也可在「后端进程」中自行启动/停止后端，日志位于 <code>%APPDATA%\MusicBridge\logs</code>。
       </p>
     </section>
   );

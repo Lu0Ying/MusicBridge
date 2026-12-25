@@ -76,6 +76,15 @@ public class SessionService {
         repository.revoke(sessionId, clock.instant());
     }
 
+    /** 本地单用户模式的用户 ID 与开关；由认证过滤器用于回环免登录访问 */
+    public String localUserId() {
+        return properties.getLocalUserId();
+    }
+
+    public boolean localAutoLoginEnabled() {
+        return properties.isLocalAutoLogin();
+    }
+
     private String newToken() {
         byte[] bytes = new byte[TOKEN_BYTES];
         random.nextBytes(bytes);

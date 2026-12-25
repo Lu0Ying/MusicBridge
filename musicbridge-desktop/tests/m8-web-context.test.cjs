@@ -133,33 +133,32 @@ test('M8 客户端：非法 UUID 在本地拒绝，401 使会话失效，错误�
   assert.equal(auth.invalidated, true);
 });
 
-test('M8 配置：@userData 环境文件路径与首次启动模板创建不覆盖已有配置', () => {
+test('M8 配置：默认配置不再依赖发布包环境模板，用户覆盖只保存显式字段', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-config-'));
   const userData = path.join(root, 'user-data');
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.mkdirSync(userData, { recursive: true });
-  const store = new ConfigStore(root, userData);
-  const config = {
+  fs.writeFileSync(path.join(root, 'config', 'app.config.json'), JSON.stringify({
     apiBaseUrl: 'http://127.0.0.1:18080',
     healthPath: '/health',
     readyPath: '/ready',
     requestTimeoutMs: 8000,
     healthRefreshMs: 5000,
     backend: {
-      cwd: '../../backend',
-      command: 'java',
-      args: ['-jar', 'musicbridge-backend.jar'],
-      envFile: '@userData/backend.env.json',
+      cwd: '../musicbridge-backend',
+      command: 'mvnw.cmd',
+      args: ['-q', 'spring-boot:run'],
       startupTimeoutMs: 120000
     }
-  };
-  const envPath = store.resolveEnvFile(config);
-  assert.equal(envPath, path.join(userData, 'backend.env.json'));
-  const created = store.ensureEnvTemplate(config, { MB_PROFILE: 'mvp', MYSQL_PASSWORD: '' });
-  assert.equal(created, envPath);
-  assert.equal(JSON.parse(fs.readFileSync(envPath, 'utf-8')).MB_PROFILE, 'mvp');
-  fs.writeFileSync(envPath, '{"MYSQL_PASSWORD":"user-secret"}');
-  assert.equal(store.ensureEnvTemplate(config, { MB_PROFILE: 'mvp' }), null);
-  assert.equal(JSON.parse(fs.readFileSync(envPath, 'utf-8')).MYSQL_PASSWORD, 'user-secret');
+  }));
+  const store = new ConfigStore(root, userData);
+  const initial = store.get();
+  assert.equal(initial.backend.cwd, '../musicbridge-backend');
+  assert.equal('envFile' in initial.backend, false);
+  const saved = store.setApiBaseUrl('http://127.0.0.1:18081/');
+  assert.equal(saved.apiBaseUrl, 'http://127.0.0.1:18081');
+  assert.equal(JSON.parse(fs.readFileSync(store.getOverrideFile(), 'utf-8')).apiBaseUrl,
+    'http://127.0.0.1:18081');
   fs.rmSync(root, { recursive: true, force: true });
 });
 

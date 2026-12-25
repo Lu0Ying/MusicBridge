@@ -26,6 +26,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [aiProviderReady, setAiProviderReady] = useState(false);
   const [aiProviderEnabled, setAiProviderEnabled] = useState(false);
   const [aiMissingItems, setAiMissingItems] = useState<string[]>([]);
+  const [auddApiKey, setAuddApiKey] = useState('');
+  const [auddKeyConfigured, setAuddKeyConfigured] = useState(false);
+  const [auddProviderReady, setAuddProviderReady] = useState(false);
+  const [auddProviderEnabled, setAuddProviderEnabled] = useState(false);
+  const [auddMissingItems, setAuddMissingItems] = useState<string[]>([]);
   const [providers, setProviders] = useState<ProviderConfigView[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -67,6 +72,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
       setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
       setAiApiKey('');
+      setAuddKeyConfigured(outcome.settings.recognition.apiKeyConfigured);
+      setAuddProviderReady(outcome.settings.recognition.providerReady);
+      setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
+      setAuddMissingItems(outcome.settings.recognition.missingConfigItems);
+      setAuddApiKey('');
       setProviders(outcome.settings.providers);
       setLoaded(true);
     } catch (err) {
@@ -184,6 +194,7 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       if (aiApiKey.trim()) {
         aiUpdate.apiKey = aiApiKey.trim();
       }
+      const recognitionUpdate = auddApiKey.trim() ? { apiKey: auddApiKey.trim() } : undefined;
       const outcome = await window.musicbridge.updateSettings(
         { language: language.trim(), preferSynced },
         providers.map((provider) => ({
@@ -192,7 +203,8 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
           priority: provider.priority
         })),
         translationUpdate,
-        aiUpdate
+        aiUpdate,
+        recognitionUpdate
       );
       if (!outcome.ok || !outcome.settings) {
         setError(formatErrorText(outcome.error, '设置保存失败'));
@@ -212,6 +224,11 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
       setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
       setAiApiKey('');
+      setAuddKeyConfigured(outcome.settings.recognition.apiKeyConfigured);
+      setAuddProviderReady(outcome.settings.recognition.providerReady);
+      setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
+      setAuddMissingItems(outcome.settings.recognition.missingConfigItems);
+      setAuddApiKey('');
       setProviders(outcome.settings.providers);
       setNotice('设置已保存，重启后仍会保留。');
     } catch (err) {
@@ -304,6 +321,31 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
             : '读取中…'}</dd>
         </div>
       </dl>
+
+      <h3>识曲服务（AudD）</h3>
+      <p className="hint">
+        识曲默认使用 AudD；不填 Token 时服务仍可正常启动，仅识曲功能提示未配置。
+        Token 只提交给后端保存，接口不会回显，也不会写入日志。
+      </p>
+      <div className="field">
+        <label htmlFor="settings-audd-key">AudD API Token（可选，仅后端保存）</label>
+        <input
+          id="settings-audd-key"
+          type="password"
+          autoComplete="off"
+          value={auddApiKey}
+          maxLength={512}
+          placeholder={auddKeyConfigured ? '已配置（留空保持不变）' : '未配置，输入后保存到后端'}
+          disabled={!ready || loading || saving}
+          onChange={(event) => setAuddApiKey(event.target.value)}
+        />
+        <p className="hint">
+          {auddKeyConfigured ? '后端已配置 AudD Token（不会回显）。' : '尚未配置 AudD Token，识曲功能暂不可用。'}
+          {' '}Provider 状态：{auddProviderReady ? '配置就绪' : '配置不完整'}
+          {auddProviderEnabled ? ' · 已启用' : ' · 未启用'}
+          {auddMissingItems.length > 0 ? ` · 缺少：${auddMissingItems.join('、')}` : ''}
+        </p>
+      </div>
 
       <div className="field">
         <label htmlFor="settings-lyrics-language">歌词语言偏好</label>

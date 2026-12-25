@@ -178,18 +178,6 @@ export class BackendSupervisor {
     }
 
     const config = this.store.get();
-    const envFile = this.store.resolveEnvFile(config);
-    if (!existsSync(envFile)) {
-      this.updateStatus({
-        ...this.status,
-        managedByApp: false,
-        pid: null,
-        message: `未找到本地启动环境变量文件 ${config.backend.envFile}，请按页面指引手动启动后端`
-      });
-      return this.status;
-    }
-
-    const env = this.readLocalEnv(envFile);
     const cwd = this.store.resolveBackendCwd(config);
     const plan = buildBackendSpawnPlan({
       command: resolveJavaExecutable(config.backend.command),
@@ -201,7 +189,7 @@ export class BackendSupervisor {
     this.runLogFile = runLog;
     const child = spawn(plan.command, plan.args, {
       cwd,
-      env: { ...process.env, ...env },
+      env: process.env,
       shell: plan.shell,
       windowsHide: true,
       detached: plan.detached
@@ -428,22 +416,6 @@ export class BackendSupervisor {
       `${JSON.stringify(record, null, 2)}\n`,
       (message) => this.log(message)
     );
-  }
-
-  private readLocalEnv(file: string): Record<string, string> {
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(parsed)) {
-        if (typeof value === 'string' || typeof value === 'number') {
-          env[key] = String(value);
-        }
-      }
-      return env;
-    } catch (error) {
-      this.log(`读取本地环境变量文件失败：${error instanceof Error ? error.message : String(error)}`);
-      return {};
-    }
   }
 }
 

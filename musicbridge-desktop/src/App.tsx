@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   AppConfig,
-  AuthPublicStatus,
   CaptureStatus,
   ClipRecord,
   ClipSelection,
@@ -36,7 +35,6 @@ import {
   sleep
 } from './lib/format';
 import { BackendStatusSection, ConnectionConfigSection } from './components/ConnectionSections';
-import { SessionSection } from './components/SessionSection';
 import { ClipSection } from './components/ClipSection';
 import { RecognitionSection } from './components/RecognitionSection';
 import { LibrarySection } from './components/LibrarySection';
@@ -55,13 +53,8 @@ const LAST_RECOGNITION_KEY = 'musicbridge.lastRecognitionId';
 export default function App(): JSX.Element {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
-  const [auth, setAuth] = useState<AuthPublicStatus | null>(null);
   const [input, setInput] = useState('');
-  const [username, setUsername] = useState('local');
-  const [password, setPassword] = useState('');
   const [notice, setNotice] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [verifyResult, setVerifyResult] = useState('');
   const [busy, setBusy] = useState('');
   const [evidenceDir, setEvidenceDir] = useState('');
   const [evidenceFile, setEvidenceFile] = useState('');
@@ -107,7 +100,8 @@ export default function App(): JSX.Element {
   const pollTokenRef = useRef(0);
   const restoredRecognitionRef = useRef(false);
   const libraryLoadedRef = useRef(false);
-  const authenticated = auth?.authenticated ?? false;
+  // 本机单用户模式：启动即已认证，不再有登录门禁
+  const authenticated = true;
   const backendReady = (status?.state ?? 'DOWN') === 'UP';
 
   useEffect(() => {
@@ -117,20 +111,13 @@ export default function App(): JSX.Element {
         setStatus(next);
       }
     });
-    const unsubscribeAuth = window.musicbridge.onAuthStatus((next) => {
-      if (alive) {
-        setAuth(next);
-      }
-    });
-
     Promise.all([
       window.musicbridge.getConfig(),
       window.musicbridge.getStatus(),
       window.musicbridge.getEvidenceDir(),
-      window.musicbridge.getAuthStatus(),
       window.musicbridge.getClipSelection()
     ])
-      .then(([loadedConfig, loadedStatus, dir, authStatus, clipInfo]) => {
+      .then(([loadedConfig, loadedStatus, dir, clipInfo]) => {
         if (!alive) {
           return;
         }
@@ -138,7 +125,6 @@ export default function App(): JSX.Element {
         setInput(loadedConfig.apiBaseUrl);
         setStatus(loadedStatus);
         setEvidenceDir(dir);
-        setAuth(authStatus);
         setClipSelection(clipInfo);
       })
       .catch((error: unknown) => {
@@ -154,7 +140,6 @@ export default function App(): JSX.Element {
     return () => {
       alive = false;
       unsubscribeStatus();
-      unsubscribeAuth();
       window.clearInterval(refresh);
     };
   }, []);
@@ -262,68 +247,6 @@ export default function App(): JSX.Element {
     }
   }
 
-  async function handleLogin(): Promise<void> {
-    setBusy('login');
-    setLoginError('');
-    setVerifyResult('');
-    try {
-      const outcome = await window.musicbridge.login(username, password);
-      setAuth(outcome.status);
-      if (outcome.error) {
-        setLoginError(formatErrorText(outcome.error, '登录失败'));
-      } else {
-        setPassword('');
-        setNotice(`登录成功：userId=${outcome.status.userId ?? '未知'}`);
-      }
-    } catch (error) {
-      setLoginError(`登录请求异常：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function handleLogout(): Promise<void> {
-    setBusy('logout');
-    setLoginError('');
-    setVerifyResult('');
-    setConsent(null);
-    setClipResult(null);
-    setClipError('');
-    try {
-      const outcome = await window.musicbridge.logout();
-      setAuth(outcome.status);
-      setNotice(
-        outcome.error
-          ? `注销完成（本地令牌已清除）：${outcome.error.message}`
-          : '已注销，本地令牌已清除'
-      );
-    } catch (error) {
-      setNotice(`注销失败：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function handleVerify(): Promise<void> {
-    setBusy('verify');
-    setNotice('');
-    try {
-      const result = await window.musicbridge.requestApi('GET', '/api/v1/auth/me');
-      setVerifyResult(
-        result.ok
-          ? `通过 · HTTP ${result.statusCode} · ${result.durationMs} ms · ${JSON.stringify(result.data)}`
-          : `失败 · HTTP ${result.statusCode ?? '无响应'} · ${result.error?.kind ?? ''} ${
-              result.error?.message ?? ''
-            }`
-      );
-      setAuth(await window.musicbridge.getAuthStatus());
-    } catch (error) {
-      setVerifyResult(`请求异常：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setBusy('');
-    }
-  }
-
   async function handleStart(): Promise<void> {
     setBusy('start');
     setNotice('');
@@ -398,9 +321,6 @@ export default function App(): JSX.Element {
       if (outcome.error) {
         setClipError(formatErrorText(outcome.error, '创建授权失败'));
       }
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
     } catch (error) {
       setClipError(`创建授权异常：${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -438,10 +358,6 @@ export default function App(): JSX.Element {
             : formatErrorText(outcome.error, '上传失败')
         );
       }
-      if (outcome.unauthorized) {
-        setConsent(null);
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
     } catch (error) {
       setClipError(`上传异常：${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -463,9 +379,6 @@ export default function App(): JSX.Element {
     setRecognitionError('');
     try {
       const outcome = await window.musicbridge.getRecognition(recognitionId);
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok || !outcome.task) {
         setRecognitionError(
           formatErrorText(outcome.error, '查询任务失败')
@@ -503,8 +416,7 @@ export default function App(): JSX.Element {
         }
         if (!outcome.ok) {
           if (outcome.unauthorized) {
-            setAuth(await window.musicbridge.getAuthStatus());
-            setRecognitionError('登录已失效，轮询已停止，请重新登录后重试。');
+            setRecognitionError('当前请求被拒绝，轮询已停止。');
             return;
           }
           if (outcome.statusCode === null) {
@@ -584,9 +496,6 @@ export default function App(): JSX.Element {
     setConfirmResult(null);
     try {
       const outcome = await window.musicbridge.submitRecognition(clipId, consentId);
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok || !outcome.submit) {
         setRecognitionError(
           formatErrorText(outcome.error, '提交失败')
@@ -671,9 +580,6 @@ export default function App(): JSX.Element {
         selectedCandidateId,
         true
       );
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok || !outcome.result) {
         setRecognitionError(
           formatErrorText(outcome.error, '确认失败')
@@ -711,9 +617,6 @@ export default function App(): JSX.Element {
     setLibraryError('');
     try {
       const outcome = await window.musicbridge.setFavorite(recordingId, favorite);
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok) {
         setLibraryError(
           formatErrorText(outcome.error, '收藏操作失败')
@@ -740,9 +643,6 @@ export default function App(): JSX.Element {
       const outcome = favoritesOnly
         ? await window.musicbridge.listFavorites(page, 20)
         : await window.musicbridge.listLibrary(page, 20);
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok || !outcome.page) {
         setLibraryError(
           formatErrorText(outcome.error, '曲库加载失败')
@@ -769,9 +669,6 @@ export default function App(): JSX.Element {
     setLibraryDetailLoading(true);
     try {
       const outcome = await window.musicbridge.getLibraryRecording(recordingId);
-      if (outcome.unauthorized) {
-        setAuth(await window.musicbridge.getAuthStatus());
-      }
       if (!outcome.ok || !outcome.item) {
         setLibraryDetailError(
           formatErrorText(outcome.error, '详情加载失败')
@@ -845,21 +742,6 @@ export default function App(): JSX.Element {
         recognizer={recognizer}
         onOpenPanel={() => void window.musicbridge.showPanel()}
         onRefreshRecognizer={() => void refreshRecognizer()}
-      />
-
-      <SessionSection
-        authenticated={authenticated}
-        auth={auth}
-        username={username}
-        password={password}
-        busy={busy}
-        loginError={loginError}
-        verifyResult={verifyResult}
-        onUsernameChange={setUsername}
-        onPasswordChange={setPassword}
-        onLogin={() => void handleLogin()}
-        onLogout={() => void handleLogout()}
-        onVerify={() => void handleVerify()}
       />
 
       <ClipSection

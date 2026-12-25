@@ -963,10 +963,18 @@ function parseSettings(value: unknown): SettingsView | null {
     providerEnabled: bool(rawAi?.providerEnabled),
     missingConfigItems: strArray(rawAi?.missingConfigItems)
   };
+  const rawRecognition = asRecord(record.recognition);
+  const recognition: RecognitionSettingsView = {
+    apiKeyConfigured: bool(rawRecognition?.apiKeyConfigured),
+    providerReady: bool(rawRecognition?.providerReady),
+    providerEnabled: bool(rawRecognition?.providerEnabled),
+    missingConfigItems: strArray(rawRecognition?.missingConfigItems)
+  };
   return {
     lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
     translation,
     aiLyrics,
+    recognition,
     providers
   };
 }
@@ -1248,10 +1256,22 @@ export interface AiLyricsSettingsUpdate {
   apiKey?: string;
 }
 
+export interface RecognitionSettingsView {
+  apiKeyConfigured: boolean;
+  providerReady: boolean;
+  providerEnabled: boolean;
+  missingConfigItems: string[];
+}
+
+export interface RecognitionSettingsUpdate {
+  apiKey?: string;
+}
+
 export interface SettingsView {
   lyrics: LyricsPreference;
   translation: TranslationSettingsView;
   aiLyrics: AiLyricsSettingsView;
+  recognition: RecognitionSettingsView;
   providers: ProviderConfigView[];
 }
 
@@ -2320,13 +2340,17 @@ export class RecognitionClient {
   async updateSettings(lyrics: LyricsPreference,
                        providers: ProviderConfigUpdate[],
                        translation?: TranslationSettingsUpdate,
-                       aiLyrics?: AiLyricsSettingsUpdate): Promise<SettingsOutcome> {
+                       aiLyrics?: AiLyricsSettingsUpdate,
+                       recognition?: RecognitionSettingsUpdate): Promise<SettingsOutcome> {
     const payload: Record<string, unknown> = { lyrics, providers };
     if (translation) {
       payload.translation = translation;
     }
     if (aiLyrics) {
       payload.aiLyrics = aiLyrics;
+    }
+    if (recognition) {
+      payload.recognition = recognition;
     }
     const result = await this.requestJson('PUT', '/api/v1/settings', payload);
     return this.settingsOutcome(result);

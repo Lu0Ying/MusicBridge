@@ -92,6 +92,29 @@ class SecurityApiTest {
     }
 
     @Test
+    void localModeAllowsLoopbackRequestsWithoutLogin() throws Exception {
+        MockMvc localMvc = localMockMvc(true);
+        localMvc.perform(get("/api/v1/auth/me"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value("local-user"));
+        localMvc.perform(post("/api/v1/consents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scope\":\"RAW_AUDIO\",\"purpose\":\"recognition\",\"retentionDays\":1}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.active").value(true));
+    }
+
+    @Test
+    void localModeStillRejectsNonLoopbackRequestsWithoutSession() throws Exception {
+        localMockMvc(true).perform(get("/api/v1/auth/me").with(request -> {
+                    request.setRemoteAddr("192.168.1.20");
+                    return request;
+                }))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+    }
+
+    @Test
     void logoutRevokesSession() throws Exception {
         String token = login("local", "test-password");
         mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -168,6 +191,22 @@ class SecurityApiTest {
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN));
+    }
+
+    private MockMvc localMockMvc(boolean localAutoLogin) {
+        SecurityProperties properties = new SecurityProperties();
+        properties.setLocalUserId("local-user");
+        properties.setLocalAutoLogin(localAutoLogin);
+        properties.getCors().setAllowedOrigins(List.of());
+        SessionService service = new SessionService(new InMemorySessionRepository(), properties, clock);
+        ConsentService consentService = new ConsentService(new InMemoryConsentRepository(), clock,
+                (userId, consentId) -> FragmentCleaner.CleanupResult.empty());
+        return MockMvcBuilders.standaloneSetup(new AuthController(service),
+                        new ConsentController(consentService))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .addFilters(new AuthFilter(service, objectMapper))
+                .build();
     }
 
     private String login(String username, String password) throws Exception {

@@ -13,6 +13,7 @@ import com.musicbridge.web.ApiExceptionHandler;
 import com.musicbridge.web.InvalidRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.StringHttpMessageConverter;
@@ -98,6 +99,30 @@ class SettingsApiTest {
                                 + "\"providers\":[{\"providerId\":\"audd\",\"enabled\":true,\"priority\":90}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lyrics.language").value("zh-TW"));
+    }
+
+    @Test
+    void updateAcceptsRecognitionApiKeyAndNeverReturnsIt() throws Exception {
+        SettingsService.SettingsView view = new SettingsService.SettingsView(
+                new SettingsService.LyricsPreference("zh-CN", true),
+                List.of(new SettingsService.ProviderConfigView("audd", "RECOGNITION", true, 100,
+                        true, List.of(), false, null)));
+        when(service.update(eq("local-user"), any())).thenReturn(view);
+
+        mockMvc.perform(put("/api/v1/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lyrics\":{\"language\":\"zh-CN\",\"preferSynced\":true},"
+                                + "\"recognition\":{\"apiKey\":\"audd-secret\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recognition.apiKey").doesNotExist())
+                .andExpect(jsonPath("$.recognition.apiKeyConfigured").value(false));
+
+        ArgumentCaptor<SettingsService.SettingsUpdateRequest> captor =
+                ArgumentCaptor.forClass(SettingsService.SettingsUpdateRequest.class);
+        org.mockito.Mockito.verify(service).update(eq("local-user"), captor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals("audd-secret",
+                captor.getValue().recognition().apiKey());
     }
 
     @Test

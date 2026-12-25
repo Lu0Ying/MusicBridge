@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppInfo,
-  AuthPublicStatus,
   CoverOutcomeView,
   CaptureStatus,
   EnrichView,
@@ -39,7 +38,6 @@ type PlaybackPhase = 'IDLE' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'ERROR';
  */
 export function PanelApp(): JSX.Element {
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
-  const [auth, setAuth] = useState<AuthPublicStatus | null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [recognizer, setRecognizer] = useState<RecognizerAvailability | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
@@ -75,30 +73,27 @@ export function PanelApp(): JSX.Element {
 
   useEffect(() => {
     void (async () => {
-      const [runtimeStatus, authStatus, appInfoValue, captureStatus] = await Promise.all([
+      const [runtimeStatus, appInfoValue, captureStatus] = await Promise.all([
         window.musicbridge.getStatus(),
-        window.musicbridge.getAuthStatus(),
         window.musicbridge.getAppInfo(),
         window.musicbridge.getCaptureStatus()
       ]);
       setRuntime(runtimeStatus);
-      setAuth(authStatus);
       setAppInfo(appInfoValue);
       setCapture(captureStatus);
     })();
 
     const offCapture = window.musicbridge.onCaptureStatus((status) => setCapture(status));
-    const offAuth = window.musicbridge.onAuthStatus((status) => setAuth(status));
     const offRuntime = window.musicbridge.onStatus((status) => setRuntime(status));
     return () => {
       offCapture();
-      offAuth();
       offRuntime();
     };
   }, []);
 
   const backendReady = runtime?.state === 'UP';
-  const authenticated = auth?.authenticated === true;
+  // 本机单用户模式：无需登录，固定已认证
+  const authenticated = true;
 
   useEffect(() => {
     if (authenticated && backendReady) {
@@ -708,9 +703,6 @@ export function PanelApp(): JSX.Element {
 
       <section className="card">
         <h3>识别服务</h3>
-        {!authenticated ? (
-          <p className="warn">未登录：请在工作台登录后再采集与识别。</p>
-        ) : null}
         {!backendReady ? (
           <p className="warn">后端未就绪（{runtime?.state ?? 'UNKNOWN'}）：{runtime?.message ?? '等待探测'}</p>
         ) : null}

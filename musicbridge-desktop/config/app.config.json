@@ -8,7 +8,6 @@
     "cwd": "../musicbridge-backend",
     "command": "mvnw.cmd",
     "args": ["-q", "spring-boot:run"],
-    "envFile": ".local/backend.env.json",
     "startupTimeoutMs": 120000
   }
 }

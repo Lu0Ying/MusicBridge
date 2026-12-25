@@ -15,6 +15,9 @@ import java.util.List;
 @ConfigurationProperties(prefix = "musicbridge.security")
 public class SecurityProperties {
 
+    /** 本机单用户模式：回环地址请求未携带有效会话时自动使用本地用户身份 */
+    private boolean localAutoLogin = false;
+
     /** 本地账号对应的用户 ID，服务端会话与业务数据归属都以此为准 */
     private String localUserId = "local-user";
 
@@ -26,6 +29,14 @@ public class SecurityProperties {
     private Duration sessionTtl = Duration.ofDays(7);
 
     private Cors cors = new Cors();
+
+    public boolean isLocalAutoLogin() {
+        return localAutoLogin;
+    }
+
+    public void setLocalAutoLogin(boolean localAutoLogin) {
+        this.localAutoLogin = localAutoLogin;
+    }
 
     public String getLocalUserId() {
         return localUserId;

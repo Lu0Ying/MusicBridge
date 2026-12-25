@@ -50,5 +50,6 @@ secrets/
 .DS_Store
 Thumbs.db
 
-# ===== 本地发布产物 =====
+# ===== 本地工作区数据与发布产物 =====
+.workbuddy/
 release/

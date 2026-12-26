@@ -28,6 +28,7 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pairing, setPairing] = useState<ExtensionPairingView | null>(null);
+  const [apiBaseUrl, setApiBaseUrl] = useState('http://127.0.0.1:18080');
   const [pairingError, setPairingError] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
   const [showToken, setShowToken] = useState(false);
@@ -85,6 +86,16 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
       void loadPairing();
     }
   }, [ready, loadPairing]);
+
+  useEffect(() => {
+    void window.musicbridge.getConfig()
+      .then((config) => {
+        if (config?.apiBaseUrl) {
+          setApiBaseUrl(config.apiBaseUrl);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   async function regeneratePairing(): Promise<void> {
     if (!window.confirm('重置后旧令牌立即失效，需要在浏览器扩展中重新填写新令牌。确认继续？')) {
@@ -211,7 +222,7 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
         <dl className="facts">
           <div>
             <dt>后端地址</dt>
-            <dd><code>http://127.0.0.1:18080</code></dd>
+            <dd><code>{apiBaseUrl}</code></dd>
           </div>
           <div>
             <dt>绑定用户</dt>

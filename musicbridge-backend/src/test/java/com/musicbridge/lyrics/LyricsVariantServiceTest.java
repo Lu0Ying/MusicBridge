@@ -170,6 +170,19 @@ class LyricsVariantServiceTest {
     }
 
     @Test
+    void sameLanguageReturnsClearNoTranslationNeededWithoutProviderCall() {
+        when(settingsRepository.findUserSetting(USER)).thenReturn(Optional.of(
+                new UserSettingRecord(USER, "zh-CN", true, "argos", "zh-CN")));
+
+        LyricsVariantView result = service.translate(USER, RECORDING_ID, null);
+
+        assertFalse(result.available());
+        assertEquals("SAME_LANGUAGE", result.reason());
+        assertEquals("歌词已是目标语言，无需翻译", result.detail());
+        verify(providerManager, never()).translateFrom(anyString(), any(), any());
+    }
+
+    @Test
     void targetLanguageChangeIsolatesCacheAndRequest() {
         when(lyricsStore.findVariant(RECORDING_ID, "TRANSLATION", "en", "argos"))
                 .thenReturn(Optional.of(new StoredLyrics("tr-en", RECORDING_ID, "orig-1", "en", "argos",

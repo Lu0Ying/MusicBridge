@@ -98,6 +98,14 @@ public class SettingsService {
         boolean userSettingChanged = false;
         boolean aiSettingChanged = false;
 
+        // 先校验并应用 Provider 开关/优先级，再由本次显式提交的密钥或 AI 配置按需自动启用；
+        // 否则桌面端一次保存携带的旧 providers 快照会把刚配置好的 AudD / AI Provider 重新关掉。
+        Map<String, ProviderOverride> providerOverrides = request.providers() == null
+                ? null : validateProviderUpdates(request.providers());
+        if (providerOverrides != null) {
+            applyOverrides(providerOverrides);
+        }
+
         if (request.lyrics() != null) {
             lyricsLanguage = validateLanguage(request.lyrics().language(), "lyrics.language");
             if (request.lyrics().preferSynced() == null) {
@@ -126,6 +134,8 @@ public class SettingsService {
                 aiLyricsEnabled = ai.enabled();
             }
             boolean configTouched = false;
+            boolean apiKeySupplied = false;
+            boolean enableRequested = Boolean.TRUE.equals(ai.enabled()) && !current.aiLyricsEnabled();
             ProviderProperties.ProviderSetting providerSetting = aiProviderSetting();
             boolean configChanged = false;
             if (ai.baseUrl() != null) {
@@ -145,7 +155,11 @@ public class SettingsService {
                 configTouched = true;
             }
             if (ai.apiKey() != null) {
-                applyAiApiKey(ai.apiKey());
+                String aiKey = ai.apiKey().trim();
+                if (!aiKey.isEmpty()) {
+                    applyAiApiKey(ai.apiKey());
+                    apiKeySupplied = true;
+                }
                 configTouched = true;
             }
             if (configTouched) {
@@ -153,9 +167,13 @@ public class SettingsService {
                 String model = providerSetting.getModel() == null ? "" : providerSetting.getModel().trim();
                 repository.upsertAppSetting(AI_LYRICS_CONFIG_APP_SETTING,
                         writeJson(new AiConfig(baseUrl, model)));
-                if (!baseUrl.isBlank() && !model.isBlank()) {
+                // 仅在配置确有变化、新提供密钥或用户刚打开 AI 开关时自动启用 Provider；
+                // 已配置完成后在高级 Provider 列表里主动关闭 Openai-compatible 时不再被重新打开。
+                if (!baseUrl.isBlank() && !model.isBlank()
+                        && (configChanged || apiKeySupplied || enableRequested)) {
                     providerSetting.setEnabled(true);
                     runtimeState.enableProvider(AI_PROVIDER_ID);
+                    markProviderEnabled(providerOverrides, AI_PROVIDER_ID);
                 }
             }
             aiSettingChanged = true;
@@ -170,12 +188,14 @@ public class SettingsService {
             }
         }
         if (request.recognition() != null && request.recognition().apiKey() != null) {
+            String auddKey = request.recognition().apiKey().trim();
             applyAuddApiKey(request.recognition().apiKey());
+            if (!auddKey.isEmpty()) {
+                markProviderEnabled(providerOverrides, AUDD_PROVIDER_ID);
+            }
         }
-        if (request.providers() != null) {
-            Map<String, ProviderOverride> overrides = validateProviderUpdates(request.providers());
-            repository.upsertAppSetting(PROVIDER_OVERRIDES_KEY, writeJson(overrides));
-            applyOverrides(overrides);
+        if (providerOverrides != null) {
+            repository.upsertAppSetting(PROVIDER_OVERRIDES_KEY, writeJson(providerOverrides));
         }
         return get(userId);
     }
@@ -325,7 +345,19 @@ public class SettingsService {
         ProviderProperties.ProviderSetting setting = providerProperties.getEntries()
                 .computeIfAbsent(AUDD_PROVIDER_ID, id -> new ProviderProperties.ProviderSetting());
         setting.setApiKey(key);
+        setting.setEnabled(true);
         runtimeState.enableProvider(AUDD_PROVIDER_ID);
+    }
+
+    /** 显式配置自动启用 Provider 后，同步覆盖本次请求里同 Provider 的旧“未启用”快照，保证重启后仍启用 */
+    private static void markProviderEnabled(Map<String, ProviderOverride> overrides, String providerId) {
+        if (overrides == null) {
+            return;
+        }
+        ProviderOverride existing = overrides.get(providerId);
+        if (existing != null && Boolean.FALSE.equals(existing.enabled())) {
+            overrides.put(providerId, new ProviderOverride(true, existing.priority()));
+        }
     }
 
     private boolean isDeeplKeyConfigured() {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   AiLyricsSettingsView,
   LyricsDraftView,
@@ -6,6 +6,14 @@ import type {
   LyricsView
 } from '../types';
 import { findActiveLyricIndex, lyricsTimelineEndMs } from '../../electron/lyrics-timeline';
+import {
+  getPlayerProgress,
+  isPlayerLinkedToRecording,
+  requestPlayerSeek,
+  requestPlayerToggle,
+  resolveTimelinePositionMs,
+  subscribePlayerProgress
+} from '../../electron/player-store';
 import { ErrorNotice } from './ErrorNotice';
 import { canGenerateAiDraft, draftStatusLabel, draftTypeLabel } from '../../electron/error-policy';
 import {
@@ -261,7 +269,20 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   const originalLines = lyrics?.available ? lyrics.lines : [];
   const synced = originalLines.length > 0;
   const endMs = lyricsTimelineEndMs(originalLines, durationMs);
-  const activeIndex = findActiveLyricIndex(originalLines, positionMs);
+  const playerProgress = useSyncExternalStore(
+    subscribePlayerProgress,
+    getPlayerProgress,
+    getPlayerProgress
+  );
+  const playerLinked = isPlayerLinkedToRecording(recordingId, playerProgress);
+  const playerPlaying = playerLinked && playerProgress.status === 'PLAYING';
+  const effectivePositionMs = resolveTimelinePositionMs(
+    playerLinked,
+    playerProgress.currentTime,
+    positionMs,
+    endMs
+  );
+  const activeIndex = findActiveLyricIndex(originalLines, effectivePositionMs);
   const rows = lyrics?.available
     ? alignLyricRows(
         originalLines.map((line) => ({
@@ -281,8 +302,15 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     setPlaying(false);
   }, [lyrics?.lyricsId, lyrics?.recordingId]);
 
+  // 底部播放器正在播放同一首歌时，歌词跟随真实音频进度；否则保留手动时间轴预览。
   useEffect(() => {
-    if (!playing || !synced || endMs <= 0) {
+    if (playerLinked) {
+      setPlaying(false);
+    }
+  }, [playerLinked]);
+
+  useEffect(() => {
+    if (playerLinked || !playing || !synced || endMs <= 0) {
       return;
     }
     let last = Date.now();
@@ -293,17 +321,41 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
       setPositionMs((prev) => Math.min(endMs, prev + delta));
     }, 200);
     return () => clearInterval(timer);
-  }, [playing, synced, endMs]);
+  }, [playerLinked, playing, synced, endMs]);
 
   useEffect(() => {
-    if (playing && endMs > 0 && positionMs >= endMs) {
+    if (!playerLinked && playing && endMs > 0 && positionMs >= endMs) {
       setPlaying(false);
     }
-  }, [playing, positionMs, endMs]);
+  }, [playerLinked, playing, positionMs, endMs]);
 
   useEffect(() => {
     activeLineRef.current?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
+
+  function handleTimelineToggle(): void {
+    if (playerLinked && requestPlayerToggle()) {
+      return;
+    }
+    if (!playing && positionMs >= endMs) {
+      setPositionMs(0);
+    }
+    setPlaying((value) => !value);
+  }
+
+  function handleTimelineSeek(valueMs: number): void {
+    if (playerLinked && requestPlayerSeek(valueMs / 1000)) {
+      return;
+    }
+    setPositionMs(valueMs);
+  }
+
+  function seekToLyricLine(startMs: number): void {
+    if (playerLinked && requestPlayerSeek(startMs / 1000)) {
+      return;
+    }
+    setPositionMs(startMs);
+  }
 
   async function handleTranslate(): Promise<void> {
     if (translationLoading) {
@@ -523,30 +575,31 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
                 <div className="lyrics-controls">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!playing && positionMs >= endMs) {
-                        setPositionMs(0);
-                      }
-                      setPlaying((value) => !value);
-                    }}
+                    disabled={playerLinked && playerProgress.status === 'LOADING'}
+                    onClick={handleTimelineToggle}
                   >
-                    {playing ? '暂停时间轴' : '播放时间轴'}
+                    {playerLinked
+                      ? playerPlaying ? '暂停播放' : '继续播放'
+                      : playing ? '暂停时间轴' : '播放时间轴'}
                   </button>
                   <input
                     type="range"
                     min={0}
                     max={endMs}
                     step={100}
-                    value={Math.min(positionMs, endMs)}
-                    onChange={(event) => setPositionMs(Number(event.target.value))}
+                    disabled={playerLinked && playerProgress.status === 'LOADING'}
+                    value={Math.min(effectivePositionMs, endMs)}
+                    onChange={(event) => handleTimelineSeek(Number(event.target.value))}
                     aria-label="歌词时间轴进度"
                   />
                   <span className="hint">
-                    {formatMs(positionMs)} / {formatMs(endMs)}
+                    {formatMs(effectivePositionMs)} / {formatMs(endMs)}
                   </span>
                 </div>
                 <p className="hint">
-                  当前无音频播放引擎：使用时间轴进度控制同步高亮（可拖动或点击歌词行跳转）。
+                  {playerLinked
+                    ? '歌词时间轴已与底部播放器同步：播放/暂停、拖动进度或点击歌词行都会作用于当前播放。'
+                    : '播放该歌曲时，歌词会自动跟随底部播放器进度；也可以先用时间轴预览同步效果（可拖动或点击歌词行跳转）。'}
                 </p>
               </>
             ) : null}
@@ -560,7 +613,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
                     className={`lyric-row${synced && index === activeIndex ? ' lyric-line-active' : ''}`}
                     onClick={() => {
                       if (synced && row.startMs !== null) {
-                        setPositionMs(row.startMs);
+                        seekToLyricLine(row.startMs);
                       }
                     }}
                   >
@@ -602,7 +655,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
           {!aiSettings ? <p className="skipped">AI 歌词草稿设置加载中…</p> : null}
           {aiSettings && !aiSettings.enabled ? (
             <p className="skipped">
-              AI 歌词草稿生成默认关闭，当前未启用。请先在「设置 → AI 歌词草稿生成」中主动开启。
+              AI 歌词草稿生成默认关闭，当前未启用。请先在「设置 → 翻译与 AI」中主动开启。
             </p>
           ) : null}
           {aiSettings?.enabled ? (

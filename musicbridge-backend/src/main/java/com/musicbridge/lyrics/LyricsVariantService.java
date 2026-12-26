@@ -105,6 +105,10 @@ public class LyricsVariantService {
                     reason, detail, null);
         }
         String sourceLanguage = resolveSourceLanguage(original, sourceLines);
+        if (sameLanguage(sourceLanguage, targetLanguage)) {
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+                    "SAME_LANGUAGE", "歌词已是目标语言，无需翻译", null);
+        }
         List<String> texts = sourceLines.stream().map(LyricLineDTO::text).toList();
         TranslationResult result;
         try {
@@ -439,6 +443,25 @@ public class LyricsVariantService {
             return DEFAULT_TRANSLATION_PROVIDER;
         }
         return provider.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** 仅比较语言主代码（zh-CN 与 zh 视为同一种语言），避免把同语言翻译送进 Provider 后报“不支持的语言对” */
+    private static boolean sameLanguage(String left, String right) {
+        String a = baseLanguage(left);
+        String b = baseLanguage(right);
+        return !a.isEmpty() && a.equals(b);
+    }
+
+    private static String baseLanguage(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim().toLowerCase(Locale.ROOT);
+        int cut = value.indexOf('-');
+        if (cut < 0) {
+            cut = value.indexOf('_');
+        }
+        return cut > 0 ? value.substring(0, cut) : value;
     }
 
     private static String resolveTargetLanguage(String param, String setting) {

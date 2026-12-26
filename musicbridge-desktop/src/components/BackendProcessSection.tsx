@@ -40,7 +40,7 @@ export function BackendProcessSection(props: BackendProcessSectionProps): JSX.El
       <p className="hint">
         推荐直接在项目根目录执行 <code>npm run dev</code>：自动检查 MySQL、启动并等待后端就绪，再拉起桌面端。
         数据库与可选第三方服务配置见 <code>musicbridge-backend/.env.example</code>（复制为 <code>.env</code> 即可），
-        本机单用户模式无需登录。本应用也可在「后端进程」中自行启动/停止后端，日志位于 <code>%APPDATA%\MusicBridge\logs</code>。
+        本机单用户模式无需登录。本应用也可在「后端进程」中自行启动/停止后端，日志写入用户数据目录的 <code>logs</code>（开发态优先写入项目 <code>evidence</code> 目录）。
       </p>
     </section>
   );

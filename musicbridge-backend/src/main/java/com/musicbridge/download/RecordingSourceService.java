@@ -95,7 +95,7 @@ public class RecordingSourceService {
         }
         return new RecordingSourcesResult.SourceCapabilityStatus("PREVIEW", false,
                 "PREVIEW_ONLY_IN_RECOGNITION",
-                "试听片段只在识别结果候选面板按 M2 合规流程提供，本页不将试听当作完整文件", null);
+                "试听由主界面底部播放器提供（需开启试听合规开关；本地导入歌曲直接播放本地文件），本页不将试听当作完整文件", null);
     }
 
     private RecordingSourcesResult.SourceCapabilityStatus storePageCapability(String userId,

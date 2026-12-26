@@ -208,6 +208,33 @@ class SettingsServiceTest {
     }
 
     @Test
+    void auddKeyEnablesProviderEvenWhenRequestCarriesStaleDisabledSnapshot() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.empty());
+
+        SettingsService.SettingsView view = service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null,
+                        List.of(new SettingsService.ProviderUpdate("audd", false, 100)),
+                        null, null, new SettingsService.RecognitionUpdate("audd-test-key")));
+
+        assertTrue(providerProperties.settingFor("audd").isEnabled());
+        assertTrue(view.recognition().providerEnabled());
+        verify(repository).upsertAppSetting(org.mockito.ArgumentMatchers.eq(SettingsService.PROVIDER_OVERRIDES_KEY),
+                org.mockito.ArgumentMatchers.contains("\"enabled\":true"));
+    }
+
+    @Test
+    void auddStaysDisabledWhenExplicitlyDisabledWithoutNewToken() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.empty());
+        providerProperties.getEntries().computeIfAbsent("audd", key -> new ProviderProperties.ProviderSetting())
+                .setEnabled(true);
+
+        service.update("user-1", new SettingsService.SettingsUpdateRequest(null,
+                List.of(new SettingsService.ProviderUpdate("audd", false, 100))));
+
+        assertFalse(providerProperties.settingFor("audd").isEnabled());
+    }
+
+    @Test
     void storedAuddKeyIsRestoredOnBootstrap() {
         when(repository.findAppSetting(SettingsService.AUDD_API_KEY_APP_SETTING))
                 .thenReturn(Optional.of("\"stored-aud-key\""));

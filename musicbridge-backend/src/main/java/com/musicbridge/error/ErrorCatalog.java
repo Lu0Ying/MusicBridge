@@ -97,7 +97,7 @@ public final class ErrorCatalog {
         register(map, "STORE_LINK_MISSING", "未找到该歌曲对应的商店页面链接。", false, "metadata");
         register(map, "TASK_NOT_SUCCEEDED", "识别任务尚未成功完成，无法补全资料或试听。", false, "recognition");
         register(map, "TERMS_UNVERIFIED", "试听来源的使用条款尚未核实，暂不提供试听。", false, "preview");
-        register(map, "PREVIEW_ONLY_IN_RECOGNITION", "试听仅在识别结果候选面板按合规流程提供。", false, "preview");
+        register(map, "PREVIEW_ONLY_IN_RECOGNITION", "试听由主界面底部播放器提供（需开启试听合规开关）。", false, "preview");
         register(map, "NO_PREVIEW_FOUND", "该歌曲暂无可用试听资源。", false, "preview");
         register(map, "REGION_NOT_SUPPORTED", "当前地区暂不支持该歌曲试听。", false, "preview");
         register(map, "PROVIDER_UNREACHABLE", "试听来源当前不可用或响应超时，请稍后重试。", true, "preview");

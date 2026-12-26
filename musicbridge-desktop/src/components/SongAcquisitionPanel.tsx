@@ -59,9 +59,9 @@ function capabilityText(capability: RecordingSourceCapability): string {
   }
   switch (capability.reason) {
     case 'TERMS_UNVERIFIED':
-      return '试听合规条款尚未确认，当前不提供试听（请在识别结果面板按 M2 流程使用）';
+      return '试听合规条款尚未确认，当前不提供试听';
     case 'PREVIEW_ONLY_IN_RECOGNITION':
-      return capability.detail || '试听仅在识别结果候选面板按 M2 流程提供';
+      return capability.detail || '试听由主界面底部播放器提供（需开启试听合规开关；本地导入歌曲直接播放本地文件）';
     case 'PROVIDER_DISABLED':
       return capability.detail || '来源未启用';
     case 'NO_STORE_PAGE':

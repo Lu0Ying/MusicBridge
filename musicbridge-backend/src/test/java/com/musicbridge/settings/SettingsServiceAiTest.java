@@ -147,6 +147,45 @@ class SettingsServiceAiTest {
     }
 
     @Test
+    void aiConfigStillEnablesProviderWhenStaleProviderSnapshotDisablesIt() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.empty());
+
+        SettingsService.SettingsView view = service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null,
+                        List.of(new SettingsService.ProviderUpdate("openai-compatible", false, 100)),
+                        null,
+                        new SettingsService.AiLyricsUpdate(true, "https://llm.test/v1", "model-x",
+                                "secret-ai-key")));
+
+        ProviderProperties.ProviderSetting setting = providerProperties.settingFor("openai-compatible");
+        assertTrue(setting.isEnabled());
+        assertTrue(view.aiLyrics().providerEnabled());
+        verify(repository).upsertAppSetting(
+                org.mockito.ArgumentMatchers.eq(SettingsService.PROVIDER_OVERRIDES_KEY),
+                org.mockito.ArgumentMatchers.contains("\"enabled\":true"));
+    }
+
+    @Test
+    void explicitlyDisabledAiProviderStaysDisabledWhenConfigUnchangedAndKeyNotResent() {
+        when(repository.findUserSetting("user-1")).thenReturn(Optional.of(
+                new UserSettingRecord("user-1", "zh-CN", true, "argos", "zh-CN", true)));
+        ProviderProperties.ProviderSetting setting = providerProperties.getEntries()
+                .computeIfAbsent("openai-compatible", key -> new ProviderProperties.ProviderSetting());
+        setting.setBaseUrl("https://llm.test/v1");
+        setting.setModel("model-x");
+        setting.setEnabled(true);
+
+        SettingsService.SettingsView view = service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null,
+                        List.of(new SettingsService.ProviderUpdate("openai-compatible", false, 100)),
+                        null,
+                        new SettingsService.AiLyricsUpdate(true, "https://llm.test/v1", "model-x", null)));
+
+        assertFalse(setting.isEnabled());
+        assertFalse(view.aiLyrics().providerEnabled());
+    }
+
+    @Test
     void rejectsInvalidAiSettings() {
         assertThrows(InvalidRequestException.class, () -> service.update("user-1",
                 new SettingsService.SettingsUpdateRequest(null, null, null,

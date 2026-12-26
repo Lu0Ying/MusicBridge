@@ -1,5 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { PlaybackResolveOutcome } from '../types';
+import {
+  publishPlayerProgress,
+  registerPlayerControls
+} from '../../electron/player-store';
 
 export type PlayerStatus = 'IDLE' | 'LOADING' | 'PLAYING' | 'PAUSED' | 'ENDED' | 'ERROR';
 
@@ -280,6 +284,16 @@ export const PlayerBar = forwardRef<PlayerBarHandle, PlayerBarProps>(function Pl
   }, [current, status, message, onStateChange]);
 
   useEffect(() => {
+    publishPlayerProgress({
+      recordingId: current?.recordingId ?? null,
+      status,
+      currentTime: current ? currentTime : 0,
+      duration: current ? duration : 0,
+      message: message || ''
+    });
+  }, [current, status, currentTime, duration, message]);
+
+  useEffect(() => {
     return () => {
       generationRef.current += 1;
       const audio = audioRef.current;
@@ -288,8 +302,48 @@ export const PlayerBar = forwardRef<PlayerBarHandle, PlayerBarProps>(function Pl
         audio.removeAttribute('src');
         audio.load();
       }
+      publishPlayerProgress({
+        recordingId: null,
+        status: 'IDLE',
+        currentTime: 0,
+        duration: 0,
+        message: ''
+      });
     };
   }, []);
+
+  const seekTo = useCallback((seconds: number): void => {
+    const audio = audioRef.current;
+    const active = currentRef.current;
+    if (!audio || !active || !Number.isFinite(seconds)) {
+      return;
+    }
+    const audioDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds;
+    const target = Math.max(0, Math.min(seconds, audioDuration));
+    try {
+      audio.currentTime = target;
+      setCurrentTime(target);
+    } catch {
+      setMessage('当前音频尚不支持跳转进度。');
+    }
+  }, []);
+
+  const toggleFromExternal = useCallback((): void => {
+    const active = currentRef.current;
+    if (!active) {
+      return;
+    }
+    playTrack({
+      recordingId: active.recordingId,
+      title: active.title,
+      artists: active.artists
+    });
+  }, [playTrack]);
+
+  useEffect(() => {
+    registerPlayerControls({ toggle: toggleFromExternal, seek: seekTo });
+    return () => registerPlayerControls({ toggle: null, seek: null });
+  }, [toggleFromExternal, seekTo]);
 
   const onLoadedMetadata = (): void => {
     const audio = audioRef.current;
@@ -333,17 +387,7 @@ export const PlayerBar = forwardRef<PlayerBarHandle, PlayerBarProps>(function Pl
   };
 
   const onSeek = (value: number): void => {
-    const audio = audioRef.current;
-    if (!audio || !Number.isFinite(value)) {
-      return;
-    }
-    const target = Math.max(0, Math.min(value, duration > 0 ? duration : value));
-    try {
-      audio.currentTime = target;
-      setCurrentTime(target);
-    } catch {
-      setMessage('当前音频尚不支持跳转进度。');
-    }
+    seekTo(value);
   };
 
   const onVolumeChange = (value: number): void => {

@@ -108,6 +108,8 @@ export function lyricUnavailableMessage(
       return detail || '无法连接翻译服务，请检查网络后重试。';
     case 'UNSUPPORTED_LANGUAGE_PAIR':
       return detail || '当前语言对不受支持。';
+    case 'SAME_LANGUAGE':
+      return detail || '歌词已是目标语言，无需翻译。';
     case 'API_KEY_MISSING':
       return detail || 'DeepL 未配置 API Key。';
     case 'AUTH_FAILED':

@@ -24,5 +24,11 @@ public interface LibraryRepository {
     /** 更新收藏标记；返回目标歌曲是否属于当前用户曲库 */
     boolean updateFavorite(String userId, String recordingId, boolean favorite);
 
+    /**
+     * 将歌曲移出当前用户曲库，同时清理该用户歌单中的对应条目与网页上下文关联；
+     * 不删除曲库目录数据（work/recording/release 等）。返回目标歌曲原先是否属于当前用户曲库。
+     */
+    boolean remove(String userId, String recordingId);
+
     Map<String, Map<String, String>> findExternalIds(Collection<String> recordingIds);
 }

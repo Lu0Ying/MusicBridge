@@ -105,6 +105,24 @@ public class JdbcLibraryRepository implements LibraryRepository {
     }
 
     @Override
+    public boolean remove(String userId, String recordingId) {
+        int deleted = jdbcTemplate.update(
+                "DELETE FROM user_library WHERE user_id = ? AND recording_id = ?", userId, recordingId);
+        if (deleted == 0) {
+            return false;
+        }
+        // 歌单条目以曲库歌曲为前提，移出曲库时一并清理当前用户歌单中的对应条目
+        jdbcTemplate.update("DELETE FROM playlist_item WHERE recording_id = ? "
+                        + "AND playlist_id IN (SELECT id FROM playlist WHERE user_id = ?)",
+                recordingId, userId);
+        // 解除当前用户网页上下文与已移除歌曲的关联，避免留下失效链接
+        jdbcTemplate.update("UPDATE web_context SET recording_id = NULL, "
+                        + "updated_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND recording_id = ?",
+                userId, recordingId);
+        return true;
+    }
+
+    @Override
     public Map<String, Map<String, String>> findExternalIds(Collection<String> recordingIds) {
         if (recordingIds == null || recordingIds.isEmpty()) {
             return Map.of();

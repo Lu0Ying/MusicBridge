@@ -23,8 +23,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 音乐库端点：读取认证用户的 user_library，并支持把桌面端本地导入的歌曲落为正式曲库条目。
- * 不提供搜索、编辑或删除；本地文件路径不进入本控制器。
+ * 音乐库端点：读取认证用户的 user_library，支持把桌面端本地导入的歌曲落为正式曲库条目，
+ * 并支持将歌曲移出当前用户曲库。不提供搜索或编辑；本地文件路径不进入本控制器。
  */
 @RestController
 @RequestMapping(path = "/api/v1/library", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -90,6 +90,17 @@ public class LibraryController {
                 request.durationMs());
         LibraryEntry entry = localImportService.importLocal(authContext.userId(), command);
         return ResponseEntity.status(HttpStatus.CREATED).body(LibraryRecordingItem.from(entry));
+    }
+
+    @DeleteMapping("/recordings/{recordingId}")
+    @Operation(summary = "将歌曲移出当前用户曲库",
+            description = "仅删除当前用户的曲库归属，并同步清理该用户歌单中的对应条目与网页上下文关联；"
+                    + "不删除曲库目录数据与用户本机音频文件")
+    public ResponseEntity<Void> remove(
+            @RequestAttribute(AuthContext.REQUEST_ATTRIBUTE) AuthContext authContext,
+            @PathVariable String recordingId) {
+        service.remove(authContext.userId(), recordingId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/recordings/{recordingId}")

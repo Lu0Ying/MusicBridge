@@ -109,6 +109,7 @@ export default function App(): JSX.Element {
   const [libraryError, setLibraryError] = useState('');
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [localImportBusy, setLocalImportBusy] = useState(false);
+  const [libraryRemovingId, setLibraryRemovingId] = useState<string | null>(null);
   const [libraryDetailId, setLibraryDetailId] = useState<string | null>(null);
   const [libraryDetail, setLibraryDetail] = useState<LibraryItem | null>(null);
   const [libraryDetailLoading, setLibraryDetailLoading] = useState(false);
@@ -702,6 +703,50 @@ export default function App(): JSX.Element {
       }
     } catch (error) {
       setLibraryError(`收藏操作异常：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function handleRemoveFromLibrary(recordingId: string, title: string): Promise<void> {
+    if (libraryRemovingId) {
+      return;
+    }
+    const confirmed = window.confirm(
+      `确认将《${title}》从曲库删除？\n\n会从曲库、收藏及你的歌单中移除；不会删除本机音频文件。`
+    );
+    if (!confirmed) {
+      return;
+    }
+    setLibraryRemovingId(recordingId);
+    setLibraryError('');
+    setNotice('');
+    try {
+      if (playerState.recordingId === recordingId) {
+        playerRef.current?.stop();
+      }
+      const outcome = await window.musicbridge.removeFromLibrary(recordingId);
+      if (!outcome.ok) {
+        setLibraryError(formatErrorText(outcome.error, '从曲库删除失败'));
+        return;
+      }
+      if (lyricsTarget?.recordingId === recordingId) {
+        setLyricsTarget(null);
+      }
+      if (libraryDetailId === recordingId) {
+        closeLibraryDetail();
+        if (page === 'song') {
+          setLibraryTab('songs');
+          setPage('library');
+        }
+      }
+      const currentPage = libraryPage?.page ?? 0;
+      const remainingOnPage = (libraryPage?.items.length ?? 1) - 1;
+      const targetPage = remainingOnPage <= 0 && currentPage > 0 ? currentPage - 1 : currentPage;
+      await loadLibrary(targetPage);
+      setNotice(`已将《${title}》从曲库删除；本机音频文件未被删除。`);
+    } catch (error) {
+      setLibraryError(`从曲库删除异常：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLibraryRemovingId(null);
     }
   }
 
@@ -1375,6 +1420,8 @@ export default function App(): JSX.Element {
                     playingRecordingId={playerState.recordingId}
                     playerStatus={playerState.status}
                     onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
+                    removingRecordingId={libraryRemovingId}
+                    onRemoveFromLibrary={(recordingId, title) => void handleRemoveFromLibrary(recordingId, title)}
                     onOpenLyrics={openLyricsFromAnywhere}
                     onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
                     onLoadPage={(targetPage) => void loadLibrary(targetPage)}
@@ -1496,6 +1543,19 @@ export default function App(): JSX.Element {
                                 }
                               >
                                 {libraryDetail.favorite ? '★ 已收藏' : '☆ 收藏'}
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost-button danger"
+                                disabled={libraryRemovingId === libraryDetail.recording.recordingId}
+                                onClick={() =>
+                                  void handleRemoveFromLibrary(
+                                    libraryDetail.recording.recordingId,
+                                    libraryDetail.recording.title
+                                  )
+                                }
+                              >
+                                {libraryRemovingId === libraryDetail.recording.recordingId ? '删除中…' : '删除'}
                               </button>
                             </div>
                             <p className="hero-note">

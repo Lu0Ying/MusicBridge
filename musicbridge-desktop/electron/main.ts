@@ -366,6 +366,26 @@ function registerIpc(
     }
     return recognitionRef.setFavorite(recordingId, favorite);
   });
+  ipcMain.handle('library:remove', async (_event, recordingId: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    const outcome = await recognitionRef.removeFromLibrary(recordingId);
+    if (!outcome.ok) {
+      return outcome;
+    }
+    playbackRef.stop(recordingId);
+    const files = localStoreRef.listFiles(recordingId);
+    for (const file of files) {
+      try {
+        localStoreRef.removeFile(file.id);
+      } catch (error) {
+        log(`清理本地索引失败 fileId=${file.id}：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    log(`已从曲库移除歌曲 recordingId=${recordingId}，清理本地索引 ${files.length} 条（不删除本机音频文件）`);
+    return outcome;
+  });
   ipcMain.handle('library:list-favorites', (_event, page: unknown, size: unknown) => {
     if (typeof page !== 'number' || typeof size !== 'number') {
       throw new Error('page 与 size 必须是数字');

@@ -45,6 +45,20 @@ public class LibraryService {
         return favorite;
     }
 
+    /**
+     * 将歌曲移出当前用户曲库：只删除 user_library 归属关系及当前用户歌单/网页上下文关联，
+     * 不删除曲库目录记录，也不触碰用户本机音频文件；歌曲不存在或不属于当前用户时返回 404。
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public void remove(String userId, String recordingId) {
+        if (recordingId == null || !UUID_PATTERN.matcher(recordingId).matches()) {
+            throw new InvalidRequestException("recordingId 格式非法");
+        }
+        if (!repository.remove(userId, recordingId)) {
+            throw new ResourceNotFoundException("曲目不存在");
+        }
+    }
+
     private LibraryPage page(String userId, Integer page, Integer size, boolean onlyFavorites) {
         int resolvedPage = page == null ? 0 : page;
         int resolvedSize = size == null ? DEFAULT_SIZE : size;

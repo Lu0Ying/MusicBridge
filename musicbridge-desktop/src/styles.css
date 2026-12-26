@@ -738,6 +738,17 @@ p {
   color: var(--paper-2);
 }
 
+.ghost-button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.ghost-button.danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--paper-2);
+}
+
 .icon-button {
   display: inline-grid;
   place-items: center;

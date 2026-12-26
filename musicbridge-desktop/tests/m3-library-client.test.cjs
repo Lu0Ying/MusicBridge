@@ -19,11 +19,14 @@ function makeClient() {
     calls.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : null });
     const path = new URL(url).pathname;
     const method = options.method;
-    if (path.endsWith('/favorite')) {
+    if (path.startsWith('/api/v1/library/recordings/') && path.endsWith('/favorite')) {
       return new Response(JSON.stringify({
         recordingId: '11111111-1111-4111-8111-111111111111',
         favorite: method === 'PUT'
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (path === '/api/v1/library/recordings/11111111-1111-4111-8111-111111111111' && method === 'DELETE') {
+      return new Response(null, { status: 204 });
     }
     if (path === '/api/v1/library/recordings/import' && method === 'POST') {
       return new Response(JSON.stringify({
@@ -121,6 +124,25 @@ test('M3 收藏：PUT/DELETE 路径、解析与 401 处理', async () => {
   assert.equal(calls[0].method, 'PUT');
   assert.equal(calls[0].url, 'http://127.0.0.1:18080/api/v1/library/recordings/11111111-1111-4111-8111-111111111111/favorite');
   assert.equal(calls[1].method, 'DELETE');
+});
+
+test('曲库删除：DELETE 路径、UUID 校验与 404 处理', async () => {
+  const { client, calls } = makeClient();
+  const invalid = await client.removeFromLibrary('not-a-uuid');
+  assert.equal(invalid.ok, false);
+  assert.equal(calls.length, 0);
+
+  const removed = await client.removeFromLibrary('11111111-1111-4111-8111-111111111111');
+  assert.equal(removed.ok, true);
+  assert.equal(removed.error, null);
+  assert.equal(calls[0].method, 'DELETE');
+  assert.equal(calls[0].url,
+    'http://127.0.0.1:18080/api/v1/library/recordings/11111111-1111-4111-8111-111111111111');
+
+  const missing = await client.removeFromLibrary('99999999-9999-4999-8999-999999999999');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.statusCode, 404);
+  assert.ok(missing.error);
 });
 
 test('M3 收藏列表与识别历史解析', async () => {

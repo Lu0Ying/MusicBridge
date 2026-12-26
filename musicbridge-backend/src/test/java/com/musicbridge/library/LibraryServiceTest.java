@@ -177,6 +177,31 @@ class LibraryServiceTest {
     }
 
     @Test
+    void removeDeletesOwnedLibraryEntryOnly() {
+        when(repository.remove("user-a", RECORDING_ID)).thenReturn(true);
+
+        service.remove("user-a", RECORDING_ID);
+
+        verify(repository).remove("user-a", RECORDING_ID);
+        verify(repository, never()).remove("user-b", RECORDING_ID);
+    }
+
+    @Test
+    void removeMissingOrOtherUsersRecordingIs404() {
+        when(repository.remove("user-b", RECORDING_ID)).thenReturn(false);
+
+        assertThrows(ResourceNotFoundException.class, () -> service.remove("user-b", RECORDING_ID));
+    }
+
+    @Test
+    void removeRejectsMalformedRecordingIdBeforeQuery() {
+        assertThrows(InvalidRequestException.class, () -> service.remove("user-a", "rec-1"));
+        assertThrows(InvalidRequestException.class, () -> service.remove("user-a", null));
+        verify(repository, never()).remove(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
     void favoritesPageQueriesOnlyFavorites() {
         LibraryRecordingRow favorite = row(RECORDING_ID);
         when(repository.countFavorites("user-a")).thenReturn(1L);

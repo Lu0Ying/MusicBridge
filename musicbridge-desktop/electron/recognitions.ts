@@ -1828,6 +1828,20 @@ export class RecognitionClient {
     };
   }
 
+  async removeFromLibrary(recordingId: string): Promise<SimpleOutcome> {
+    if (!UUID_PATTERN.test(recordingId)) {
+      return this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'recordingId 不是合法 UUID' }, null, 0);
+    }
+    const result = await this.requestJson('DELETE', `${LIBRARY_PATH}/${recordingId}`);
+    if (!result.ok) {
+      return this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        result.statusCode, result.durationMs, result.unauthorized);
+    }
+    this.log(`歌曲已移出曲库 recordingId=${recordingId}`);
+    return { ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      error: null, unauthorized: false };
+  }
+
   async listFavorites(page: number, size: number): Promise<LibraryOutcome> {
     const startedAt = Date.now();
     if (!Number.isInteger(page) || page < 0) {

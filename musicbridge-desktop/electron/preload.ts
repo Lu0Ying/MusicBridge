@@ -24,6 +24,8 @@ const api = {
   getLibraryRecording: (recordingId: string) => ipcRenderer.invoke('library:get', recordingId),
   setFavorite: (recordingId: string, favorite: boolean) =>
     ipcRenderer.invoke('library:favorite', recordingId, favorite),
+  removeFromLibrary: (recordingId: string) =>
+    ipcRenderer.invoke('library:remove', recordingId),
   listFavorites: (page: number, size: number) =>
     ipcRenderer.invoke('library:list-favorites', page, size),
   // 识别历史、歌单与设置：同样只在主进程附加令牌与发起请求

@@ -300,6 +300,44 @@ class LibraryApiTest {
     }
 
     @Test
+    void removeRequiresAuthentication() throws Exception {
+        mockMvc.perform(delete("/api/v1/library/recordings/" + RECORDING_ID))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void removeDeletesOwnedEntryAndUsesAuthenticatedUser() throws Exception {
+        mockMvc.perform(delete("/api/v1/library/recordings/" + RECORDING_ID)
+                        .param("userId", "attacker")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        verify(service).remove("local-user", RECORDING_ID);
+    }
+
+    @Test
+    void removeMissingOrOtherUsersRecordingReturns404() throws Exception {
+        org.mockito.Mockito.doThrow(new ResourceNotFoundException("曲目不存在"))
+                .when(service).remove("local-user", RECORDING_ID);
+
+        mockMvc.perform(delete("/api/v1/library/recordings/" + RECORDING_ID)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void removeMalformedIdReturns400() throws Exception {
+        org.mockito.Mockito.doThrow(new InvalidRequestException("recordingId 格式非法"))
+                .when(service).remove("local-user", "not-a-uuid");
+
+        mockMvc.perform(delete("/api/v1/library/recordings/not-a-uuid")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
     void importRequiresAuthentication() throws Exception {
         mockMvc.perform(post("/api/v1/library/recordings/import")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)

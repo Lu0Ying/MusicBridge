@@ -1003,6 +1003,7 @@ export interface MusicBridgeApi {
   listLibrary: (page: number, size: number) => Promise<LibraryOutcome>;
   getLibraryRecording: (recordingId: string) => Promise<LibraryDetailOutcome>;
   setFavorite: (recordingId: string, favorite: boolean) => Promise<FavoriteOutcome>;
+  removeFromLibrary: (recordingId: string) => Promise<SimpleOutcome>;
   listFavorites: (page: number, size: number) => Promise<LibraryOutcome>;
   listRecognitionHistory: (
     page: number,

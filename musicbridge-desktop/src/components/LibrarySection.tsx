@@ -20,6 +20,9 @@ export interface LibrarySectionProps {
   playerStatus: PlayerStatus;
   /** 收藏列表加载时使用（与全部曲库不同接口） */
   onToggleFavorite: (recordingId: string, favorite: boolean) => void;
+  /** 删除/移出曲库进行中的 recordingId：禁用该行删除按钮避免重复请求 */
+  removingRecordingId: string | null;
+  onRemoveFromLibrary: (recordingId: string, title: string) => void;
   onOpenLyrics: (recordingId: string, title: string, durationMs: number | null) => void;
   onModeChange: (favoriteOnly: boolean) => void;
   onLoadPage: (page: number) => void;
@@ -42,6 +45,8 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     playingRecordingId,
     playerStatus,
     onToggleFavorite,
+    removingRecordingId,
+    onRemoveFromLibrary,
     onOpenLyrics,
     onModeChange,
     onLoadPage,
@@ -213,6 +218,22 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                           }}
                         >
                           歌词
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost-button small danger track-remove"
+                          title="从曲库删除（不会删除本机音频文件）"
+                          aria-label={`从曲库删除 ${item.recording.title}`}
+                          disabled={removingRecordingId === item.recording.recordingId}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onRemoveFromLibrary(
+                              item.recording.recordingId,
+                              item.recording.title
+                            );
+                          }}
+                        >
+                          {removingRecordingId === item.recording.recordingId ? '删除中…' : '删除'}
                         </button>
                       </div>
                     </article>

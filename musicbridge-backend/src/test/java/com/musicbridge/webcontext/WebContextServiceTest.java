@@ -240,6 +240,11 @@ class WebContextServiceTest {
         }
 
         @Override
+        public boolean remove(String userId, String recordingId) {
+            return USER.equals(userId) && rows.remove(recordingId) != null;
+        }
+
+        @Override
         public Map<String, Map<String, String>> findExternalIds(Collection<String> recordingIds) {
             return Map.of();
         }

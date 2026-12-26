@@ -21,6 +21,11 @@ import { RecognizerProbe } from './providers';
 import { PanelController } from './panel';
 import { PreviewController } from './preview';
 import { PREVIEW_SCHEME } from './preview-descriptor';
+import {
+  LOCAL_PLAYBACK_HOST,
+  ONLINE_PLAYBACK_HOST,
+  PlaybackController
+} from './playback';
 import { TrayController, type TrayState } from './tray';
 import { LocalMusicStore } from './local-music-store';
 import { LocalMusicService } from './local-music';
@@ -109,6 +114,7 @@ let recognitionClient: RecognitionClient | null = null;
 let captureController: CaptureController | null = null;
 let panelController: PanelController | null = null;
 let previewController: PreviewController | null = null;
+let playbackController: PlaybackController | null = null;
 let trayController: TrayController | null = null;
 let localMusicStore: LocalMusicStore | null = null;
 let localMusicService: LocalMusicService | null = null;
@@ -277,6 +283,7 @@ function registerIpc(
   panelRef: PanelController,
   recognizerRef: RecognizerProbe,
   previewRef: PreviewController,
+  playbackRef: PlaybackController,
   localMusicRef: LocalMusicService,
   localStoreRef: LocalMusicStore,
   downloadRef: DownloadManager
@@ -668,6 +675,10 @@ function registerIpc(
   // 开始录音前先停掉试听：否则 loopback 会把 MusicBridge 自己的声音录进片段
   ipcMain.handle('capture:start', () => {
     releasePreview('开始录音');
+    // 录音前让主界面播放器也停止，避免 loopback 把 MusicBridge 自己的声音录进片段
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('playback:stop-requested', { reason: '开始录音' });
+    }
     return captureRef.start();
   });
   ipcMain.handle('capture:stop', () => captureRef.stop('已手动停止采集'));
@@ -715,6 +726,20 @@ function registerIpc(
       throw new Error('candidateId 必须是字符串');
     }
     return previewRef.openStorePage(candidateId);
+  });
+
+  // 主界面播放器：本地导入歌曲直读本地文件，在线歌曲复用曲库试听端点；不打开悬浮监听面板
+  ipcMain.handle('playback:resolve', (_event, recordingId: unknown) => {
+    if (typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串');
+    }
+    return playbackRef.resolve(recordingId);
+  });
+  ipcMain.handle('playback:stop', (_event, recordingId: unknown) => {
+    if (recordingId !== undefined && recordingId !== null && typeof recordingId !== 'string') {
+      throw new Error('recordingId 必须是字符串或空');
+    }
+    return playbackRef.stop(typeof recordingId === 'string' ? recordingId : null);
   });
 
   // M6 来源、下载任务与本地音乐：文件系统操作只在主进程执行，渲染进程只传受控 ID/参数
@@ -872,6 +897,7 @@ app.whenReady().then(() => {
   recognitionClient = new RecognitionClient(store, authManager, log);
   previewController = new PreviewController(store, authManager, log);
   localMusicStore = new LocalMusicStore(app.getPath('userData'));
+  playbackController = new PlaybackController(store, authManager, localMusicStore, log);
   localMusicService = new LocalMusicService(localMusicStore,
     join(app.getPath('music'), 'MusicBridge'), log);
   localMusicService.cleanupStaleParts();
@@ -889,8 +915,23 @@ app.whenReady().then(() => {
     }
   });
 
-  // 试听音频的自定义协议：渲染进程只看到 app://musicbridge-preview/{candidateId}
+  // 音频自定义协议：按 host 区分悬浮面板试听（musicbridge-preview）、
+  // 主界面本地播放（musicbridge-local）与主界面在线试听（musicbridge-playback）
   protocol.handle(PREVIEW_SCHEME, (request) => {
+    let host = '';
+    try {
+      host = new URL(request.url).hostname;
+    } catch {
+      return new Response('bad request', { status: 400 });
+    }
+    if (host === LOCAL_PLAYBACK_HOST || host === ONLINE_PLAYBACK_HOST) {
+      if (!playbackController) {
+        return new Response('playback controller unavailable', { status: 503 });
+      }
+      return host === LOCAL_PLAYBACK_HOST
+        ? playbackController.handleLocalProtocolRequest(request)
+        : playbackController.handleOnlineProtocolRequest(request);
+    }
     if (!previewController) {
       return new Response('preview controller unavailable', { status: 503 });
     }
@@ -935,6 +976,7 @@ app.whenReady().then(() => {
     panelController,
     recognizerProbe,
     previewController,
+    playbackController,
     localMusicService,
     localMusicStore,
     downloadManager
@@ -1039,6 +1081,12 @@ app.on('before-quit', () => {
     log('退出清理：已释放试听资源');
   } catch (error) {
     log(`退出清理：释放试听失败：${describeError(error)}`);
+  }
+  try {
+    playbackController?.dispose();
+    log('退出清理：主界面播放器资源已释放');
+  } catch (error) {
+    log(`退出清理：释放播放器资源失败：${describeError(error)}`);
   }
   try {
     const cancelled = downloadManager?.shutdown('应用退出') ?? 0;

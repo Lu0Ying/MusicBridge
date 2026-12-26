@@ -53,6 +53,7 @@ import { LocalMusicSection } from './components/LocalMusicSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
 import { WebContextSection } from './components/WebContextSection';
 import { SongAcquisitionPanel } from './components/SongAcquisitionPanel';
+import { PlayerBar, type PlayerBarHandle, type PlayerStateSnapshot } from './components/PlayerBar';
 
 const LAST_RECOGNITION_KEY = 'musicbridge.lastRecognitionId';
 
@@ -119,6 +120,12 @@ export default function App(): JSX.Element {
   } | null>(null);
   const [page, setPage] = useState<PageKey>('home');
   const [libraryTab, setLibraryTab] = useState<LibraryTab>('songs');
+  const playerRef = useRef<PlayerBarHandle | null>(null);
+  const [playerState, setPlayerState] = useState<PlayerStateSnapshot>({
+    recordingId: null,
+    status: 'IDLE',
+    message: ''
+  });
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [selectedWebContextId, setSelectedWebContextId] = useState<string | null>(null);
   const [webContextRefreshKey, setWebContextRefreshKey] = useState(0);
@@ -835,6 +842,10 @@ export default function App(): JSX.Element {
     void window.musicbridge.quitApp();
   }
 
+  function handlePlayTrack(track: { recordingId: string; title: string; artists: string[] }): void {
+    playerRef.current?.playTrack(track);
+  }
+
   const state = status?.state ?? 'DOWN';
   const mockTask = recognitionTask !== null && isMockProvider(recognitionTask.providerId);
   const alreadyConfirmed =
@@ -1360,6 +1371,9 @@ export default function App(): JSX.Element {
                     favoriteOnly={libraryFavoriteOnly}
                     importing={localImportBusy}
                     onImportLocal={() => void handleImportLocalMusic()}
+                    onPlayTrack={handlePlayTrack}
+                    playingRecordingId={playerState.recordingId}
+                    playerStatus={playerState.status}
                     onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
                     onOpenLyrics={openLyricsFromAnywhere}
                     onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
@@ -1436,8 +1450,27 @@ export default function App(): JSX.Element {
                               ) : null}
                             </p>
                             <div className="hero-actions">
-                              <button type="button" className="primary-pill" onClick={showPanel}>
-                                <span aria-hidden="true">▶</span> 试听
+                              <button
+                                type="button"
+                                className="primary-pill"
+                                onClick={() =>
+                                  handlePlayTrack({
+                                    recordingId: libraryDetail.recording.recordingId,
+                                    title: libraryDetail.recording.title,
+                                    artists: libraryDetail.recording.artists
+                                  })
+                                }
+                              >
+                                {playerState.recordingId === libraryDetail.recording.recordingId
+                                  && playerState.status === 'PLAYING'
+                                  ? '❚❚ 暂停'
+                                  : playerState.recordingId === libraryDetail.recording.recordingId
+                                    && playerState.status === 'LOADING'
+                                    ? '… 加载中'
+                                    : playerState.recordingId === libraryDetail.recording.recordingId
+                                      && playerState.status === 'PAUSED'
+                                      ? '▶ 继续'
+                                      : '▶ 试听'}
                               </button>
                               <button
                                 type="button"
@@ -1466,7 +1499,9 @@ export default function App(): JSX.Element {
                               </button>
                             </div>
                             <p className="hero-note">
-                              试听由悬浮识别面板提供 30 秒合规片段；点击「试听」会打开悬浮面板。
+                              {libraryDetail.source === 'LOCAL_IMPORT'
+                                ? '本地导入歌曲会直接播放已保存的本地音频文件；文件被移动或删除时会明确提示，可在下方重新关联本地文件。'
+                                : '在线试听使用合法来源提供的 30 秒片段（需启用试听合规开关）；没有可用预览时会直接提示，不会打开监听面板。'}
                             </p>
                           </div>
                         </section>
@@ -1676,6 +1711,7 @@ export default function App(): JSX.Element {
               </div>
             ) : null}
           </div>
+          <PlayerBar ref={playerRef} onStateChange={setPlayerState} />
         </main>
       </div>
     </>

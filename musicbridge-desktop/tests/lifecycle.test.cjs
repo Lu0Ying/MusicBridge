@@ -22,6 +22,8 @@ test('退出清理：停止采集/试听/下载、清理后端并记录失败，
   const main = read('electron', 'main.ts');
   assert.match(main, /app\.on\('before-quit',[\s\S]*captureController\?\.stop\('应用退出，采集已停止'\)/);
   assert.match(main, /退出清理：已释放试听资源/);
+  assert.match(main, /playbackController\?\.dispose\(\)/);
+  assert.match(main, /退出清理：主界面播放器资源已释放/);
   assert.match(main, /downloadManager\?\.shutdown\('应用退出'\)/);
   assert.match(main, /const backendCleaned = supervisor\?\.shutdown\(\)/);
   assert.match(main, /后端进程清理失败，已保留 PID 文件与错误日志/);

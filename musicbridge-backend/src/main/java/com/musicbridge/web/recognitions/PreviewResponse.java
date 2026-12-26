@@ -26,7 +26,7 @@ public record PreviewResponse(boolean available,
                               Integer retryAfterSeconds,
                               UserError error) {
 
-    static PreviewResponse from(PreviewAvailability availability) {
+    public static PreviewResponse from(PreviewAvailability availability) {
         return new PreviewResponse(availability.available(), availability.source(), availability.region(),
                 availability.durationSeconds(), availability.mimeType(), availability.streamUrl(),
                 availability.expiresAt(), availability.license(), availability.downloadAllowed(),

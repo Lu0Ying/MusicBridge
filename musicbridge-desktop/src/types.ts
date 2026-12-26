@@ -713,6 +713,25 @@ export interface CoverOutcomeView {
   error: PreviewErrorView | null;
 }
 
+export interface PlaybackResolveOutcome {
+  ok: boolean;
+  kind: 'LOCAL' | 'ONLINE' | null;
+  url: string | null;
+  title: string | null;
+  artists: string[];
+  durationMs: number | null;
+  fileName: string | null;
+  format: string | null;
+  source: string | null;
+  region: string | null;
+  durationSeconds: number | null;
+  license: string | null;
+  downloadAllowed: boolean;
+  errorCode: string | null;
+  message: string | null;
+  retryable: boolean;
+}
+
 export interface PreviewStreamUrlOutcome {
   ok: boolean;
   url: string | null;
@@ -1078,6 +1097,9 @@ export interface MusicBridgeApi {
   ) => Promise<CoverOutcomeView>;
   openStorePage: (candidateId: string) => Promise<{ ok: boolean; error: string | null }>;
   onPreviewReleased: (callback: (event: PreviewReleasedEvent) => void) => () => void;
+  resolvePlayback: (recordingId: string) => Promise<PlaybackResolveOutcome>;
+  stopPlayback: (recordingId?: string) => Promise<{ ok: boolean }>;
+  onPlaybackStopRequested: (callback: (payload: { reason: string }) => void) => () => void;
   getAppInfo: () => Promise<AppInfo>;
   showPanel: () => Promise<void>;
   hidePanel: () => Promise<void>;

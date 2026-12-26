@@ -2952,3 +2952,222 @@ section > button {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   主界面底部播放器：本地导入音频与曲库在线试听共用
+   与悬浮监听面板职责分离；延续暖纸底 + 硬描边 + 钴蓝/朱红强调
+   ========================================================================== */
+.content-scroll {
+  padding-bottom: 28px;
+}
+
+.player-bar {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(180px, 0.92fr) minmax(0, 1.75fr);
+  align-items: center;
+  gap: 18px;
+  padding: 10px 24px 9px 28px;
+  border-top: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  box-shadow: 0 -3px 0 rgba(28, 36, 48, 0.08);
+}
+
+.player-bar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  background: var(--cobalt);
+  border-right: 1.5px solid var(--ink);
+}
+
+.player-track {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.player-cover {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ink);
+  border-radius: 7px;
+  background: var(--paper-3);
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.player-cover.is-playing {
+  background: var(--cobalt);
+  color: var(--paper-2);
+}
+
+.player-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.player-meta strong {
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-meta span {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-center {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.player-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.player-toggle {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--cobalt);
+  color: var(--paper-2);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.player-toggle:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--cobalt-dark);
+  color: var(--paper-2);
+}
+
+.player-toggle.is-playing {
+  background: var(--red);
+}
+
+.player-toggle.is-playing:hover:not(:disabled) {
+  background: #c84027;
+  color: var(--paper-2);
+}
+
+.player-time {
+  flex: none;
+  min-width: 34px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.player-bar input[type='range'] {
+  width: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--cobalt);
+  cursor: pointer;
+}
+
+.player-bar input[type='range']:focus {
+  background: transparent;
+  outline: none;
+}
+
+.player-progress {
+  flex: 1;
+  min-width: 64px;
+  height: 16px;
+}
+
+.player-volume {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.player-volume input[type='range'] {
+  width: 64px;
+  height: 16px;
+}
+
+.player-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-note.is-error {
+  color: var(--danger);
+  font-weight: 600;
+  white-space: normal;
+}
+
+.player-audio {
+  display: none;
+}
+
+.track-play {
+  color: var(--cobalt-dark);
+}
+
+.track-play:hover:not(:disabled) {
+  border-color: rgba(39, 87, 214, 0.4);
+  background: var(--cobalt-soft);
+}
+
+@media (max-width: 1020px) {
+  .player-bar {
+    grid-template-columns: minmax(150px, 0.8fr) minmax(0, 1.7fr);
+    gap: 12px;
+    padding-left: 22px;
+    padding-right: 18px;
+  }
+  .player-volume span {
+    display: none;
+  }
+  .player-volume input[type='range'] {
+    width: 52px;
+  }
+}

@@ -1,4 +1,5 @@
 import type { LibraryPage, RuntimeStatus } from '../types';
+import type { PlayerStatus } from './PlayerBar';
 import { formatAlbum, formatTime, STATE_LABEL } from '../lib/format';
 import { canRefreshLibrary, shouldShowStaleLibrary } from '../../electron/recognition-policy';
 
@@ -13,6 +14,10 @@ export interface LibrarySectionProps {
   /** 本地音乐导入进行中：禁用来避免重复打开文件选择框 */
   importing: boolean;
   onImportLocal: () => void;
+  /** 在主界面播放器中播放/暂停该歌曲（不打开悬浮监听面板） */
+  onPlayTrack: (track: { recordingId: string; title: string; artists: string[] }) => void;
+  playingRecordingId: string | null;
+  playerStatus: PlayerStatus;
   /** 收藏列表加载时使用（与全部曲库不同接口） */
   onToggleFavorite: (recordingId: string, favorite: boolean) => void;
   onOpenLyrics: (recordingId: string, title: string, durationMs: number | null) => void;
@@ -33,6 +38,9 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     favoriteOnly,
     importing,
     onImportLocal,
+    onPlayTrack,
+    playingRecordingId,
+    playerStatus,
     onToggleFavorite,
     onOpenLyrics,
     onModeChange,
@@ -156,6 +164,30 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                         {item.addedAt ? formatTime(item.addedAt) : '—'}
                       </div>
                       <div className="track-actions">
+                        <button
+                          type="button"
+                          className={`icon-button track-play${playingRecordingId === item.recording.recordingId ? ' is-active' : ''}`}
+                          title={
+                            playingRecordingId === item.recording.recordingId && playerStatus === 'PLAYING'
+                              ? '暂停'
+                              : playingRecordingId === item.recording.recordingId && playerStatus === 'LOADING'
+                                ? '加载中…'
+                                : '播放'
+                          }
+                          aria-label={`播放 ${item.recording.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onPlayTrack({
+                              recordingId: item.recording.recordingId,
+                              title: item.recording.title,
+                              artists: item.recording.artists
+                            });
+                          }}
+                        >
+                          {playingRecordingId === item.recording.recordingId && playerStatus === 'PLAYING'
+                            ? '❚❚'
+                            : '▶'}
+                        </button>
                         <button
                           type="button"
                           className={`icon-button${item.favorite ? ' is-active' : ''}`}

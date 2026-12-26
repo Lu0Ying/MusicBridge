@@ -93,8 +93,8 @@ public class PreviewService {
                 descriptor.mimeType(), streamUrl, stored.expiresAt());
     }
 
-    /** 上游失败也按"正常业务结果"表达，靠 reason 区分，不用 4xx/5xx */
-    private PreviewAvailability fromFailure(ProviderException exception) {
+    /** 上游失败也按"正常业务结果"表达，靠 reason 区分，不用 4xx/5xx；曲库试听共用同一映射 */
+    static PreviewAvailability fromFailure(ProviderException exception) {
         return switch (exception.errorCode()) {
             case RATE_LIMITED, QUOTA_EXCEEDED -> PreviewAvailability.unavailable("UPSTREAM_LIMITED",
                     "试听来源限流", retryAfterSeconds(exception.retryAfter()));
@@ -118,7 +118,7 @@ public class PreviewService {
         };
     }
 
-    private Integer retryAfterSeconds(Duration retryAfter) {
+    static Integer retryAfterSeconds(Duration retryAfter) {
         if (retryAfter == null || retryAfter.isNegative() || retryAfter.isZero()) {
             return DEFAULT_RETRY_AFTER_SECONDS;
         }

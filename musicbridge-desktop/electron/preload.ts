@@ -119,6 +119,14 @@ const api = {
     ipcRenderer.on('preview:released', listener);
     return () => ipcRenderer.removeListener('preview:released', listener);
   },
+  resolvePlayback: (recordingId: string) => ipcRenderer.invoke('playback:resolve', recordingId),
+  stopPlayback: (recordingId?: string) =>
+    ipcRenderer.invoke('playback:stop', recordingId ?? null),
+  onPlaybackStopRequested: (callback: (payload: { reason: string }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { reason: string }) => callback(payload);
+    ipcRenderer.on('playback:stop-requested', listener);
+    return () => ipcRenderer.removeListener('playback:stop-requested', listener);
+  },
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   showPanel: () => ipcRenderer.invoke('panel:show'),
   hidePanel: () => ipcRenderer.invoke('panel:hide'),

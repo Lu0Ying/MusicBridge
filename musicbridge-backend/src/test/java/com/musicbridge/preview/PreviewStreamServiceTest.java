@@ -1,5 +1,7 @@
 package com.musicbridge.preview;
 
+import com.musicbridge.library.LibraryRecordingRow;
+import com.musicbridge.library.LibraryRepository;
 import com.musicbridge.provider.preview.PreviewDescriptor;
 import com.musicbridge.provider.recognition.RecognitionInputType;
 import com.musicbridge.recognition.CandidateAccessService;
@@ -23,6 +25,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -47,6 +50,7 @@ class PreviewStreamServiceTest {
     private static final String SOURCE_URL = "https://audio-ssl.itunes.apple.com/itunes-assets/preview.m4a";
 
     private CandidateAccessService accessService;
+    private LibraryRepository libraryRepository;
     private PreviewUpstreamClient upstreamClient;
     private PreviewProperties properties;
     private PreviewDescriptorStore store;
@@ -55,11 +59,12 @@ class PreviewStreamServiceTest {
     @BeforeEach
     void setUp() {
         accessService = mock(CandidateAccessService.class);
+        libraryRepository = mock(LibraryRepository.class);
         upstreamClient = mock(PreviewUpstreamClient.class);
         properties = new PreviewProperties();
         properties.setTermsVerified(true);
         store = new PreviewDescriptorStore(properties, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
-        service = new PreviewStreamService(accessService, store, upstreamClient, properties);
+        service = new PreviewStreamService(accessService, libraryRepository, store, upstreamClient, properties);
 
         when(accessService.require("local-user", TASK_ID, CANDIDATE_ID))
                 .thenReturn(new CandidateContext(task(), candidate()));
@@ -137,10 +142,40 @@ class PreviewStreamServiceTest {
     }
 
     @Test
+    void libraryRecordingRangeRequestUsesSameProxySemantics() throws Exception {
+        when(libraryRepository.findDetail("local-user", CANDIDATE_ID))
+                .thenReturn(Optional.of(new LibraryRecordingRow(NOW, false, "RECOGNITION", CANDIDATE_ID,
+                        "夜曲", List.of("周杰伦"), 225_000, "ORIGINAL", "work-1", "夜曲", null, true,
+                        null, null, null, null, null, null, null, null, null, null, null, false)));
+        store.put(LibraryPreviewService.STORE_KEY_PREFIX + CANDIDATE_ID,
+                PreviewDescriptor.available(SOURCE_URL, "TW", 30, "audio/mp4"));
+        byte[] payload = new byte[256];
+        when(upstreamClient.openStream(SOURCE_URL, "bytes=256-511"))
+                .thenReturn(stream(206, "audio/mp4", 256, "bytes 256-511/30000", payload));
+
+        ResponseEntity<StreamingResponseBody> response = service.streamRecording("local-user", CANDIDATE_ID,
+                "bytes=256-511");
+
+        assertEquals(206, response.getStatusCode().value());
+        assertEquals("bytes 256-511/30000", response.getHeaders().getFirst(HttpHeaders.CONTENT_RANGE));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        response.getBody().writeTo(out);
+        assertEquals(256, out.size());
+    }
+
+    @Test
+    void libraryRecordingNotOwnedByUserIsRejectedBeforeStoreLookup() {
+        when(libraryRepository.findDetail("local-user", CANDIDATE_ID)).thenReturn(Optional.empty());
+
+        assertThrows(com.musicbridge.security.ResourceNotFoundException.class,
+                () -> service.streamRecording("local-user", CANDIDATE_ID, null));
+    }
+
+    @Test
     void expiredReferenceReturns410() {
         PreviewDescriptorStore emptyStore = new PreviewDescriptorStore(properties,
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
-        PreviewStreamService emptyService = new PreviewStreamService(accessService, emptyStore, upstreamClient,
+        PreviewStreamService emptyService = new PreviewStreamService(accessService, libraryRepository, emptyStore, upstreamClient,
                 properties);
 
         RecognitionApiException exception = assertThrows(RecognitionApiException.class,

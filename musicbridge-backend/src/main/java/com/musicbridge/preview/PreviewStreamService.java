@@ -1,7 +1,9 @@
 package com.musicbridge.preview;
 
+import com.musicbridge.library.LibraryRepository;
 import com.musicbridge.recognition.CandidateAccessService;
 import com.musicbridge.recognition.RecognitionApiException;
+import com.musicbridge.security.ResourceNotFoundException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,16 +29,19 @@ public class PreviewStreamService {
     private static final int BUFFER_SIZE = 8 * 1024;
 
     private final CandidateAccessService accessService;
+    private final LibraryRepository libraryRepository;
     private final PreviewDescriptorStore store;
     private final PreviewUpstreamClient upstreamClient;
     private final PreviewProperties properties;
     private final Map<String, Semaphore> permits = new ConcurrentHashMap<>();
 
     public PreviewStreamService(CandidateAccessService accessService,
+                                LibraryRepository libraryRepository,
                                 PreviewDescriptorStore store,
                                 PreviewUpstreamClient upstreamClient,
                                 PreviewProperties properties) {
         this.accessService = accessService;
+        this.libraryRepository = libraryRepository;
         this.store = store;
         this.upstreamClient = upstreamClient;
         this.properties = properties;
@@ -47,7 +52,24 @@ public class PreviewStreamService {
         accessService.require(userId, recognitionId, candidateId);
         StoredPreview stored = store.find(candidateId)
                 .orElseThrow(RecognitionApiException::previewExpired);
+        return proxy(userId, stored, rangeHeader);
+    }
 
+    /**
+     * 曲库歌曲试听流：归属校验走 user_library，描述符键使用
+     * {@code LibraryPreviewService.STORE_KEY_PREFIX + recordingId}，其余代理与限流语义同候选试听。
+     */
+    public ResponseEntity<StreamingResponseBody> streamRecording(String userId, String recordingId,
+                                                                 String rangeHeader) {
+        libraryRepository.findDetail(userId, recordingId)
+                .orElseThrow(() -> new ResourceNotFoundException("曲目不存在"));
+        StoredPreview stored = store.find(LibraryPreviewService.STORE_KEY_PREFIX + recordingId)
+                .orElseThrow(RecognitionApiException::previewExpired);
+        return proxy(userId, stored, rangeHeader);
+    }
+
+    private ResponseEntity<StreamingResponseBody> proxy(String userId, StoredPreview stored,
+                                                        String rangeHeader) {
         Semaphore permit = permits.computeIfAbsent(userId, key -> new Semaphore(1));
         if (!permit.tryAcquire()) {
             throw RecognitionApiException.previewBusy();

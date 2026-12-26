@@ -74,60 +74,6 @@ const PAGE_TITLES: Record<PageKey, { title: string; subtitle: string }> = {
   settings: { title: '设置', subtitle: '识别服务、翻译与 AI、浏览器扩展及本地服务状态' }
 };
 
-function NavIcon({ name }: { name: PageKey }): JSX.Element {
-  const common = {
-    width: 18,
-    height: 18,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true
-  };
-  if (name === 'home') {
-    return (
-      <svg {...common}>
-        <path d="M3.5 10.5 12 3.5l8.5 7" />
-        <path d="M5.5 9.5V20h13V9.5" />
-        <path d="M9.5 20v-5.5h5V20" />
-      </svg>
-    );
-  }
-  if (name === 'library') {
-    return (
-      <svg {...common}>
-        <path d="M4 5.5h4v4H4zM4 14.5h4v4H4z" />
-        <path d="M11 6.5h9M11 10.5h9M11 16.5h9M11 20h9" />
-      </svg>
-    );
-  }
-  if (name === 'song') {
-    return (
-      <svg {...common}>
-        <path d="M9 18V6l10-2v12" />
-        <circle cx="6.5" cy="18" r="2.5" />
-        <circle cx="16.5" cy="16" r="2.5" />
-      </svg>
-    );
-  }
-  if (name === 'lyrics') {
-    return (
-      <svg {...common}>
-        <path d="M5 7h14M5 12h10M5 17h6" />
-        <path d="M17 15.5 20.5 19" />
-      </svg>
-    );
-  }
-  return (
-    <svg {...common}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18" />
-    </svg>
-  );
-}
-
 export default function App(): JSX.Element {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
@@ -883,73 +829,83 @@ export default function App(): JSX.Element {
         ? capture.message
         : '等待开始';
   const recentSongs = libraryPage?.items.slice(0, 4) ?? [];
+  const shortcutParts = (appInfo?.captureShortcut ?? 'Control+Shift+M').split('+');
 
   return (
     <>
       <div className="shell">
         <aside className="sidebar">
-          <div className="brand">
-            <div className="brand-mark" aria-hidden="true">♪</div>
-            <div className="brand-text">
-              <strong>MusicBridge</strong>
-              <span>本地音乐识别</span>
-            </div>
+          <div className="spine-band" aria-hidden="true">
+            <span>MusicBridge · C–60 · Local Tape</span>
           </div>
+          <div className="side-body">
+            <div className="brand">
+              <span className="brand-badge">Side A · 2026</span>
+              <div className="brand-title">Music<span>Bridge</span></div>
+              <span className="brand-sub">Summer Listening Tape</span>
+            </div>
 
-          <nav className="side-nav" aria-label="主导航">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={`nav-item${page === item.key ? ' active' : ''}`}
-                aria-current={page === item.key ? 'page' : undefined}
-                onClick={() => setPage(item.key)}
-              >
-                <span className="nav-icon"><NavIcon name={item.key} /></span>
-                <span className="nav-label">
-                  <strong>{item.label}</strong>
-                  <small>{item.caption}</small>
+            <nav className="side-nav" aria-label="主导航">
+              {NAV_ITEMS.map((item, index) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`nav-item${page === item.key ? ' active' : ''}`}
+                  aria-current={page === item.key ? 'page' : undefined}
+                  onClick={() => setPage(item.key)}
+                >
+                  <span className="nav-idx">A{index + 1}</span>
+                  <span className="nav-label">
+                    <strong>{item.label}</strong>
+                    <small>{item.caption}</small>
+                  </span>
+                </button>
+              ))}
+            </nav>
+
+            <div className="side-bottom">
+              <button type="button" className="capture-entry" onClick={showPanel}>
+                <span className="capture-entry-icon" aria-hidden="true">REC</span>
+                <span>
+                  <strong>快速识别</strong>
+                  <small>呼出悬浮识别面板</small>
                 </span>
               </button>
-            ))}
-          </nav>
-
-          <div className="side-bottom">
-            <button type="button" className="capture-entry" onClick={showPanel}>
-              <span className="capture-entry-icon" aria-hidden="true">🎙</span>
-              <span>
-                <strong>快速识别</strong>
-                <small>呼出悬浮识别面板</small>
-              </span>
-            </button>
-            <div className="side-status">
-              <div className={`backend-indicator state-${state.toLowerCase()}`}>
-                <span className="status-dot" aria-hidden="true" />
-                <span>{backendReady ? '本地服务已就绪' : STATE_LABEL[state]}</span>
+              <div className="side-status">
+                <div className={`backend-indicator state-${state.toLowerCase()}`}>
+                  <span className="status-dot" aria-hidden="true" />
+                  <span>{backendReady ? '本地服务已就绪' : STATE_LABEL[state]}</span>
+                </div>
+                <button type="button" className="link" onClick={() => void handleRefresh()} disabled={busy !== ''}>
+                  {busy === 'refresh' ? '检查中…' : '检查连接'}
+                </button>
               </div>
-              <button type="button" className="link" onClick={() => void handleRefresh()} disabled={busy !== ''}>
-                {busy === 'refresh' ? '检查中…' : '检查连接'}
+              <button type="button" className="quit-button" onClick={quitApplication}>
+                退出 MusicBridge
               </button>
+              <div className="tape-info">
+                Type I / Normal bias<br />
+                44.1 kHz · 本地录制<br />
+                No cloud · no account
+              </div>
             </div>
-            <button type="button" className="quit-button" onClick={quitApplication}>
-              退出 MusicBridge
-            </button>
           </div>
         </aside>
 
         <main className="workspace">
           <header className="topbar">
             <div className="topbar-title">
+              <span className="stamp">☆ Local listening club <b>·</b> {PAGE_TITLES[page].title} <b>·</b> Side A</span>
               <h1>{PAGE_TITLES[page].title}</h1>
               <p>{PAGE_TITLES[page].subtitle}</p>
             </div>
             <div className="topbar-actions">
-              <span className={`topbar-status state-${state.toLowerCase()}`}>
-                <span className="status-dot" aria-hidden="true" />
-                {STATE_LABEL[state]}
+              <span className={`onair state-${state.toLowerCase()}`}>
+                <i aria-hidden="true" />
+                {backendReady ? 'ON AIR · 本地服务在线' : STATE_LABEL[state]}
               </span>
               <button type="button" className="primary-pill" onClick={showPanel}>
-                <span aria-hidden="true">🎙</span> 快速识别
+                快速识别 →
               </button>
             </div>
           </header>
@@ -963,15 +919,19 @@ export default function App(): JSX.Element {
               <div className="page home-page">
                 <section className="hero-card">
                   <div className="hero-copy">
-                    <span className="eyebrow">正在看视频？</span>
-                    <h2>一键识别正在播放的音乐</h2>
+                    <span className="eyebrow">Side A — 01 / 快速识别</span>
+                    <h2>
+                      听见<br />
+                      <span className="hero-blue">正在播放的歌</span>
+                      <span className="hero-outline">。</span>
+                    </h2>
                     <p>
-                      MusicBridge 会采集系统正在播放的声音，截取 10 秒片段用于识别歌曲，
+                      用十秒系统声音识别正在播放的音乐，把封面、艺人、歌词和合法下载来源都收进你的本地曲库。
                       不录制整段视频，也不会持续录音。
                     </p>
                     <div className="hero-actions">
                       <button type="button" className="primary-pill large" onClick={showPanel}>
-                        <span aria-hidden="true">▶</span> 快速开始识别
+                        ▶ 快速开始识别
                       </button>
                       <button
                         type="button"
@@ -984,43 +944,101 @@ export default function App(): JSX.Element {
                         浏览曲库
                       </button>
                     </div>
-                    <p className="hero-note">
-                      快捷键 {appInfo?.captureShortcut ?? 'Control+Shift+M'} 可随时呼出或隐藏悬浮面板
-                    </p>
+                    <div className="shortcut">
+                      {shortcutParts.map((part, index) => (
+                        <span key={`${part}-${index}`} className="shortcut-part">
+                          {index > 0 ? <span>+</span> : null}
+                          <kbd>{part}</kbd>
+                        </span>
+                      ))}
+                      <span>呼出 / 隐藏悬浮面板</span>
+                    </div>
                   </div>
-                  <div className="hero-panel">
-                    <div className="hero-status-row">
-                      <span className="status-label">识别服务</span>
-                      <strong className={recognizerReady ? 'text-ok' : recognizerNoKey ? 'text-warn' : 'text-muted'}>
-                        {recognizer?.status === 'READY'
-                          ? '已就绪（AudD）'
-                          : recognizer?.status === 'NO_KEY'
-                            ? '未配置 AudD Token'
-                            : recognizer
-                              ? '暂不可用'
-                              : '读取中…'}
-                      </strong>
+
+                  <figure className="poster-stage">
+                    <div className="poster-back" aria-hidden="true" />
+                    <div className="poster" aria-label="MusicBridge 磁带封面">
+                      <svg viewBox="0 0 400 400" role="img" aria-hidden="true">
+                        <rect width="400" height="400" fill="#F5EEDF" />
+                        <rect x="0" y="0" width="400" height="120" fill="#2757D6" />
+                        <circle cx="292" cy="142" r="86" fill="#E65033" />
+                        <path d="M0 250 C62 210 108 256 172 230 C240 202 290 244 400 196 L400 400 L0 400 Z" fill="#2757D6" />
+                        <path d="M0 292 C76 262 132 296 200 276 C274 254 326 286 400 252 L400 400 L0 400 Z" fill="#1C2430" />
+                        <path d="M0 334 C84 306 150 334 224 318 C292 302 344 324 400 302 L400 400 L0 400 Z" fill="#F5EEDF" />
+                        <g fill="none" stroke="#F5EEDF" strokeWidth="2" opacity=".55">
+                          <circle cx="292" cy="142" r="60" />
+                          <circle cx="292" cy="142" r="36" />
+                        </g>
+                        <text x="28" y="66" fontFamily="Century Gothic, Trebuchet MS, Microsoft YaHei, sans-serif" fontSize="34" fontWeight="700" fill="#F5EEDF">
+                          {homeDisplayTitle ? homeDisplayTitle.slice(0, 6) : 'MusicBridge'}
+                        </text>
+                        <text x="30" y="95" fontFamily="Consolas, monospace" fontSize="10" letterSpacing="1.6" fill="#DCE5FF">
+                          {homeDisplayTitle
+                            ? `${(homeDisplayArtists.join(' / ') || '未知艺人').slice(0, 18)}${homeDisplayAlbum ? ` · ${homeDisplayAlbum}` : ''}`.slice(0, 34)
+                            : 'LOCAL LISTENING TAPE'}
+                        </text>
+                        <text x="370" y="358" fontFamily="Consolas, monospace" fontSize="10" letterSpacing="1.5" fill="#1C2430" textAnchor="end">
+                          SIDE A / TRACK 01 / 10 SEC
+                        </text>
+                      </svg>
                     </div>
-                    <div className="hero-status-row">
-                      <span className="status-label">本地后端</span>
-                      <strong className={backendReady ? 'text-ok' : 'text-warn'}>
-                        {backendReady ? '已就绪 · 仅本机访问' : STATE_LABEL[state]}
-                      </strong>
-                    </div>
-                    <div className="hero-status-row">
-                      <span className="status-label">采集状态</span>
-                      <strong>{capture?.message ?? '尚未开始'}</strong>
-                    </div>
-                    {recognizerNoKey ? (
-                      <button type="button" className="inline-cta" onClick={() => setPage('settings')}>
-                        去设置填写 AudD Token →
-                      </button>
-                    ) : (
-                      <button type="button" className="inline-cta" onClick={showPanel}>
-                        打开悬浮面板，开始一次识别 →
-                      </button>
-                    )}
-                  </div>
+                    <figcaption className="cassette-card hero-panel">
+                      <div className="cassette-top">
+                        <span>Master · Local</span>
+                        <span>C–60 / Type I</span>
+                      </div>
+                      <div className="cassette-body">
+                        <span className="reel" aria-hidden="true" />
+                        <div className="cassette-title">
+                          <strong>{homeDisplayTitle ?? 'MusicBridge'}</strong>
+                          <small>
+                            {homeDisplayTitle
+                              ? (homeDisplayArtists.join(' / ') || '未知艺人')
+                              : '本地音乐识别'}
+                          </small>
+                        </div>
+                        <span className="reel" aria-hidden="true" />
+                      </div>
+                      <div className="cassette-status">
+                        <div className="hero-status-row">
+                          <span className="status-label">识别服务</span>
+                          <strong className={recognizerReady ? 'text-ok' : recognizerNoKey ? 'text-warn' : 'text-muted'}>
+                            {recognizer?.status === 'READY'
+                              ? '已就绪（AudD）'
+                              : recognizer?.status === 'NO_KEY'
+                                ? '未配置 AudD Token'
+                                : recognizer
+                                  ? '暂不可用'
+                                  : '读取中…'}
+                          </strong>
+                        </div>
+                        <div className="hero-status-row">
+                          <span className="status-label">本地后端</span>
+                          <strong className={backendReady ? 'text-ok' : 'text-warn'}>
+                            {backendReady ? '已就绪 · 仅本机访问' : STATE_LABEL[state]}
+                          </strong>
+                        </div>
+                        <div className="hero-status-row">
+                          <span className="status-label">采集状态</span>
+                          <strong>{capture?.message ?? '尚未开始'}</strong>
+                        </div>
+                        {recognizerNoKey ? (
+                          <button type="button" className="inline-cta" onClick={() => setPage('settings')}>
+                            去设置填写 AudD Token →
+                          </button>
+                        ) : (
+                          <button type="button" className="inline-cta" onClick={showPanel}>
+                            打开悬浮面板，开始一次识别 →
+                          </button>
+                        )}
+                      </div>
+                      <div className="cassette-foot">
+                        <span>STEREO</span>
+                        <span>MB–0001</span>
+                        <span>44.1 kHz</span>
+                      </div>
+                    </figcaption>
+                  </figure>
                 </section>
 
                 <section className="home-section">
@@ -1098,19 +1116,24 @@ export default function App(): JSX.Element {
                     </button>
                   </div>
                   {recentSongs.length > 0 ? (
-                    <div className="recent-grid">
+                    <div className="track-sheet recent-sheet">
                       {recentSongs.map((item, index) => (
                         <button
                           type="button"
-                          className="recent-song"
+                          className="recent-row"
                           key={item.recording.recordingId}
                           onClick={() => openDetailFromList(item.recording.recordingId)}
                         >
-                          <div className={`recent-cover cover-tone-${index % 4}`} aria-hidden="true">
-                            {item.recording.title.slice(0, 1) || '♪'}
-                          </div>
-                          <strong>{item.recording.title}</strong>
-                          <span>{item.recording.artists.join(' / ') || '未知艺人'}</span>
+                          <span className="track-side">A-{String(index + 1).padStart(2, '0')}</span>
+                          <span className="track-main">
+                            <span className="track-title">{item.recording.title}</span>
+                            <span className="track-artists">
+                              {item.recording.artists.join(' / ') || '未知艺人'}
+                            </span>
+                          </span>
+                          <span className="track-album">{formatAlbum(item.release)}</span>
+                          <span className="track-extra">{formatDurationMs(item.recording.durationMs)}</span>
+                          <span className="tag">已入库</span>
                         </button>
                       ))}
                     </div>

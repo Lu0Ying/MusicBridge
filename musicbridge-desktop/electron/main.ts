@@ -206,7 +206,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 620,
     title: 'MusicBridge',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#F5EEDF',
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,

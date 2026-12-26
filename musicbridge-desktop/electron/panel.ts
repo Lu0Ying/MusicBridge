@@ -95,7 +95,7 @@ export class PanelController {
       fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      backgroundColor: '#0f172a',
+      backgroundColor: '#F5EEDF',
       title: 'MusicBridge 悬浮面板',
       webPreferences: {
         preload: this.deps.preloadPath,

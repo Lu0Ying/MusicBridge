@@ -451,6 +451,7 @@ export function PanelApp(): JSX.Element {
       <header className="panel-head">
         <span className={`panel-dot panel-dot-${state.toLowerCase()}`} aria-hidden="true" />
         <div className="panel-title">
+          <span className="panel-kicker">Floating panel · Side B</span>
           <strong>MusicBridge</strong>
           <span className="panel-sub">
             {appInfo

@@ -89,6 +89,8 @@ public class SettingsService {
         if (request == null) {
             throw new InvalidRequestException("请求体不能为空");
         }
+        // 先完成纯输入校验：非法字段不应在 Provider 开关已应用后才报错，避免运行时配置与持久化结果不一致
+        validateUpdateInputs(request);
         UserSettingRecord current = loadSetting(userId);
         String lyricsLanguage = current.lyricsLanguage();
         boolean preferSynced = current.lyricsPreferSynced();
@@ -427,6 +429,34 @@ public class SettingsService {
                     status.missingConfigItems(), status.runtimeDisabled(), status.runtimeDisableReason()));
         }
         return views;
+    }
+
+    /** 纯校验：不读写配置、不修改运行时 Provider 状态，可由 update() 在应用任何变更之前调用 */
+    private static void validateUpdateInputs(SettingsUpdateRequest request) {
+        if (request.lyrics() != null) {
+            validateLanguage(request.lyrics().language(), "lyrics.language");
+            if (request.lyrics().preferSynced() == null) {
+                throw new InvalidRequestException("lyrics.preferSynced 不能为空");
+            }
+        }
+        if (request.translation() != null) {
+            TranslationUpdate translation = request.translation();
+            if (translation.provider() != null) {
+                validateTranslationProvider(translation.provider());
+            }
+            if (translation.targetLanguage() != null) {
+                validateLanguage(translation.targetLanguage(), "translation.targetLanguage");
+            }
+        }
+        if (request.aiLyrics() != null) {
+            AiLyricsUpdate ai = request.aiLyrics();
+            if (ai.baseUrl() != null) {
+                validateAiBaseUrl(ai.baseUrl());
+            }
+            if (ai.model() != null) {
+                validateAiModel(ai.model());
+            }
+        }
     }
 
     private static String validateLanguage(String raw, String field) {

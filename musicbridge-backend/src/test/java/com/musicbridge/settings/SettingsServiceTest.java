@@ -198,6 +198,18 @@ class SettingsServiceTest {
     }
 
     @Test
+    void invalidAiModelDoesNotApplyProviderOverrides() {
+        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
+                new SettingsService.SettingsUpdateRequest(null,
+                        List.of(new SettingsService.ProviderUpdate("audd", true, 90)),
+                        null, new SettingsService.AiLyricsUpdate(false, "", "", null), null)));
+
+        assertFalse(providerProperties.settingFor("audd").isEnabled());
+        verify(repository, never()).upsertAppSetting(
+                org.mockito.ArgumentMatchers.eq(SettingsService.PROVIDER_OVERRIDES_KEY), anyString());
+    }
+
+    @Test
     void rejectsInvalidAuddKey() {
         assertThrows(InvalidRequestException.class, () -> service.update("user-1",
                 new SettingsService.SettingsUpdateRequest(null, null, null, null,

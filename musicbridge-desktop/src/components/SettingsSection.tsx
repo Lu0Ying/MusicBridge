@@ -232,11 +232,16 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       if (deeplApiKey.trim()) {
         translationUpdate.deeplApiKey = deeplApiKey.trim();
       }
-      const aiUpdate: { enabled: boolean; baseUrl: string; model: string; apiKey?: string } = {
-        enabled: aiEnabled,
-        baseUrl: aiBaseUrl.trim(),
-        model: aiModel.trim()
+      // 后端把「提交的 model 为空字符串」视为格式非法；未配置 AI 时不提交这两项，避免一次普通设置保存被拒绝
+      const aiUpdate: { enabled: boolean; baseUrl?: string; model?: string; apiKey?: string } = {
+        enabled: aiEnabled
       };
+      if (aiBaseUrl.trim()) {
+        aiUpdate.baseUrl = aiBaseUrl.trim();
+      }
+      if (aiModel.trim()) {
+        aiUpdate.model = aiModel.trim();
+      }
       if (aiApiKey.trim()) {
         aiUpdate.apiKey = aiApiKey.trim();
       }

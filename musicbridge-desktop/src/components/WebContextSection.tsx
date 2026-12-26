@@ -190,11 +190,10 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
 
   return (
     <section>
-      <h2>浏览器扩展与网页上下文（M8）</h2>
+      <h2>浏览器扩展与网页上下文</h2>
       <p className="hint">
-        扩展只采集当前网页标题、URL 与可选视频播放位置，不采集音频、密码、Cookie 或表单数据；
-        音频识别仍由 Windows 系统 Loopback 在桌面端手动触发。网页上下文独立保存，
-        不会把网页标题写入歌曲元数据；确认识别候选时会自动关联当前选中的网页上下文。
+        扩展只采集当前网页标题、URL 与可选视频播放位置，不采集音频、密码、Cookie 或表单数据。
+        音频识别仍由桌面端手动触发，确认识别候选时会自动关联当前选中的网页上下文。
       </p>
       {!authenticated ? <p className="skipped">未登录：请先登录后查看网页上下文与配对令牌。</p> : null}
       {!backendReady ? (
@@ -203,10 +202,9 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
       {error ? <p className="failure">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
 
-      <h3>桌面端连接（扩展配对）</h3>
+      <h3>桌面端连接</h3>
       <p className="hint">
-        在浏览器扩展选项/弹窗中填写后端地址与下方本地配对令牌。令牌仅用于本机扩展接口，
-        不是第三方 Provider Key；重置后旧令牌立即失效。
+        在浏览器扩展中填写本机后端地址与下方配对令牌即可连接；令牌只用于本机扩展接口，重置后旧令牌立即失效。
       </p>
       {pairingError ? <p className="failure">{pairingError}</p> : null}
       {pairing ? (
@@ -246,7 +244,7 @@ export function WebContextSection(props: WebContextSectionProps): JSX.Element {
         </button>
       </div>
 
-      <h3>来自浏览器扩展的网页上下文</h3>
+      <h3>最近的网页上下文</h3>
       {page ? (
         <p className="hint">
           共 {page.totalElements} 条 · 第 {page.page + 1} / {Math.max(page.totalPages, 1)} 页

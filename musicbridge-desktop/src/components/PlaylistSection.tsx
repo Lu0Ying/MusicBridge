@@ -172,9 +172,7 @@ export function PlaylistSection(props: PlaylistSectionProps): JSX.Element {
   return (
     <section>
       <h2>我的歌单</h2>
-      <p className="hint">
-        简单歌单：创建、重命名、删除歌单，添加/移除曲库歌曲。删除歌单只删除关联，不会删除歌曲或收藏。
-      </p>
+      <p className="hint">把曲库里的歌曲整理到歌单中；删除歌单或移除歌曲不会删除曲库条目与收藏。</p>
       {!authenticated ? <p className="skipped">未登录：请先登录。</p> : null}
       {!backendReady ? <p className="failure">后端未连接（{STATE_LABEL[state]}）：歌单操作已停用。</p> : null}
       {error ? <p className="failure">{error}</p> : null}

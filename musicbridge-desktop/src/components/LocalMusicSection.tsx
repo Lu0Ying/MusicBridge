@@ -7,10 +7,13 @@ import { formatErrorText } from '../lib/errors';
 export interface LocalMusicSectionProps {
   authenticated: boolean;
   backendReady: boolean;
+  /** 嵌入设置页时只显示已保存文件列表，目录选择由设置页统一提供 */
+  embedded?: boolean;
 }
 
 /** 本地音乐管理：展示保存目录与全部已关联文件，支持检查、打开目录、区分移除关联与删除文件 */
-export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
+export function LocalMusicSection(props: LocalMusicSectionProps): JSX.Element {
+  const { embedded = false } = props;
   const [settings, setSettings] = useState<LocalMusicSettings | null>(null);
   const [files, setFiles] = useState<LocalFileView[]>([]);
   const [error, setError] = useState('');
@@ -110,25 +113,30 @@ export function LocalMusicSection(_props: LocalMusicSectionProps): JSX.Element {
   }
 
   return (
-    <section>
-      <h2>本地音乐</h2>
-      <p className="hint">
-        本地文件路径只保存在本机可信配置中，不上传后端数据库。删除本地文件不会删除曲库歌曲、收藏或歌单；
-        「移除关联」与「删除实际文件」是不同操作。
-      </p>
+    <section className={embedded ? 'local-music-embedded' : undefined}>
+      {!embedded ? (
+        <>
+          <h2>本地音乐文件</h2>
+          <p className="hint">
+            本地文件路径只保存在本机配置中，不上传后端数据库；删除本地文件不会删除曲库歌曲、收藏或歌单。
+          </p>
+        </>
+      ) : null}
       {error ? <p className="failure">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
-      <div className="acquisition-block">
-        <div className="acquisition-head">
-          <strong>本地音乐保存目录</strong>
-          <button type="button" onClick={() => void chooseDirectory()}>选择目录</button>
+      {!embedded ? (
+        <div className="acquisition-block">
+          <div className="acquisition-head">
+            <strong>本地音乐保存目录</strong>
+            <button type="button" onClick={() => void chooseDirectory()}>选择目录</button>
+          </div>
+          <p className="hint local-path">
+            {settings ? settings.downloadDirectory : '加载中…'}
+            {settings && !settings.configured ? '（当前使用默认目录）' : ''}
+          </p>
+          <p className="hint">默认目录：{settings?.defaultDirectory ?? '—'}</p>
         </div>
-        <p className="hint local-path">
-          {settings ? settings.downloadDirectory : '加载中…'}
-          {settings && !settings.configured ? '（当前使用默认目录）' : ''}
-        </p>
-        <p className="hint">默认目录：{settings?.defaultDirectory ?? '—'}</p>
-      </div>
+      ) : null}
 
       <div className="acquisition-head">
         <strong>已保存的本地文件</strong>

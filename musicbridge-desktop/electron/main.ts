@@ -114,6 +114,10 @@ let localMusicStore: LocalMusicStore | null = null;
 let localMusicService: LocalMusicService | null = null;
 let downloadManager: DownloadManager | null = null;
 let firstUpCaptured = false;
+/** 应用是否已进入真正退出流程：区分隐藏面板/最小化与退出应用 */
+let quitInProgress = false;
+let quitReason = '';
+let quitCleanupDone = false;
 
 const CAPTURE_SHORTCUT = 'Control+Shift+M';
 let captureShortcutRegistered = false;
@@ -180,6 +184,21 @@ function broadcast(status: RuntimeStatus): void {
   }
 }
 
+/**
+ * 唯一退出入口：托盘、界面按钮、主窗口关闭、终端信号都走这里。
+ * 隐藏面板不会调用本函数；只有明确退出才触发 before-quit 清理。
+ */
+function requestQuit(reason: string): void {
+  if (quitInProgress) {
+    log(`退出流程已在进行中，忽略重复请求：${reason}`);
+    return;
+  }
+  quitInProgress = true;
+  quitReason = reason;
+  log(`开始退出 MusicBridge：${reason}`);
+  app.quit();
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -214,6 +233,16 @@ function createWindow(): void {
     void mainWindow.loadFile(join(appRoot, 'dist', 'index.html'));
   }
 
+  // 关闭主窗口 = 真正退出应用；隐藏面板仅隐藏悬浮窗，不触发退出
+  mainWindow.on('close', (event) => {
+    if (!quitInProgress) {
+      event.preventDefault();
+      requestQuit('关闭主窗口');
+    }
+  });
+  mainWindow.on('minimize', () => {
+    log('主窗口已最小化到任务栏（应用与后端继续运行）');
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -789,6 +818,24 @@ function registerIpc(
   }));
   ipcMain.handle('panel:show', () => panelRef.show());
   ipcMain.handle('panel:hide', () => panelRef.hide());
+  ipcMain.handle('app:quit', () => {
+    requestQuit('界面退出按钮');
+  });
+  ipcMain.handle('app:open-workbench', (_event, page: unknown, recognitionId: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return false;
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('navigate', {
+      page: typeof page === 'string' ? page : 'home',
+      recognitionId: typeof recognitionId === 'string' ? recognitionId : null
+    });
+    return true;
+  });
 }
 
 app.whenReady().then(() => {
@@ -896,7 +943,7 @@ app.whenReady().then(() => {
     onStopCapture: () => {
       void captureController?.stop('已从托盘停止采集');
     },
-    onQuit: () => app.quit()
+    onQuit: () => requestQuit('托盘退出菜单')
   });
 
   try {
@@ -926,28 +973,78 @@ app.on('second-instance', () => {
   log('检测到第二个实例启动，已恢复并置前现有窗口');
 });
 
+// 所有窗口关闭时兜底触发统一退出流程；清理动作只在 before-quit 执行一次。
+// 注意：注册了 window-all-closed 后 Electron 不再自动退出，因此退出流程中的最后一步必须显式结束进程。
 app.on('window-all-closed', () => {
-  previewController?.dispose();
-  captureController?.dispose();
-  supervisor?.shutdown();
-  app.quit();
+  if (quitInProgress) {
+    log('所有窗口已关闭，退出清理已完成，结束进程');
+    app.exit(0);
+    return;
+  }
+  requestQuit('所有窗口已关闭');
 });
 
 // 终端 / 系统发送的退出信号也走统一清理路径，避免留下无主 Java/Electron 进程
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     log(`收到 ${signal}，准备退出`);
-    app.quit();
+    requestQuit(`收到 ${signal} 信号`);
   });
 }
 
 app.on('before-quit', () => {
+  if (quitCleanupDone) {
+    return;
+  }
+  quitCleanupDone = true;
+  log(`执行退出清理：${quitReason || '未记录原因'}`);
   globalShortcut.unregisterAll();
   // 先让面板停止拦截窗口关闭，否则 quit 会被面板的 close 处理取消，进程留在后台
   panelController?.beginQuit();
-  // 退出前先释放试听，避免留下仍在传输的上游连接
-  previewController?.dispose();
-  captureController?.dispose();
+  // 停止采集（销毁隐藏采集窗口并清理临时片段）与试听（中止上游流并清空缓冲）
+  try {
+    const captureStatus = captureController?.getStatus();
+    void captureController?.stop('应用退出，采集已停止');
+    captureController?.dispose();
+    if (captureStatus && captureStatus.state !== 'IDLE') {
+      log(`退出清理：已停止采集（原状态=${captureStatus.state}）`);
+    } else {
+      log('退出清理：采集当前未运行');
+    }
+  } catch (error) {
+    log(`退出清理：停止采集失败：${describeError(error)}`);
+  }
+  try {
+    previewController?.dispose();
+    panelController?.broadcast('preview:released', {
+      reason: '应用退出',
+      releasedAt: new Date().toISOString()
+    });
+    log('退出清理：已释放试听资源');
+  } catch (error) {
+    log(`退出清理：释放试听失败：${describeError(error)}`);
+  }
+  try {
+    const cancelled = downloadManager?.shutdown('应用退出') ?? 0;
+    log(`退出清理：已中止进行中的下载任务 ${cancelled} 个`);
+  } catch (error) {
+    log(`退出清理：中止下载任务失败：${describeError(error)}`);
+  }
+  try {
+    const backendCleaned = supervisor?.shutdown() ?? true;
+    if (backendCleaned) {
+      log('退出清理：本应用启动的后端已结束或无需清理');
+    } else {
+      log('退出清理：后端进程清理失败，已保留 PID 文件与错误日志，请检查是否仍有 Java 进程存活');
+    }
+  } catch (error) {
+    log(`退出清理：结束后端异常：${describeError(error)}`);
+  }
+  panelController?.destroy();
   trayController?.destroy();
-  supervisor?.shutdown();
+  log('退出清理：窗口与托盘资源已释放');
+});
+
+app.on('will-quit', () => {
+  log('MusicBridge 即将退出');
 });

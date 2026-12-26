@@ -62,10 +62,8 @@ export function RecognitionHistorySection(props: RecognitionHistorySectionProps)
 
   return (
     <section>
-      <h2>识别历史</h2>
-      <p className="hint">
-        仅记录真实识别任务的终态（成功 / 未匹配 / 失败），独立于 24 小时任务清理；Mock 示例不会进入历史。
-      </p>
+      <h2>识别记录</h2>
+      <p className="hint">记录真实识别的终态结果（成功、无匹配或失败），便于回看与排查。</p>
       {!authenticated ? <p className="skipped">未登录：请先登录。</p> : null}
       {!backendReady ? <p className="failure">后端未连接（{STATE_LABEL[state]}）：识别历史加载已停用。</p> : null}
       <div className="actions">

@@ -1,15 +1,15 @@
 :root {
   color-scheme: dark;
-  --bg: #0f172a;
-  --card: #16203a;
-  --card-soft: #1c2947;
-  --line: #27344f;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
-  --danger: #f87171;
-  --warn: #fbbf24;
-  --ok: #34d399;
+  --bg: #111417;
+  --card: #1a1e23;
+  --card-soft: #23282f;
+  --line: #2c323a;
+  --text: #eef1f4;
+  --muted: #98a2ad;
+  --accent: #e6b36a;
+  --danger: #ef7b7b;
+  --warn: #e9b85c;
+  --ok: #72d39b;
 }
 
 * {
@@ -22,8 +22,8 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
-  font-size: 12px;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 12.5px;
 }
 
 #root {
@@ -33,17 +33,18 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   height: 100%;
-  padding: 10px 12px 8px;
+  padding: 12px 13px 10px;
   overflow-y: auto;
+  background: linear-gradient(180deg, #121518 0%, #0e1114 100%);
 }
 
 .panel-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 6px;
+  gap: 9px;
+  padding-bottom: 9px;
   border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
 }
@@ -133,17 +134,16 @@ body {
 .card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 12px;
+  padding: 10px 11px;
 }
 
 .card h3 {
-  margin: 0 0 6px;
-  font-size: 11px;
-  color: var(--muted);
+  margin: 0 0 7px;
+  font-size: 11.5px;
+  color: #b6bec7;
   font-weight: 600;
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
+  letter-spacing: 0.2px;
 }
 
 .status-card {
@@ -351,13 +351,37 @@ button.link:disabled {
 
 .panel-foot {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
+  gap: 6px;
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 10px;
+}
+
+.panel-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.panel-foot-actions .link {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.panel-foot-actions .link:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.panel-foot-actions .danger-link {
+  color: var(--danger);
+}
+
+.panel-foot-actions .danger-link:hover:not(:disabled) {
+  color: #ff9f9f;
 }
 
 /* ---------- M2 结果卡：封面 / 曲目 / 试听 / 合规 ---------- */
@@ -499,9 +523,9 @@ button.link:disabled {
 .preview-play {
   flex: none;
   min-width: 58px;
-  border: 1px solid var(--line);
-  background: var(--card-soft);
-  color: var(--text);
+  border: 1px solid rgba(230, 179, 106, 0.35);
+  background: rgba(230, 179, 106, 0.12);
+  color: var(--accent);
   border-radius: 999px;
   padding: 6px 12px;
   font-size: 12px;
@@ -586,3 +610,23 @@ button.link:disabled {
   display: none;
 }
 
+
+/* 主界面统一后的补充：结果卡操作、底部隐藏/退出语义 */
+.result-card .panel-actions {
+  margin-top: 8px;
+}
+
+.result-card .panel-actions .primary {
+  padding: 7px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #1b1308;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #f2c57c;
+}

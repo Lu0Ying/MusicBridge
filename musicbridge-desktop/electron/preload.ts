@@ -121,6 +121,15 @@ const api = {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   showPanel: () => ipcRenderer.invoke('panel:show'),
   hidePanel: () => ipcRenderer.invoke('panel:hide'),
+  quitApp: () => ipcRenderer.invoke('app:quit'),
+  openWorkbench: (page?: string, recognitionId?: string | null) =>
+    ipcRenderer.invoke('app:open-workbench', page ?? 'home', recognitionId ?? null),
+  onNavigate: (callback: (payload: { page: string; recognitionId: string | null }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { page: string; recognitionId: string | null }) =>
+      callback(payload);
+    ipcRenderer.on('navigate', listener);
+    return () => ipcRenderer.removeListener('navigate', listener);
+  },
   onStatus: (callback: (status: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
     ipcRenderer.on('backend:status', listener);

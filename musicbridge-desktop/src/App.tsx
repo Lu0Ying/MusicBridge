@@ -30,7 +30,12 @@ import {
   POLL_MAX_ATTEMPTS,
   POLL_MAX_DURATION_MS,
   POLL_MAX_NETWORK_ERRORS,
+  RECOGNITION_STATUS_LABEL,
   STATE_LABEL,
+  formatAlbum,
+  formatDurationMs,
+  formatExternalIds,
+  formatTime,
   pollDelayMs,
   sleep
 } from './lib/format';
@@ -45,10 +50,83 @@ import { LyricsViewer } from './components/LyricsViewer';
 import { formatErrorText } from './lib/errors';
 import { LocalMusicSection } from './components/LocalMusicSection';
 import { BackendProcessSection } from './components/BackendProcessSection';
-import { CaptureSection } from './components/CaptureSection';
 import { WebContextSection } from './components/WebContextSection';
+import { SongAcquisitionPanel } from './components/SongAcquisitionPanel';
 
 const LAST_RECOGNITION_KEY = 'musicbridge.lastRecognitionId';
+
+type PageKey = 'home' | 'library' | 'song' | 'lyrics' | 'settings';
+type LibraryTab = 'songs' | 'favorites' | 'playlists' | 'history';
+
+const NAV_ITEMS: Array<{ key: PageKey; label: string; caption: string }> = [
+  { key: 'home', label: '首页', caption: '快速识别与最近动态' },
+  { key: 'library', label: '曲库', caption: '歌曲、收藏与歌单' },
+  { key: 'song', label: '歌曲详情', caption: '试听、下载与歌词' },
+  { key: 'lyrics', label: '歌词', caption: '同步歌词与翻译' },
+  { key: 'settings', label: '设置', caption: '服务与扩展配置' }
+];
+
+const PAGE_TITLES: Record<PageKey, { title: string; subtitle: string }> = {
+  home: { title: '首页', subtitle: '快速识别正在播放的音乐，继续浏览你的曲库' },
+  library: { title: '曲库', subtitle: '已入库歌曲、收藏、简单歌单与识别历史' },
+  song: { title: '歌曲详情', subtitle: '歌曲信息、合法来源获取、歌词与本地文件' },
+  lyrics: { title: '歌词', subtitle: '原文、翻译、音译与逐行时间轴同步' },
+  settings: { title: '设置', subtitle: '识别服务、翻译与 AI、浏览器扩展及本地服务状态' }
+};
+
+function NavIcon({ name }: { name: PageKey }): JSX.Element {
+  const common = {
+    width: 18,
+    height: 18,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true
+  };
+  if (name === 'home') {
+    return (
+      <svg {...common}>
+        <path d="M3.5 10.5 12 3.5l8.5 7" />
+        <path d="M5.5 9.5V20h13V9.5" />
+        <path d="M9.5 20v-5.5h5V20" />
+      </svg>
+    );
+  }
+  if (name === 'library') {
+    return (
+      <svg {...common}>
+        <path d="M4 5.5h4v4H4zM4 14.5h4v4H4z" />
+        <path d="M11 6.5h9M11 10.5h9M11 16.5h9M11 20h9" />
+      </svg>
+    );
+  }
+  if (name === 'song') {
+    return (
+      <svg {...common}>
+        <path d="M9 18V6l10-2v12" />
+        <circle cx="6.5" cy="18" r="2.5" />
+        <circle cx="16.5" cy="16" r="2.5" />
+      </svg>
+    );
+  }
+  if (name === 'lyrics') {
+    return (
+      <svg {...common}>
+        <path d="M5 7h14M5 12h10M5 17h6" />
+        <path d="M17 15.5 20.5 19" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18" />
+    </svg>
+  );
+}
 
 export default function App(): JSX.Element {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -91,6 +169,8 @@ export default function App(): JSX.Element {
     title: string | null;
     durationMs: number | null;
   } | null>(null);
+  const [page, setPage] = useState<PageKey>('home');
+  const [libraryTab, setLibraryTab] = useState<LibraryTab>('songs');
   const [capture, setCapture] = useState<CaptureStatus | null>(null);
   const [selectedWebContextId, setSelectedWebContextId] = useState<string | null>(null);
   const [webContextRefreshKey, setWebContextRefreshKey] = useState(0);
@@ -701,178 +781,829 @@ export default function App(): JSX.Element {
     }
   }
 
-  const health = status?.health ?? null;
-  const ready = status?.ready ?? null;
+  // 悬浮面板发起「在工作台查看」时跳转到对应页面；必要时加载当前识别任务
+  useEffect(() => {
+    const off = window.musicbridge.onNavigate((payload) => {
+      const nextPage: PageKey =
+        payload.page === 'library' ? 'library'
+          : payload.page === 'settings' ? 'settings'
+            : payload.page === 'song' ? 'song'
+              : payload.page === 'lyrics' ? 'lyrics'
+                : 'home';
+      if (payload.recognitionId) {
+        const recognitionId = payload.recognitionId;
+        setTaskIdInput(recognitionId);
+        void (async () => {
+          try {
+            const outcome = await window.musicbridge.getRecognition(recognitionId);
+            if (outcome.ok && outcome.task) {
+              applyTask(outcome.task);
+              const recordingId = outcome.task.candidates[0]?.recordingId;
+              if (recordingId) {
+                setPage('song');
+                await openLibraryDetail(recordingId);
+                return;
+              }
+            }
+          } catch {
+            // 无法读取识别结果时仍进入首页显示当前状态
+          }
+          setPage('home');
+        })();
+        return;
+      }
+      setPage(nextPage);
+    });
+    return off;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function openDetailFromList(recordingId: string): void {
+    setPage('song');
+    void openLibraryDetail(recordingId);
+  }
+
+  function openLyricsFromAnywhere(
+    recordingId: string,
+    title: string | null,
+    durationMs: number | null
+  ): void {
+    setLyricsTarget({ recordingId, title, durationMs });
+    setPage('lyrics');
+  }
+
+  function switchLibraryTab(tab: LibraryTab): void {
+    setLibraryTab(tab);
+    if (tab === 'songs' && libraryFavoriteOnly) {
+      void handleLibraryModeChange(false);
+    } else if (tab === 'favorites' && !libraryFavoriteOnly) {
+      void handleLibraryModeChange(true);
+    }
+  }
+
+  function showPanel(): void {
+    void window.musicbridge.showPanel();
+  }
+
+  function quitApplication(): void {
+    void window.musicbridge.quitApp();
+  }
+
   const state = status?.state ?? 'DOWN';
   const mockTask = recognitionTask !== null && isMockProvider(recognitionTask.providerId);
   const alreadyConfirmed =
     confirmResult !== null && selectedCandidateId !== null && confirmResult.candidateId === selectedCandidateId;
 
+  const recognizerReady = recognizer?.status === 'READY';
+  const recognizerNoKey = recognizer?.status === 'NO_KEY';
+  const captureState = capture?.state ?? 'IDLE';
+  const captureRecognition = capture?.recognition ?? null;
+  const homeCandidates = recognitionTask?.candidates ?? [];
+  const homeSelectedCandidate =
+    homeCandidates.find((candidate) => candidate.candidateId === selectedCandidateId)
+    ?? homeCandidates[0]
+    ?? null;
+  const homeDisplayTitle =
+    homeSelectedCandidate?.title
+    ?? captureRecognition?.candidates[0]?.title
+    ?? null;
+  const homeDisplayArtists =
+    homeSelectedCandidate?.artists
+    ?? captureRecognition?.candidates[0]?.artists
+    ?? [];
+  const homeDisplayAlbum =
+    homeSelectedCandidate?.album
+    ?? captureRecognition?.candidates[0]?.album
+    ?? null;
+  const homeStatusLabel = recognitionTask
+    ? RECOGNITION_STATUS_LABEL[recognitionTask.status]
+    : captureRecognition
+      ? (RECOGNITION_STATUS_LABEL[captureRecognition.status as keyof typeof RECOGNITION_STATUS_LABEL] ?? captureRecognition.status)
+      : capture && captureState !== 'IDLE'
+        ? capture.message
+        : '等待开始';
+  const recentSongs = libraryPage?.items.slice(0, 4) ?? [];
+
   return (
-    <main className="app">
-      <header className="masthead">
-        <div>
-          <h1>MusicBridge</h1>
-          <p className="subtitle">Phase 2.1 曲库专辑与详情 · Electron + React + TypeScript</p>
-        </div>
-        <div className={`state state-${state.toLowerCase()}`}>{STATE_LABEL[state]}</div>
-      </header>
+    <>
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">♪</div>
+            <div className="brand-text">
+              <strong>MusicBridge</strong>
+              <span>本地音乐识别</span>
+            </div>
+          </div>
 
-      <ConnectionConfigSection
-        config={config}
-        input={input}
-        busy={busy}
-        onInputChange={setInput}
-        onSave={() => void handleSave()}
-      />
+          <nav className="side-nav" aria-label="主导航">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`nav-item${page === item.key ? ' active' : ''}`}
+                aria-current={page === item.key ? 'page' : undefined}
+                onClick={() => setPage(item.key)}
+              >
+                <span className="nav-icon"><NavIcon name={item.key} /></span>
+                <span className="nav-label">
+                  <strong>{item.label}</strong>
+                  <small>{item.caption}</small>
+                </span>
+              </button>
+            ))}
+          </nav>
 
-      <BackendStatusSection
-        config={config}
-        status={status}
-        busy={busy}
-        onRefresh={() => void handleRefresh()}
-      />
+          <div className="side-bottom">
+            <button type="button" className="capture-entry" onClick={showPanel}>
+              <span className="capture-entry-icon" aria-hidden="true">🎙</span>
+              <span>
+                <strong>快速识别</strong>
+                <small>呼出悬浮识别面板</small>
+              </span>
+            </button>
+            <div className="side-status">
+              <div className={`backend-indicator state-${state.toLowerCase()}`}>
+                <span className="status-dot" aria-hidden="true" />
+                <span>{backendReady ? '本地服务已就绪' : STATE_LABEL[state]}</span>
+              </div>
+              <button type="button" className="link" onClick={() => void handleRefresh()} disabled={busy !== ''}>
+                {busy === 'refresh' ? '检查中…' : '检查连接'}
+              </button>
+            </div>
+            <button type="button" className="quit-button" onClick={quitApplication}>
+              退出 MusicBridge
+            </button>
+          </div>
+        </aside>
 
-      <CaptureSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-        capture={capture}
-        appInfo={appInfo}
-        recognizer={recognizer}
-        onOpenPanel={() => void window.musicbridge.showPanel()}
-        onRefreshRecognizer={() => void refreshRecognizer()}
-      />
+        <main className="workspace">
+          <header className="topbar">
+            <div className="topbar-title">
+              <h1>{PAGE_TITLES[page].title}</h1>
+              <p>{PAGE_TITLES[page].subtitle}</p>
+            </div>
+            <div className="topbar-actions">
+              <span className={`topbar-status state-${state.toLowerCase()}`}>
+                <span className="status-dot" aria-hidden="true" />
+                {STATE_LABEL[state]}
+              </span>
+              <button type="button" className="primary-pill" onClick={showPanel}>
+                <span aria-hidden="true">🎙</span> 快速识别
+              </button>
+            </div>
+          </header>
 
-      <ClipSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-        busy={busy}
-        clipBusy={clipBusy}
-        retentionDays={retentionDays}
-        clipSelection={clipSelection}
-        consent={consent}
-        clipResult={clipResult}
-        clipError={clipError}
-        onRetentionDaysChange={setRetentionDays}
-        onSelectClip={() => void handleSelectClip()}
-        onCreateConsent={() => void handleCreateConsent()}
-        onUploadClip={() => void handleUploadClip()}
-      />
+          <div className="content-scroll">
+            {notice || evidenceFile ? (
+              <p className="notice page-notice">{notice || evidenceFile}</p>
+            ) : null}
 
-      <RecognitionSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-        clipId={recognitionClipId}
-        consentId={recognitionConsentId}
-        taskIdInput={taskIdInput}
-        submitting={recognitionSubmitting}
-        submit={recognitionSubmit}
-        task={recognitionTask}
-        error={recognitionError}
-        notice={recognitionNotice}
-        polling={polling}
-        pollProgress={pollProgress}
-        selectedCandidateId={selectedCandidateId}
-        confirming={confirming}
-        confirmResult={confirmResult}
-        onClipIdChange={setRecognitionClipId}
-        onConsentIdChange={setRecognitionConsentId}
-        onTaskIdChange={setTaskIdInput}
-        onSubmit={() => void handleSubmitRecognition()}
-        onQueryTask={() => void handleQueryTask()}
-        onStopPolling={handleStopPolling}
-        onSelectCandidate={setSelectedCandidateId}
-        onConfirm={() => void handleConfirmCandidate()}
-      />
+            {page === 'home' ? (
+              <div className="page home-page">
+                <section className="hero-card">
+                  <div className="hero-copy">
+                    <span className="eyebrow">正在看视频？</span>
+                    <h2>一键识别正在播放的音乐</h2>
+                    <p>
+                      MusicBridge 会采集系统正在播放的声音，截取 10 秒片段用于识别歌曲，
+                      不录制整段视频，也不会持续录音。
+                    </p>
+                    <div className="hero-actions">
+                      <button type="button" className="primary-pill large" onClick={showPanel}>
+                        <span aria-hidden="true">▶</span> 快速开始识别
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-button"
+                        onClick={() => {
+                          setLibraryTab('songs');
+                          setPage('library');
+                        }}
+                      >
+                        浏览曲库
+                      </button>
+                    </div>
+                    <p className="hero-note">
+                      快捷键 {appInfo?.captureShortcut ?? 'Control+Shift+M'} 可随时呼出或隐藏悬浮面板
+                    </p>
+                  </div>
+                  <div className="hero-panel">
+                    <div className="hero-status-row">
+                      <span className="status-label">识别服务</span>
+                      <strong className={recognizerReady ? 'text-ok' : recognizerNoKey ? 'text-warn' : 'text-muted'}>
+                        {recognizer?.status === 'READY'
+                          ? '已就绪（AudD）'
+                          : recognizer?.status === 'NO_KEY'
+                            ? '未配置 AudD Token'
+                            : recognizer
+                              ? '暂不可用'
+                              : '读取中…'}
+                      </strong>
+                    </div>
+                    <div className="hero-status-row">
+                      <span className="status-label">本地后端</span>
+                      <strong className={backendReady ? 'text-ok' : 'text-warn'}>
+                        {backendReady ? '已就绪 · 仅本机访问' : STATE_LABEL[state]}
+                      </strong>
+                    </div>
+                    <div className="hero-status-row">
+                      <span className="status-label">采集状态</span>
+                      <strong>{capture?.message ?? '尚未开始'}</strong>
+                    </div>
+                    {recognizerNoKey ? (
+                      <button type="button" className="inline-cta" onClick={() => setPage('settings')}>
+                        去设置填写 AudD Token →
+                      </button>
+                    ) : (
+                      <button type="button" className="inline-cta" onClick={showPanel}>
+                        打开悬浮面板，开始一次识别 →
+                      </button>
+                    )}
+                  </div>
+                </section>
 
-      <WebContextSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-        selectedContextId={selectedWebContextId}
-        refreshKey={webContextRefreshKey}
-        onSelectContext={setSelectedWebContextId}
-        onUseContext={handleUseWebContext}
-      />
+                <section className="home-section">
+                  <div className="section-head">
+                    <h2>当前识别状态</h2>
+                    <button type="button" className="link" onClick={showPanel}>
+                      打开悬浮面板
+                    </button>
+                  </div>
+                  <div className="now-card">
+                    <div className="now-info">
+                      <span className={`status-pill status-${(recognitionTask?.status ?? capture?.state ?? 'IDLE').toLowerCase()}`}>
+                        {homeStatusLabel}
+                      </span>
+                      <strong className="now-title">
+                        {homeDisplayTitle ?? '还没有识别结果'}
+                      </strong>
+                      <span className="now-meta">
+                        {homeDisplayTitle
+                          ? `${homeDisplayArtists.join(' / ') || '未知艺人'}${homeDisplayAlbum ? ` · ${homeDisplayAlbum}` : ''}`
+                          : '点击「快速开始识别」，用悬浮面板捕获系统音频并识别歌曲。'}
+                      </span>
+                      {capture?.message && captureState !== 'IDLE' ? (
+                        <span className="now-meta">{capture.message}</span>
+                      ) : null}
+                      {recognitionTask?.error ? (
+                        <span className="now-error">{recognitionTask.error.message}</span>
+                      ) : null}
+                    </div>
+                    <div className="now-actions">
+                      {recognitionTask && recognitionTask.status === 'SUCCEEDED' && selectedCandidateId && !mockTask ? (
+                        <button
+                          type="button"
+                          className="primary-pill"
+                          disabled={confirming || alreadyConfirmed}
+                          onClick={() => void handleConfirmCandidate()}
+                        >
+                          {alreadyConfirmed ? '已加入曲库' : confirming ? '确认中…' : '确认并加入曲库'}
+                        </button>
+                      ) : null}
+                      {recognitionTask && homeCandidates.length > 0 ? (
+                        <button
+                          type="button"
+                          className="ghost-button"
+                          onClick={() => setPage('settings')}
+                        >
+                          查看识别设置
+                        </button>
+                      ) : (
+                        <button type="button" className="ghost-button" onClick={showPanel}>
+                          在面板中查看
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {recognitionTask && homeCandidates.length > 1 ? (
+                    <p className="muted-text">
+                      共 {homeCandidates.length} 个候选；可在下方「高级识别」中查看并确认完整结果。
+                    </p>
+                  ) : null}
+                </section>
 
-      <RecognitionHistorySection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-      />
+                <section className="home-section">
+                  <div className="section-head">
+                    <h2>最近识别的歌曲</h2>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        setLibraryTab('songs');
+                        setPage('library');
+                      }}
+                    >
+                      全部曲库
+                    </button>
+                  </div>
+                  {recentSongs.length > 0 ? (
+                    <div className="recent-grid">
+                      {recentSongs.map((item, index) => (
+                        <button
+                          type="button"
+                          className="recent-song"
+                          key={item.recording.recordingId}
+                          onClick={() => openDetailFromList(item.recording.recordingId)}
+                        >
+                          <div className={`recent-cover cover-tone-${index % 4}`} aria-hidden="true">
+                            {item.recording.title.slice(0, 1) || '♪'}
+                          </div>
+                          <strong>{item.recording.title}</strong>
+                          <span>{item.recording.artists.join(' / ') || '未知艺人'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty-state compact">
+                      <div className="empty-icon" aria-hidden="true">♪</div>
+                      <strong>还没有识别记录</strong>
+                      <p>开始一次快速识别并确认候选歌曲后，它会出现在这里。</p>
+                      <button type="button" className="primary-pill" onClick={showPanel}>
+                        快速开始识别
+                      </button>
+                    </div>
+                  )}
+                </section>
 
-      <LibrarySection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-        page={libraryPage}
-        error={libraryError}
-        loading={libraryLoading}
-        detailId={libraryDetailId}
-        detail={libraryDetail}
-        detailLoading={libraryDetailLoading}
-        detailError={libraryDetailError}
-        favoriteOnly={libraryFavoriteOnly}
-        recordingContexts={libraryContexts}
-        onOpenWebContext={(contextId) => void openWebContextFromLibrary(contextId)}
-        onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
-        onOpenLyrics={(recordingId, title, durationMs) =>
-          setLyricsTarget({ recordingId, title, durationMs })
-        }
-        onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
-        onLoadPage={(page) => void loadLibrary(page)}
-        onOpenDetail={(recordingId) => void openLibraryDetail(recordingId)}
-        onCloseDetail={closeLibraryDetail}
-      />
+                <section className="home-section">
+                  <div className="section-head">
+                    <h2>常用入口</h2>
+                  </div>
+                  <div className="entry-grid">
+                    <button
+                      type="button"
+                      className="entry-tile"
+                      onClick={() => {
+                        setLibraryTab('songs');
+                        setPage('library');
+                      }}
+                    >
+                      <strong>我的曲库</strong>
+                      <span>{libraryPage ? `共 ${libraryPage.totalElements} 首歌曲` : '查看已入库歌曲'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="entry-tile"
+                      onClick={() => {
+                        setLibraryTab('favorites');
+                        setPage('library');
+                      }}
+                    >
+                      <strong>收藏</strong>
+                      <span>快速找到收藏的歌曲</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="entry-tile"
+                      onClick={() => {
+                        setLibraryTab('playlists');
+                        setPage('library');
+                      }}
+                    >
+                      <strong>歌单</strong>
+                      <span>管理简单歌单</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="entry-tile"
+                      onClick={() => {
+                        setLibraryTab('history');
+                        setPage('library');
+                      }}
+                    >
+                      <strong>识别历史</strong>
+                      <span>查看成功、无匹配与失败记录</span>
+                    </button>
+                    <button type="button" className="entry-tile" onClick={() => setPage('lyrics')}>
+                      <strong>歌词</strong>
+                      <span>同步歌词、翻译与音译</span>
+                    </button>
+                    <button type="button" className="entry-tile" onClick={() => setPage('settings')}>
+                      <strong>设置</strong>
+                      <span>识别服务与扩展连接</span>
+                    </button>
+                  </div>
+                </section>
 
-      <LocalMusicSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-      />
+                <details className="advanced-box">
+                  <summary>高级识别：本地音频文件 / 手动查询任务</summary>
+                  <div className="advanced-body advanced-recognition">
+                    <ClipSection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      state={state}
+                      busy={busy}
+                      clipBusy={clipBusy}
+                      retentionDays={retentionDays}
+                      clipSelection={clipSelection}
+                      consent={consent}
+                      clipResult={clipResult}
+                      clipError={clipError}
+                      onRetentionDaysChange={setRetentionDays}
+                      onSelectClip={() => void handleSelectClip()}
+                      onCreateConsent={() => void handleCreateConsent()}
+                      onUploadClip={() => void handleUploadClip()}
+                    />
+                    <RecognitionSection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      state={state}
+                      clipId={recognitionClipId}
+                      consentId={recognitionConsentId}
+                      taskIdInput={taskIdInput}
+                      submitting={recognitionSubmitting}
+                      submit={recognitionSubmit}
+                      task={recognitionTask}
+                      error={recognitionError}
+                      notice={recognitionNotice}
+                      polling={polling}
+                      pollProgress={pollProgress}
+                      selectedCandidateId={selectedCandidateId}
+                      confirming={confirming}
+                      confirmResult={confirmResult}
+                      onClipIdChange={setRecognitionClipId}
+                      onConsentIdChange={setRecognitionConsentId}
+                      onTaskIdChange={setTaskIdInput}
+                      onSubmit={() => void handleSubmitRecognition()}
+                      onQueryTask={() => void handleQueryTask()}
+                      onStopPolling={handleStopPolling}
+                      onSelectCandidate={setSelectedCandidateId}
+                      onConfirm={() => void handleConfirmCandidate()}
+                    />
+                  </div>
+                </details>
+              </div>
+            ) : null}
 
-      <PlaylistSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-      />
+            {page === 'library' ? (
+              <div className="page library-page">
+                <div className="tabs page-tabs" role="tablist" aria-label="曲库分类">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libraryTab === 'songs'}
+                    className={`tab${libraryTab === 'songs' ? ' active' : ''}`}
+                    onClick={() => switchLibraryTab('songs')}
+                  >
+                    已入库歌曲
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libraryTab === 'favorites'}
+                    className={`tab${libraryTab === 'favorites' ? ' active' : ''}`}
+                    onClick={() => switchLibraryTab('favorites')}
+                  >
+                    收藏
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libraryTab === 'playlists'}
+                    className={`tab${libraryTab === 'playlists' ? ' active' : ''}`}
+                    onClick={() => switchLibraryTab('playlists')}
+                  >
+                    歌单
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={libraryTab === 'history'}
+                    className={`tab${libraryTab === 'history' ? ' active' : ''}`}
+                    onClick={() => switchLibraryTab('history')}
+                  >
+                    识别历史
+                  </button>
+                </div>
 
-      <SettingsSection
-        authenticated={authenticated}
-        backendReady={backendReady}
-        state={status?.state ?? 'DOWN'}
-      />
+                {libraryTab === 'songs' || libraryTab === 'favorites' ? (
+                  <LibrarySection
+                    authenticated={authenticated}
+                    backendReady={backendReady}
+                    state={state}
+                    page={libraryPage}
+                    error={libraryError}
+                    loading={libraryLoading}
+                    favoriteOnly={libraryFavoriteOnly}
+                    onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
+                    onOpenLyrics={openLyricsFromAnywhere}
+                    onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
+                    onLoadPage={(targetPage) => void loadLibrary(targetPage)}
+                    onOpenDetail={openDetailFromList}
+                  />
+                ) : null}
 
-      {lyricsTarget ? (
-        <LyricsViewer
-          recordingId={lyricsTarget.recordingId}
-          title={lyricsTarget.title}
-          durationMs={lyricsTarget.durationMs}
-          onClose={() => setLyricsTarget(null)}
-        />
-      ) : null}
+                {libraryTab === 'playlists' ? (
+                  <div className="subview">
+                    <PlaylistSection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      state={state}
+                    />
+                  </div>
+                ) : null}
 
-      <BackendProcessSection
-        status={status}
-        busy={busy}
-        onStart={() => void handleStart()}
-        onStop={() => void handleStop()}
-        onCapture={() => void handleCapture()}
-      />
+                {libraryTab === 'history' ? (
+                  <div className="subview">
+                    <RecognitionHistorySection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      state={state}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
-      <footer>
-        {notice ? <p className="notice">{notice}</p> : null}
-        {evidenceFile ? <p className="notice">{evidenceFile}</p> : null}
-        <p>
-          证据目录：<code>{evidenceDir || '加载中…'}</code>
-        </p>
-        <p>
-          Electron {window.musicbridge.versions.electron} · Node {window.musicbridge.versions.node} · Chromium{' '}
-          {window.musicbridge.versions.chrome}
-        </p>
-      </footer>
-    </main>
+            {page === 'song' ? (
+              <div className="page song-page">
+                {!libraryDetailId ? (
+                  <div className="empty-state">
+                    <div className="empty-icon" aria-hidden="true">♪</div>
+                    <strong>选择一首歌曲查看详情</strong>
+                    <p>从曲库或首页最近识别中选择歌曲，即可查看封面、歌曲信息、试听入口、歌词与合法来源下载。</p>
+                    <button
+                      type="button"
+                      className="primary-pill"
+                      onClick={() => {
+                        setLibraryTab('songs');
+                        setPage('library');
+                      }}
+                    >
+                      去曲库选择
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {!backendReady && libraryDetail ? (
+                      <p className="failure">后端未连接：以下为断开前读取的详情，可能已过期。</p>
+                    ) : null}
+                    {libraryDetailLoading ? <p className="skipped">歌曲详情加载中…</p> : null}
+                    {libraryDetailError ? <p className="failure">{libraryDetailError}</p> : null}
+                    {libraryDetail ? (
+                      <>
+                        <section className="song-hero">
+                          <div className={`song-hero-cover cover-tone-${libraryDetail.recording.title.length % 4}`} aria-hidden="true">
+                            <span>{libraryDetail.recording.title.slice(0, 1) || '♪'}</span>
+                          </div>
+                          <div className="song-hero-info">
+                            <span className="eyebrow">已入库歌曲</span>
+                            <h2>{libraryDetail.recording.title}</h2>
+                            <p className="song-hero-artists">
+                              {libraryDetail.recording.artists.length > 0
+                                ? libraryDetail.recording.artists.join(' / ')
+                                : '未知艺人'}
+                            </p>
+                            <p className="song-hero-album">
+                              专辑 · {formatAlbum(libraryDetail.release)}
+                              {libraryDetail.release?.isLocalPlaceholder ? (
+                                <span className="local-badge">本地占位</span>
+                              ) : null}
+                            </p>
+                            <div className="hero-actions">
+                              <button type="button" className="primary-pill" onClick={showPanel}>
+                                <span aria-hidden="true">▶</span> 试听
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost-button"
+                                onClick={() =>
+                                  openLyricsFromAnywhere(
+                                    libraryDetail.recording.recordingId,
+                                    libraryDetail.recording.title,
+                                    libraryDetail.recording.durationMs
+                                  )
+                                }
+                              >
+                                查看歌词
+                              </button>
+                              <button
+                                type="button"
+                                className={`ghost-button${libraryDetail.favorite ? ' is-active' : ''}`}
+                                onClick={() =>
+                                  void handleToggleFavorite(
+                                    libraryDetail.recording.recordingId,
+                                    !libraryDetail.favorite
+                                  )
+                                }
+                              >
+                                {libraryDetail.favorite ? '★ 已收藏' : '☆ 收藏'}
+                              </button>
+                            </div>
+                            <p className="hero-note">
+                              试听由悬浮识别面板提供 30 秒合规片段；点击「试听」会打开悬浮面板。
+                            </p>
+                          </div>
+                        </section>
+
+                        <div className="song-layout">
+                          <div className="song-main">
+                            <SongAcquisitionPanel
+                              recordingId={libraryDetail.recording.recordingId}
+                              title={libraryDetail.recording.title}
+                              artists={libraryDetail.recording.artists}
+                              authenticated={authenticated}
+                              backendReady={backendReady}
+                            />
+                          </div>
+                          <aside className="song-side">
+                            <section className="info-panel">
+                              <h3>歌曲信息</h3>
+                              <div className="info-list">
+                                <div className="info-row">
+                                  <span>时长</span>
+                                  <strong>{formatDurationMs(libraryDetail.recording.durationMs)}</strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>版本</span>
+                                  <strong>{libraryDetail.recording.versionType || '—'}</strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>来源</span>
+                                  <strong>{libraryDetail.source ?? '识别确认加入'}</strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>加入时间</span>
+                                  <strong>{libraryDetail.addedAt ? formatTime(libraryDetail.addedAt) : '—'}</strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>外部标识</span>
+                                  <strong className="value-wrap">{formatExternalIds(libraryDetail.recording.externalIds)}</strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>专辑信息</span>
+                                  <strong>
+                                    {libraryDetail.release
+                                      ? `${libraryDetail.release.title}${libraryDetail.release.releaseDate ? ` · ${libraryDetail.release.releaseDate}` : ''}`
+                                      : '无关联发行'}
+                                  </strong>
+                                </div>
+                                <div className="info-row">
+                                  <span>Work</span>
+                                  <strong>
+                                    {libraryDetail.work.title}
+                                    {libraryDetail.work.language ? ` · ${libraryDetail.work.language}` : ''}
+                                  </strong>
+                                </div>
+                              </div>
+                              {libraryDetail.release?.isLocalPlaceholder ? (
+                                <p className="hint">该专辑为本地占位发行，仅由识别候选推导，未经外部权威核实。</p>
+                              ) : null}
+                              <details className="advanced-box subtle">
+                                <summary>技术标识</summary>
+                                <div className="advanced-body">
+                                  <div className="info-list">
+                                    <div className="info-row">
+                                      <span>Recording ID</span>
+                                      <strong className="value-wrap">{libraryDetail.recording.recordingId}</strong>
+                                    </div>
+                                    <div className="info-row">
+                                      <span>Work ID</span>
+                                      <strong className="value-wrap">{libraryDetail.work.workId}</strong>
+                                    </div>
+                                  </div>
+                                </div>
+                              </details>
+                            </section>
+
+                            <section className="info-panel">
+                              <h3>关联的网页上下文</h3>
+                              {libraryContexts.length === 0 ? (
+                                <p className="muted-text">该歌曲尚未关联浏览器网页上下文。</p>
+                              ) : (
+                                <div className="context-list">
+                                  {libraryContexts.map((context) => (
+                                    <div className="context-item" key={context.id}>
+                                      <strong>{context.pageTitle}</strong>
+                                      <span className="muted-text">{context.pageOrigin}</span>
+                                      <span className="muted-text value-wrap">{context.pageUrl}</span>
+                                      <button
+                                        type="button"
+                                        className="ghost-button small"
+                                        onClick={() => void openWebContextFromLibrary(context.id)}
+                                      >
+                                        打开网页
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </section>
+                          </aside>
+                        </div>
+                      </>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {page === 'lyrics' ? (
+              <div className="page lyrics-page-wrapper">
+                {lyricsTarget ? (
+                  <LyricsViewer
+                    embedded
+                    recordingId={lyricsTarget.recordingId}
+                    title={lyricsTarget.title}
+                    durationMs={lyricsTarget.durationMs}
+                    onClose={() => setLyricsTarget(null)}
+                  />
+                ) : (
+                  <div className="empty-state">
+                    <div className="empty-icon" aria-hidden="true">♫</div>
+                    <strong>选择一首歌曲查看歌词</strong>
+                    <p>歌词页支持原文、逐行时间轴同步、翻译与音译；从歌曲详情或下方曲库歌曲中进入。</p>
+                    {recentSongs.length > 0 ? (
+                      <div className="lyrics-pick-list">
+                        {recentSongs.map((item) => (
+                          <button
+                            key={item.recording.recordingId}
+                            type="button"
+                            className="ghost-button"
+                            onClick={() =>
+                              openLyricsFromAnywhere(
+                                item.recording.recordingId,
+                                item.recording.title,
+                                item.recording.durationMs
+                              )
+                            }
+                          >
+                            {item.recording.title} · 歌词
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="primary-pill"
+                        onClick={() => {
+                          setLibraryTab('songs');
+                          setPage('library');
+                        }}
+                      >
+                        去曲库选择歌曲
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {page === 'settings' ? (
+              <div className="page settings-page-wrapper">
+                <SettingsSection
+                  authenticated={authenticated}
+                  backendReady={backendReady}
+                  state={state}
+                  extensionSlot={(
+                    <WebContextSection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      state={state}
+                      selectedContextId={selectedWebContextId}
+                      refreshKey={webContextRefreshKey}
+                      onSelectContext={setSelectedWebContextId}
+                      onUseContext={handleUseWebContext}
+                    />
+                  )}
+                  localMusicSlot={(
+                    <LocalMusicSection
+                      authenticated={authenticated}
+                      backendReady={backendReady}
+                      embedded
+                    />
+                  )}
+                  advancedSlot={(
+                    <div className="advanced-settings-stack">
+                      <ConnectionConfigSection
+                        config={config}
+                        input={input}
+                        busy={busy}
+                        onInputChange={setInput}
+                        onSave={() => void handleSave()}
+                      />
+                      <BackendStatusSection
+                        config={config}
+                        status={status}
+                        busy={busy}
+                        onRefresh={() => void handleRefresh()}
+                      />
+                      <BackendProcessSection
+                        status={status}
+                        busy={busy}
+                        onStart={() => void handleStart()}
+                        onStop={() => void handleStop()}
+                        onCapture={() => void handleCapture()}
+                      />
+                    </div>
+                  )}
+                />
+              </div>
+            ) : null}
+          </div>
+        </main>
+      </div>
+    </>
   );
 }

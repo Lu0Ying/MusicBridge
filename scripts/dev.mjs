@@ -78,16 +78,30 @@ function mysqlHostPort(env) {
 
 function killTree(child) {
   if (!child?.pid) {
-    return;
+    return true;
   }
   if (isWindows) {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-  } else {
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // 已退出
+    const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      windowsHide: true,
+      stdio: 'ignore'
+    });
+    if (result.error) {
+      console.error(`[MusicBridge] 结束子进程 pid=${child.pid} 失败：${result.error.message}`);
+      return false;
     }
+    // taskkill 返回 128 通常表示进程已退出，不视为清理失败
+    if (result.status !== 0 && result.status !== 128) {
+      console.error(`[MusicBridge] 结束子进程 pid=${child.pid} 返回 ${result.status}，请检查是否仍有残留进程`);
+      return false;
+    }
+    return true;
+  }
+  try {
+    child.kill('SIGTERM');
+    return true;
+  } catch (error) {
+    console.error(`[MusicBridge] 结束子进程 pid=${child.pid} 失败：${error instanceof Error ? error.message : String(error)}`);
+    return false;
   }
 }
 
@@ -159,7 +173,8 @@ if (await backendReady()) {
 
   const command = isWindows ? 'mvnw.cmd' : './mvnw';
   const args = ['-q', 'spring-boot:run'];
-  const childEnv = { ...process.env, ...env };
+  // 显式环境变量优先于 .env，便于临时切换数据库或端口（不改变默认本地配置）
+  const childEnv = { ...env, ...process.env };
   backendChild = spawn(command, args, {
     cwd: backendDir,
     env: childEnv,
@@ -187,7 +202,7 @@ if (await backendReady()) {
 
   const startedAt = Date.now();
   let lastNotice = 0;
-  while (Date.now() - startedAt < 180000) {
+  while (Date.now() - startedAt < 300000) {
     if (await backendReady()) {
       console.log(`[MusicBridge] 后端已就绪（${((Date.now() - startedAt) / 1000).toFixed(1)}s）`);
       break;
@@ -208,7 +223,7 @@ if (await backendReady()) {
       ? readFileSync(logPath, 'utf-8').trim().split(/\r?\n/).slice(-12).join('\n')
       : '';
     await stopBackend();
-    fail(`后端在 180 秒内未就绪。最近日志：\n${tail}\n\n请检查 MySQL 是否运行、Java 是否为 21。`);
+    fail(`后端在 300 秒内未就绪。最近日志：\n${tail}\n\n请检查 MySQL 是否运行、Java 是否为 21。`);
   }
 }
 

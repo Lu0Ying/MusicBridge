@@ -463,7 +463,7 @@ export function PanelApp(): JSX.Element {
         <button
           type="button"
           className="panel-close"
-          title="隐藏面板（会停止采集与试听）"
+          title="隐藏面板（停止采集与试听，不退出应用；可用快捷键再次呼出）"
           onClick={() => void window.musicbridge.hidePanel()}
         >
           ×
@@ -585,8 +585,17 @@ export function PanelApp(): JSX.Element {
             )}
 
             {recognition.candidates.length > 1 ? (
-              <p className="hint">共 {recognition.candidates.length} 个候选，面板展示最匹配的一条。</p>
+              <p className="hint">共 {recognition.candidates.length} 个候选，面板展示最匹配的一条；完整候选请在工作台查看。</p>
             ) : null}
+            <div className="panel-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void window.musicbridge.openWorkbench('home', recognition.recognitionId)}
+              >
+                在工作台查看歌曲详情
+              </button>
+            </div>
 
             <div className="preview-row">
               <button
@@ -738,10 +747,22 @@ export function PanelApp(): JSX.Element {
       </section>
 
       <footer className="panel-foot">
-        <button type="button" className="link" onClick={() => void window.musicbridge.showPanel()}>
-          面板置顶中
-        </button>
-        <span>关闭面板会停止采集与试听</span>
+        <div className="panel-foot-actions">
+          <button type="button" className="link" onClick={() => void window.musicbridge.openWorkbench('home')}>
+            打开工作台
+          </button>
+          <button type="button" className="link" onClick={() => void window.musicbridge.hidePanel()}>
+            隐藏面板
+          </button>
+          <button
+            type="button"
+            className="link danger-link"
+            onClick={() => void window.musicbridge.quitApp()}
+          >
+            退出 MusicBridge
+          </button>
+        </div>
+        <span>隐藏面板不退出应用，可随时用快捷键呼出</span>
       </footer>
     </div>
   );

@@ -19,6 +19,8 @@ export interface LyricsViewerProps {
   title: string | null;
   durationMs: number | null;
   onClose: () => void;
+  /** 嵌入主界面「歌词」页面时使用页面布局而不是弹层 */
+  embedded?: boolean;
 }
 
 function formatMs(ms: number): string {
@@ -30,7 +32,7 @@ function formatMs(ms: number): string {
 
 /** 歌词查看弹层：原文/翻译/音译逐行对照 + 时间轴同步高亮（复用 M4 时间轴控制） */
 export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
-  const { recordingId, title, durationMs, onClose } = props;
+  const { recordingId, title, durationMs, onClose, embedded = false } = props;
   const [lyrics, setLyrics] = useState<LyricsView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -356,18 +358,25 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
   }
 
   return (
-    <div className="detail-overlay" role="presentation" onClick={onClose}>
+    <div
+      className={embedded ? 'lyrics-page' : 'detail-overlay'}
+      role={embedded ? undefined : 'presentation'}
+      onClick={embedded ? undefined : onClose}
+    >
       <div
-        className="detail-panel lyrics-panel"
-        role="dialog"
-        aria-modal="true"
+        className={embedded ? 'lyrics-panel lyrics-panel-embedded' : 'detail-panel lyrics-panel'}
+        role={embedded ? undefined : 'dialog'}
+        aria-modal={embedded ? undefined : 'true'}
         aria-label="歌词"
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="detail-head">
-          <h3>歌词{title ? ` · ${title}` : ''}</h3>
+        <header className={embedded ? 'detail-head lyrics-page-head' : 'detail-head'}>
+          <div>
+            <h3>{title ?? '歌词'}</h3>
+            <p className="hint">原文、翻译、音译与时间轴同步</p>
+          </div>
           <button type="button" className="detail-close" onClick={onClose}>
-            关闭
+            {embedded ? '关闭当前歌曲' : '关闭'}
           </button>
         </header>
 

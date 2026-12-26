@@ -1070,6 +1070,9 @@ export interface MusicBridgeApi {
   getAppInfo: () => Promise<AppInfo>;
   showPanel: () => Promise<void>;
   hidePanel: () => Promise<void>;
+  quitApp: () => Promise<void>;
+  openWorkbench: (page?: string, recognitionId?: string | null) => Promise<boolean>;
+  onNavigate: (callback: (payload: { page: string; recognitionId: string | null }) => void) => () => void;
   onStatus: (callback: (status: RuntimeStatus) => void) => () => void;
   onCaptureStatus: (callback: (status: CaptureStatus) => void) => () => void;
   versions: {

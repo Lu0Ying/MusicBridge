@@ -142,6 +142,24 @@ export class DownloadManager {
     return { ok: true, task: outcome.task, error: null, unauthorized: false };
   }
 
+  /** 应用退出时中止所有进行中的下载并尽力清理临时文件，返回被中止的任务数 */
+  shutdown(reason = '应用退出'): number {
+    let aborted = 0;
+    for (const [taskId, active] of this.activeJobs) {
+      aborted += 1;
+      try {
+        active.controller.abort();
+      } catch {
+        // 中止异常不影响退出流程
+      }
+      this.cleanupTemp(active.tempPath);
+      this.deps.log(`下载任务已中止 taskId=${taskId} reason=${reason}`);
+    }
+    this.activeJobs.clear();
+    this.activeKeys.clear();
+    return aborted;
+  }
+
   async list(page = 0, size = 20) {
     return this.deps.client.listDownloadTasks(page, size);
   }

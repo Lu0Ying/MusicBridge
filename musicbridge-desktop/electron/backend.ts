@@ -268,10 +268,14 @@ export class BackendSupervisor {
     });
     this.log(`停止后端进程：pid=${pid ?? 'unknown'}`);
     if (pid) {
-      terminateProcessTree(pid, this.log, {
+      const terminated = terminateProcessTree(pid, this.log, {
         trusted: this.child.exitCode === null,
         instanceToken: this.childToken
       });
+      if (!terminated) {
+        this.log(`停止后端未成功：pid=${pid} 未能确认已结束，保留 PID 文件`);
+        return this.status;
+      }
     } else {
       this.child.kill();
     }
@@ -280,8 +284,11 @@ export class BackendSupervisor {
     return this.status;
   }
 
-  /** 应用退出时清理由本应用拉起的后端进程 */
-  shutdown(): void {
+  /**
+   * 应用退出时清理由本应用拉起的后端进程。
+   * 返回 false 表示清理失败（已记录明确错误并保留 PID 文件，供下次启动继续回收）。
+   */
+  shutdown(): boolean {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -290,14 +297,38 @@ export class BackendSupervisor {
     this.child = null;
     const token = this.childToken;
     this.childToken = null;
-    const pid = child?.pid;
-    if (pid) {
-      // 同步终止（最多 5 秒），确保退出流程在 kill 落地后才继续；
-      // 仍在运行的子进程视为本实例所有，否则回退到实例令牌校验
-      terminateProcessTree(pid, this.log, { trusted: child?.exitCode === null, instanceToken: token });
+    if (!child) {
+      clearPidFile(this.pidFile);
+      return true;
     }
-    // PID 文件必须在终止流程完成后再清理
+    if (child.exitCode !== null || child.signalCode !== null) {
+      // 子进程已经退出，只需清理 PID 文件
+      clearPidFile(this.pidFile);
+      return true;
+    }
+    const pid = child.pid;
+    if (!pid) {
+      this.log('退出清理：后端子进程缺少 PID，无法确认已结束');
+      return false;
+    }
+    // 同步终止（最多 5 秒），确保退出流程在 kill 落地后才继续；
+    // 仍在运行的子进程视为本实例所有，否则回退到实例令牌校验
+    const terminated = terminateProcessTree(pid, this.log, {
+      trusted: true,
+      instanceToken: token
+    });
+    if (!terminated) {
+      // 区分「任务结束瞬间进程刚好自行退出」与「确实未能结束」
+      const query = queryProcessCommandLine(pid);
+      const stillRunning = !query.ok || query.commandLine !== null;
+      if (stillRunning) {
+        this.log(`退出清理：结束后端进程 pid=${pid} 失败，保留 PID 文件以便下次启动回收`);
+        return false;
+      }
+    }
     clearPidFile(this.pidFile);
+    this.log(`退出清理：后端进程 pid=${pid} 已结束`);
+    return true;
   }
 
   private async refreshThenSchedule(): Promise<void> {

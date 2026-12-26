@@ -182,6 +182,22 @@ export interface LibraryDetailOutcome {
   unauthorized: boolean;
 }
 
+export interface LocalRecordingImportInput {
+  title: string;
+  artists: string[];
+  album: string | null;
+  durationMs: number | null;
+}
+
+export interface LibraryImportOutcome {
+  ok: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  item: LibraryItem | null;
+  error: RecognitionError | null;
+  unauthorized: boolean;
+}
+
 export interface RecordingSourceCapability {
   capability: string;
   available: boolean;
@@ -1747,6 +1763,47 @@ export class RecognitionClient {
       item,
       error: null,
       unauthorized: false
+    };
+  }
+
+  async importLocalRecording(input: LocalRecordingImportInput): Promise<LibraryImportOutcome> {
+    const startedAt = Date.now();
+    const invalid = (message: string): LibraryImportOutcome => ({
+      ok: false, statusCode: null, durationMs: Date.now() - startedAt, item: null,
+      error: { kind: 'VALIDATION_FAILED', message }, unauthorized: false
+    });
+    const title = typeof input?.title === 'string' ? input.title.trim() : '';
+    if (!title) {
+      return invalid('title 不能为空');
+    }
+    if (!Array.isArray(input.artists) || input.artists.some((item) => typeof item !== 'string')) {
+      return invalid('artists 必须是字符串数组');
+    }
+    const result = await this.requestJson('POST', `${LIBRARY_PATH}/import`, {
+      title,
+      artists: input.artists,
+      album: input.album,
+      durationMs: input.durationMs
+    });
+    if (!result.ok) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, item: null,
+        error: result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
+        unauthorized: result.unauthorized
+      };
+    }
+    const item = parseLibraryItem(result.body);
+    if (!item) {
+      return {
+        ok: false, statusCode: result.statusCode, durationMs: result.durationMs, item: null,
+        error: { kind: 'INVALID_RESPONSE', message: '导入响应缺少必填的 recording/work 层' },
+        unauthorized: false
+      };
+    }
+    this.log(`本地音乐已导入曲库 recordingId=${item.recording.recordingId}`);
+    return {
+      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
+      item, error: null, unauthorized: false
     };
   }
 

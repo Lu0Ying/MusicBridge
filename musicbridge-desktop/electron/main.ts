@@ -810,6 +810,22 @@ function registerIpc(
     }
     return localMusicRef.removeFile(fileId, deleteFile);
   });
+  ipcMain.handle('local-music:import-new', () =>
+    localMusicRef.importNew(mainWindow, async (metadata) => {
+      const outcome = await recognitionRef.importLocalRecording(metadata);
+      if (!outcome.ok || !outcome.item) {
+        return {
+          ok: false,
+          recordingId: null,
+          error: outcome.error?.message ?? '写入曲库失败'
+        };
+      }
+      return {
+        ok: true,
+        recordingId: outcome.item.recording.recordingId,
+        error: null
+      };
+    }));
 
   ipcMain.handle('app:info', () => ({
     captureShortcut: CAPTURE_SHORTCUT,

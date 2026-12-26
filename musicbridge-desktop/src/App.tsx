@@ -33,6 +33,7 @@ import {
   RECOGNITION_STATUS_LABEL,
   STATE_LABEL,
   formatAlbum,
+  formatLibrarySource,
   formatDurationMs,
   formatExternalIds,
   formatTime,
@@ -106,6 +107,7 @@ export default function App(): JSX.Element {
   const [libraryFavoriteOnly, setLibraryFavoriteOnly] = useState(false);
   const [libraryError, setLibraryError] = useState('');
   const [libraryLoading, setLibraryLoading] = useState(false);
+  const [localImportBusy, setLocalImportBusy] = useState(false);
   const [libraryDetailId, setLibraryDetailId] = useState<string | null>(null);
   const [libraryDetail, setLibraryDetail] = useState<LibraryItem | null>(null);
   const [libraryDetailLoading, setLibraryDetailLoading] = useState(false);
@@ -639,6 +641,44 @@ export default function App(): JSX.Element {
     await loadLibrary(0, favoritesOnly);
   }
 
+  async function handleImportLocalMusic(): Promise<void> {
+    if (localImportBusy) {
+      return;
+    }
+    setLocalImportBusy(true);
+    setLibraryError('');
+    setNotice('');
+    try {
+      const outcome = await window.musicbridge.importLocalRecording();
+      if (!outcome.ok) {
+        if (outcome.error) {
+          setLibraryError(formatErrorText({
+            kind: outcome.errorCode ?? 'LOCAL_IMPORT_FAILED',
+            message: outcome.error,
+            retryable: outcome.retryable
+          }, '导入本地音乐失败'));
+        }
+        return;
+      }
+      if (!outcome.recordingId) {
+        setLibraryError('导入成功但未返回曲库记录 ID');
+        return;
+      }
+      setLibraryTab('songs');
+      setLibraryFavoriteOnly(false);
+      await loadLibrary(0, false);
+      await openLibraryDetail(outcome.recordingId);
+      setPage('song');
+      setNotice(outcome.created
+        ? '已导入本地音乐并加入曲库，歌曲信息来自文件标签（缺失项未补造）。'
+        : '该本地文件已在曲库中，已打开对应歌曲。');
+    } catch (error) {
+      setLibraryError(`导入本地音乐异常：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLocalImportBusy(false);
+    }
+  }
+
   async function handleToggleFavorite(recordingId: string, favorite: boolean): Promise<void> {
     setLibraryError('');
     try {
@@ -1103,7 +1143,7 @@ export default function App(): JSX.Element {
 
                 <section className="home-section">
                   <div className="section-head">
-                    <h2>最近识别的歌曲</h2>
+                    <h2>最近加入曲库</h2>
                     <button
                       type="button"
                       className="link"
@@ -1133,17 +1173,26 @@ export default function App(): JSX.Element {
                           </span>
                           <span className="track-album">{formatAlbum(item.release)}</span>
                           <span className="track-extra">{formatDurationMs(item.recording.durationMs)}</span>
-                          <span className="tag">已入库</span>
+                          <span className="tag">
+                            {item.source === 'LOCAL_IMPORT' ? '本地导入' : '识别入库'}
+                          </span>
                         </button>
                       ))}
                     </div>
                   ) : (
                     <div className="empty-state compact">
                       <div className="empty-icon" aria-hidden="true">♪</div>
-                      <strong>还没有识别记录</strong>
-                      <p>开始一次快速识别并确认候选歌曲后，它会出现在这里。</p>
-                      <button type="button" className="primary-pill" onClick={showPanel}>
-                        快速开始识别
+                      <strong>曲库还没有歌曲</strong>
+                      <p>开始一次快速识别并确认候选，或在「曲库」中导入本地音乐文件，歌曲就会出现在这里。</p>
+                      <button
+                        type="button"
+                        className="primary-pill"
+                        onClick={() => {
+                          setLibraryTab('songs');
+                          setPage('library');
+                        }}
+                      >
+                        去曲库
                       </button>
                     </div>
                   )}
@@ -1309,6 +1358,8 @@ export default function App(): JSX.Element {
                     error={libraryError}
                     loading={libraryLoading}
                     favoriteOnly={libraryFavoriteOnly}
+                    importing={localImportBusy}
+                    onImportLocal={() => void handleImportLocalMusic()}
                     onToggleFavorite={(recordingId, favorite) => void handleToggleFavorite(recordingId, favorite)}
                     onOpenLyrics={openLyricsFromAnywhere}
                     onModeChange={(favoritesOnly) => void handleLibraryModeChange(favoritesOnly)}
@@ -1444,7 +1495,7 @@ export default function App(): JSX.Element {
                                 </div>
                                 <div className="info-row">
                                   <span>来源</span>
-                                  <strong>{libraryDetail.source ?? '识别确认加入'}</strong>
+                                  <strong>{formatLibrarySource(libraryDetail.source)}</strong>
                                 </div>
                                 <div className="info-row">
                                   <span>加入时间</span>

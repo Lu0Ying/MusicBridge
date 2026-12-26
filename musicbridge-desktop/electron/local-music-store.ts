@@ -56,6 +56,11 @@ export class LocalMusicStore {
       item.recordingId === recordingId && item.filePath === filePath) ?? null;
   }
 
+  /** 按路径查找本机已有索引（不区分 recordingId），用于本地导入去重 */
+  findFileByPathAny(filePath: string): LocalFileRecord | null {
+    return this.read().files.find((item) => item.filePath === filePath) ?? null;
+  }
+
   addFile(record: LocalFileRecord): LocalFileRecord {
     const state = this.read();
     const existingByPath = state.files.find((item) =>

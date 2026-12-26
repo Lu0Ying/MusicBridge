@@ -10,6 +10,9 @@ export interface LibrarySectionProps {
   error: string;
   loading: boolean;
   favoriteOnly: boolean;
+  /** 本地音乐导入进行中：禁用来避免重复打开文件选择框 */
+  importing: boolean;
+  onImportLocal: () => void;
   /** 收藏列表加载时使用（与全部曲库不同接口） */
   onToggleFavorite: (recordingId: string, favorite: boolean) => void;
   onOpenLyrics: (recordingId: string, title: string, durationMs: number | null) => void;
@@ -28,6 +31,8 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
     error,
     loading,
     favoriteOnly,
+    importing,
+    onImportLocal,
     onToggleFavorite,
     onOpenLyrics,
     onModeChange,
@@ -36,6 +41,7 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
   } = props;
 
   const canRefresh = canRefreshLibrary({ backendReady, authenticated }, loading);
+  const canImport = canRefresh && !importing;
   const items = page?.items ?? [];
 
   return (
@@ -78,6 +84,14 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
               >
                 {loading ? '刷新中…' : '刷新'}
               </button>
+              <button
+                type="button"
+                className="primary-pill"
+                onClick={onImportLocal}
+                disabled={!canImport}
+              >
+                {importing ? '导入中…' : '导入本地音乐'}
+              </button>
             </div>
           </div>
 
@@ -95,8 +109,18 @@ export function LibrarySection(props: LibrarySectionProps): JSX.Element {
                   <p>
                     {favoriteOnly
                       ? '在歌曲列表里点击星标收藏，歌曲会出现在这里。'
-                      : '完成一次识别并确认候选，歌曲就会自动加入曲库。'}
+                      : '完成一次识别并确认候选，或导入本机已有音频文件，歌曲就会加入曲库。'}
                   </p>
+                  {!favoriteOnly ? (
+                    <button
+                      type="button"
+                      className="primary-pill"
+                      onClick={onImportLocal}
+                      disabled={!canImport}
+                    >
+                      {importing ? '导入中…' : '导入本地音乐'}
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <div className="track-list" role="list">

@@ -13,6 +13,7 @@ import com.musicbridge.security.SessionService;
 import com.musicbridge.web.ApiExceptionHandler;
 import com.musicbridge.web.library.LibraryController;
 import com.musicbridge.library.LibraryService;
+import com.musicbridge.library.LocalImportService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -59,7 +60,7 @@ class ErrorTransparencyApiTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         token = sessionService.login("local", "test-password").token();
         service = mock(LibraryService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new LibraryController(service))
+        mockMvc = MockMvcBuilders.standaloneSetup(new LibraryController(service, mock(LocalImportService.class)))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper),
                         new StringHttpMessageConverter(StandardCharsets.UTF_8))

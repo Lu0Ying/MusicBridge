@@ -25,6 +25,17 @@ function makeClient() {
         favorite: method === 'PUT'
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
+    if (path === '/api/v1/library/recordings/import' && method === 'POST') {
+      return new Response(JSON.stringify({
+        addedAt: '2026-12-26T08:00:00Z', favorite: false, source: 'LOCAL_IMPORT',
+        recording: { recordingId: '44444444-4444-4444-8444-444444444444', title: '夜曲',
+          artists: ['周杰伦'], durationMs: 225000, versionType: 'ORIGINAL', externalIds: {} },
+        work: { workId: 'work-import', title: '夜曲', language: null, localPlaceholder: true },
+        releaseTrack: { releaseTrackId: 'track-import', discNumber: 1, trackNumber: 1, position: 0, durationMs: 225000 },
+        release: { releaseId: 'release-import', title: '十一月的萧邦', releaseDate: null,
+          country: null, status: null, mediumFormat: null, isLocalPlaceholder: true }
+      }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
     if (path === '/api/v1/library/favorites') {
       return new Response(JSON.stringify({
         items: [{
@@ -168,4 +179,26 @@ test('M3 401 使本地会话失效', async () => {
   assert.equal(outcome.ok, false);
   assert.equal(outcome.unauthorized, true);
   assert.equal(auth.invalidated, true);
+});
+
+test('M6 本地音乐导入：只提交元数据并解析返回曲库条目', async () => {
+  const { client, calls } = makeClient();
+  const outcome = await client.importLocalRecording({
+    title: ' 夜曲 ', artists: ['周杰伦'], album: '十一月的萧邦', durationMs: 225000
+  });
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.item.recording.recordingId, '44444444-4444-4444-8444-444444444444');
+  assert.equal(outcome.item.source, 'LOCAL_IMPORT');
+  assert.equal(outcome.item.release.title, '十一月的萧邦');
+  const call = calls.find((item) => item.method === 'POST');
+  assert.equal(call.url, 'http://127.0.0.1:18080/api/v1/library/recordings/import');
+  assert.deepEqual(call.body, {
+    title: '夜曲', artists: ['周杰伦'], album: '十一月的萧邦', durationMs: 225000
+  });
+  assert.equal(JSON.stringify(call.body).includes('filePath'), false);
+  assert.equal(JSON.stringify(call.body).includes('userId'), false);
+
+  const invalid = await client.importLocalRecording({ title: '  ', artists: [], album: null, durationMs: null });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.error.kind, 'VALIDATION_FAILED');
 });

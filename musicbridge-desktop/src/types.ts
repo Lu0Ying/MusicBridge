@@ -879,6 +879,16 @@ export interface LocalFileOutcome {
   file: LocalFileView | null;
 }
 
+export interface LocalImportOutcome {
+  ok: boolean;
+  error: string | null;
+  errorCode?: string | null;
+  retryable?: boolean;
+  file: LocalFileView | null;
+  recordingId: string | null;
+  created: boolean;
+}
+
 export interface LocalFileListOutcome {
   ok: boolean;
   error: string | null;
@@ -1003,6 +1013,7 @@ export interface MusicBridgeApi {
   updateLocalMusicSettings: (directory: string) => Promise<LocalMusicSettingsOutcome>;
   listLocalFiles: (recordingId?: string | null) => Promise<LocalFileListOutcome>;
   importLocalFile: (recordingId: string, title: string, artists: string[]) => Promise<LocalFileOutcome>;
+  importLocalRecording: () => Promise<LocalImportOutcome>;
   openLocalFileFolder: (fileId: string) => Promise<{
     ok: boolean; error: string | null; errorCode?: string | null; retryable?: boolean;
   }>;

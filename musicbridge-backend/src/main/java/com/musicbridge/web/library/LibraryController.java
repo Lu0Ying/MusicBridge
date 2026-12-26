@@ -1,22 +1,30 @@
 package com.musicbridge.web.library;
 
+import com.musicbridge.library.LibraryEntry;
 import com.musicbridge.library.LibraryPage;
 import com.musicbridge.library.LibraryService;
+import com.musicbridge.library.LocalImportCommand;
+import com.musicbridge.library.LocalImportService;
 import com.musicbridge.security.AuthContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 音乐库只读端点：只返回认证用户的 user_library，不提供搜索/筛选/编辑/删除。
+ * 音乐库端点：读取认证用户的 user_library，并支持把桌面端本地导入的歌曲落为正式曲库条目。
+ * 不提供搜索、编辑或删除；本地文件路径不进入本控制器。
  */
 @RestController
 @RequestMapping(path = "/api/v1/library", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -24,9 +32,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class LibraryController {
 
     private final LibraryService service;
+    private final LocalImportService localImportService;
 
-    public LibraryController(LibraryService service) {
+    public LibraryController(LibraryService service, LocalImportService localImportService) {
         this.service = service;
+        this.localImportService = localImportService;
     }
 
     @GetMapping("/recordings")
@@ -65,6 +75,21 @@ public class LibraryController {
             @PathVariable String recordingId) {
         boolean favorite = service.updateFavorite(authContext.userId(), recordingId, false);
         return new FavoriteResponse(recordingId, favorite);
+    }
+
+    @PostMapping(path = "/recordings/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "将本地音乐导入当前用户曲库",
+            description = "接收桌面端读取到的标题、艺人、专辑与时长，创建本地占位曲库记录；"
+                    + "不接收本地路径、不伪造外部标识；重复导入去重由桌面端本地索引负责")
+    public ResponseEntity<LibraryRecordingItem> importLocal(
+            @RequestAttribute(AuthContext.REQUEST_ATTRIBUTE) AuthContext authContext,
+            @RequestBody(required = false) LocalImportRequest request) {
+        LocalImportCommand command = request == null
+                ? null
+                : new LocalImportCommand(request.title(), request.artists(), request.album(),
+                request.durationMs());
+        LibraryEntry entry = localImportService.importLocal(authContext.userId(), command);
+        return ResponseEntity.status(HttpStatus.CREATED).body(LibraryRecordingItem.from(entry));
     }
 
     @GetMapping("/recordings/{recordingId}")

@@ -107,3 +107,17 @@ export function formatElapsed(ms: number): string {
   const seconds = totalSeconds % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
+
+/** 曲库条目来源展示：区分真实识别确认与本地音乐导入，不把本地导入显示为识别结果 */
+export function formatLibrarySource(source: string | null): string {
+  switch (source) {
+    case 'RECOGNITION':
+      return '识别确认入库';
+    case 'LOCAL_IMPORT':
+      return '本地音乐导入';
+    case 'LOCAL':
+      return '本地';
+    default:
+      return source && source.trim() ? source : '未知来源';
+  }
+}

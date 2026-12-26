@@ -7,6 +7,8 @@ import com.musicbridge.library.LibraryEntry;
 import com.musicbridge.library.LibraryPage;
 import com.musicbridge.library.LibraryRecordingRow;
 import com.musicbridge.library.LibraryService;
+import com.musicbridge.library.LocalImportCommand;
+import com.musicbridge.library.LocalImportService;
 import com.musicbridge.security.AuthFilter;
 import com.musicbridge.security.ResourceNotFoundException;
 import com.musicbridge.security.SecurityProperties;
@@ -17,6 +19,7 @@ import com.musicbridge.web.ApiExceptionHandler;
 import com.musicbridge.web.InvalidRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -33,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,6 +44,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -53,6 +58,7 @@ class LibraryApiTest {
     private static final String RECORDING_ID = "22222222-2222-4222-8222-222222222222";
 
     private LibraryService service;
+    private LocalImportService localImportService;
     private MockMvc mockMvc;
     private String token;
 
@@ -69,7 +75,8 @@ class LibraryApiTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         token = sessionService.login("local", "test-password").token();
         service = mock(LibraryService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new LibraryController(service))
+        localImportService = mock(LocalImportService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(new LibraryController(service, localImportService))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper),
                         new StringHttpMessageConverter(StandardCharsets.UTF_8))
@@ -290,6 +297,52 @@ class LibraryApiTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void importRequiresAuthentication() throws Exception {
+        mockMvc.perform(post("/api/v1/library/recordings/import")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"夜曲\",\"artists\":[\"周杰伦\"],\"album\":\"十一月的萧邦\",\"durationMs\":225000}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void importCreatesLibraryItemAndUsesAuthenticatedUser() throws Exception {
+        when(localImportService.importLocal(eq("local-user"), any(LocalImportCommand.class)))
+                .thenReturn(new LibraryEntry(row(true), Map.of()));
+
+        mockMvc.perform(post("/api/v1/library/recordings/import")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\" 夜曲 \",\"artists\":[\"周杰伦\",\"费玉清\"],"
+                                + "\"album\":\" 十一月的萧邦 \",\"durationMs\":225000,"
+                                + "\"userId\":\"attacker\",\"filePath\":\"C:/secret/a.mp3\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.recording.recordingId").value("rec-1"))
+                .andExpect(jsonPath("$.source").value("RECOGNITION"))
+                .andExpect(jsonPath("$.release.title").value("叶惠美"));
+
+        ArgumentCaptor<LocalImportCommand> captor = ArgumentCaptor.forClass(LocalImportCommand.class);
+        verify(localImportService).importLocal(eq("local-user"), captor.capture());
+        assertEquals(" 夜曲 ", captor.getValue().title());
+        assertEquals(List.of("周杰伦", "费玉清"), captor.getValue().artists());
+        assertEquals(" 十一月的萧邦 ", captor.getValue().album());
+        assertEquals(225_000, captor.getValue().durationMs());
+    }
+
+    @Test
+    void importRejectsInvalidMetadataWithoutCallingService() throws Exception {
+        when(localImportService.importLocal(eq("local-user"), any(LocalImportCommand.class)))
+                .thenThrow(new InvalidRequestException("title 不能为空"));
+
+        mockMvc.perform(post("/api/v1/library/recordings/import")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"  \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.message").value("title 不能为空"));
     }
 
     private LibraryRecordingRow row(boolean withRelease) {

@@ -14,6 +14,7 @@ import {
   type LocalMusicSettings
 } from './local-music-policy';
 import { LocalMusicStore } from './local-music-store';
+import { readLocalAudioMetadata } from './audio-metadata';
 
 export interface LocalMusicOutcome {
   ok: boolean;
@@ -33,6 +34,29 @@ export interface LocalFileListOutcome extends LocalMusicOutcome {
 export interface LocalMusicSettingsOutcome extends LocalMusicOutcome {
   settings: LocalMusicSettings | null;
   canceled: boolean;
+}
+
+export interface LocalImportMetadata {
+  title: string;
+  artists: string[];
+  album: string | null;
+  durationMs: number | null;
+}
+
+export interface LocalImportLibraryResult {
+  ok: boolean;
+  recordingId?: string | null;
+  error?: string | null;
+}
+
+export type LocalImportLibraryCreator = (
+  metadata: LocalImportMetadata
+) => Promise<LocalImportLibraryResult>;
+
+export interface LocalImportOutcome extends LocalMusicOutcome {
+  file: LocalFileView | null;
+  recordingId: string | null;
+  created: boolean;
 }
 
 /**
@@ -104,6 +128,116 @@ export class LocalMusicService {
     }
     const files = this.store.listFiles(recordingId ?? null).map(checkLocalRecord);
     return { ok: true, files, error: null };
+  }
+
+  /** 选择本地音频文件并作为新歌曲导入曲库：读取标签元数据 → 后端创建曲库记录 → 本机登记路径 */
+  async importNew(window: BrowserWindow | null,
+                   createLibraryRecording: LocalImportLibraryCreator): Promise<LocalImportOutcome> {
+    const options: Electron.OpenDialogOptions = {
+      title: '导入本地音乐到曲库',
+      properties: ['openFile'],
+      filters: [
+        { name: '音频文件', extensions: ['mp3', 'm4a', 'wav', 'flac', 'ogg'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    };
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, file: null, recordingId: null, created: false, error: null };
+    }
+    return this.registerNewFile(result.filePaths[0], createLibraryRecording);
+  }
+
+  /**
+   * 校验本地音频文件并从标签读取标题/艺人/专辑/时长，交由调用方写入曲库后登记本机索引。
+   * 同一路径已存在本机索引时直接返回原关联，不重复创建曲库记录。
+   */
+  async registerNewFile(rawFilePath: string,
+                        createLibraryRecording: LocalImportLibraryCreator): Promise<LocalImportOutcome> {
+    const invalid = (error: string, errorCode = 'LOCAL_FILE_INVALID'): LocalImportOutcome => ({
+      ok: false, file: null, recordingId: null, created: false, error, errorCode, retryable: false
+    });
+    if (typeof rawFilePath !== 'string' || !rawFilePath.trim() || !isAbsolute(rawFilePath)) {
+      return invalid('本地文件路径必须是绝对路径');
+    }
+    if (rawFilePath.includes('\0')) {
+      return invalid('本地文件路径非法');
+    }
+    const filePath = resolve(rawFilePath);
+    try {
+      const stat = statSync(filePath);
+      if (!stat.isFile()) {
+        return invalid('所选路径不是普通文件');
+      }
+    } catch {
+      return invalid('所选文件不存在或无法读取');
+    }
+    const inspected = inspectDownloadedFile(filePath);
+    if (!inspected.valid || !inspected.format) {
+      return invalid(`本地文件校验失败：${inspected.reasons.join('；')}`);
+    }
+    const existing = this.store.findFileByPathAny(filePath);
+    if (existing) {
+      return { ok: true, file: checkLocalRecord(existing), recordingId: existing.recordingId,
+        created: false, error: null };
+    }
+
+    const metadata = await readLocalAudioMetadata(filePath);
+    const durationMs = normalizeDurationMs(inspected.durationMs ?? metadata.durationMs);
+    let created: LocalImportLibraryResult;
+    try {
+      created = await createLibraryRecording({
+        title: metadata.title,
+        artists: metadata.artists,
+        album: metadata.album,
+        durationMs
+      });
+    } catch (error) {
+      return {
+        ok: false, file: null, recordingId: null, created: false,
+        errorCode: 'LOCAL_IMPORT_FAILED', retryable: true,
+        error: `写入曲库失败：${error instanceof Error ? error.message : String(error)}`
+      };
+    }
+    if (!created.ok || !isUuid(created.recordingId)) {
+      return {
+        ok: false, file: null, recordingId: null, created: false,
+        errorCode: 'LOCAL_IMPORT_FAILED', retryable: true,
+        error: `写入曲库失败：${created.error || '曲库未返回合法 recordingId'}`
+      };
+    }
+    const record: LocalFileRecord = {
+      id: randomUUID(),
+      recordingId: created.recordingId,
+      title: metadata.title,
+      artists: metadata.artists,
+      fileName: basename(filePath),
+      filePath,
+      format: inspected.format,
+      sizeBytes: inspected.sizeBytes,
+      durationMs,
+      sourceProvider: 'LOCAL_FILE',
+      license: 'USER_PROVIDED',
+      licenseUrl: null,
+      pageUrl: null,
+      taskId: null,
+      addedAt: new Date().toISOString(),
+      managed: false
+    };
+    try {
+      const saved = this.store.addFile(record);
+      this.log(`已导入本地音乐并加入曲库 recordingId=${saved.recordingId} format=${saved.format} size=${saved.sizeBytes}`);
+      return { ok: true, file: checkLocalRecord(saved), recordingId: saved.recordingId,
+        created: true, error: null };
+    } catch (error) {
+      return {
+        ok: false, file: null, recordingId: created.recordingId, created: true,
+        errorCode: 'LOCAL_SAVE_FAILED', retryable: true,
+        error: `已写入曲库但保存本地索引失败：${error instanceof Error ? error.message : String(error)}`
+      };
+    }
   }
 
   async importExisting(window: BrowserWindow | null, recordingId: string, title: string,
@@ -290,4 +424,12 @@ export class LocalMusicService {
   isSupportedFormat(format: string): boolean {
     return isAudioFormatName(format);
   }
+}
+
+function normalizeDurationMs(value: number | null | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  const rounded = Math.round(value);
+  return rounded > 24 * 60 * 60 * 1000 ? null : rounded;
 }

@@ -63,6 +63,7 @@ const api = {
     ipcRenderer.invoke('local-music:list-files', recordingId ?? null),
   importLocalFile: (recordingId: string, title: string, artists: string[]) =>
     ipcRenderer.invoke('local-music:import', recordingId, title, artists),
+  importLocalRecording: () => ipcRenderer.invoke('local-music:import-new'),
   openLocalFileFolder: (fileId: string) => ipcRenderer.invoke('local-music:open-folder', fileId),
   removeLocalFile: (fileId: string, deleteFile: boolean) =>
     ipcRenderer.invoke('local-music:remove', fileId, deleteFile),

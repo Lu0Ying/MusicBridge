@@ -288,6 +288,32 @@ class AuddProviderRoutingTest {
     }
 
     @Test
+    void localDefaultMockDisabledDoesNotOverwriteAuddNoMatch() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);
+        audd.setApiKey(FAKE_TOKEN);
+        ProviderProperties.ProviderSetting mock = enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        mock.setEnabled(false); // 与 application-local.yml 的默认配置一致
+        AuddRecognitionProvider noMatchAudd = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200, "{\"status\":\"success\",\"result\":null}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(noMatchAudd, new MockRecognitionProvider()));
+
+        ProviderException error = assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-local-no-match"), taskContext("task-local")));
+
+        assertEquals(ProviderErrorCode.NO_MATCH, error.errorCode());
+        assertEquals(1, uploads.get());
+        assertTrue(recorder.recent(20).stream().noneMatch(
+                log -> !log.cacheHit() && MockRecognitionProvider.PROVIDER_ID.equals(log.provider())),
+                "Mock 已关闭时不得产生任何 mock-recognition 调用日志");
+    }
+
+    @Test
     void auddNoMatchWithMockDisabledStaysNoMatchAndInventsNoCandidate() {
         properties = new ProviderProperties();
         ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 0);

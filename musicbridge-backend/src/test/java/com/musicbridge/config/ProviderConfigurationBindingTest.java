@@ -80,17 +80,31 @@ class ProviderConfigurationBindingTest {
     }
 
     @Test
-    void localDemoProfileEnablesMockAndKeepsRealProvidersDisabled() {
+    void localProfileDisablesMockRecognitionByDefaultAndKeepsRealProvidersDisabled() {
         runner("local").run(context -> {
             ProviderProperties properties = context.getBean(ProviderProperties.class);
 
-            assertTrue(properties.settingFor("mock-recognition").isEnabled(), "local profile 默认启用 Mock");
+            assertFalse(properties.settingFor("mock-recognition").isEnabled(),
+                    "local profile 默认关闭 Mock 识别，避免 AudD 无匹配时被固定样本覆盖");
+            assertTrue(properties.settingFor("mock-metadata").isEnabled(),
+                    "其余 Mock 仍按原 local 配置保留，且可按显式配置启用");
             assertFalse(properties.settingFor("audd").isEnabled(), "真实 Provider 在演示环境仍默认关闭");
             assertFalse(properties.settingFor("acrcloud").isEnabled());
             assertTrue(properties.settingFor("audd").getPriority()
                             < properties.settingFor("mock-recognition").getPriority(),
-                    "启用 AudD 后应先于 Mock；但 Mock 仍在候选列表中，NO_MATCH 会回落到 Mock");
+                    "显式启用 Mock 后 AudD 仍优先于 Mock");
         });
+    }
+
+    @Test
+    void localProfileAllowsExplicitlyEnablingMockRecognition() {
+        runner("local")
+                .withPropertyValues("musicbridge.providers.entries.mock-recognition.enabled=true")
+                .run(context -> {
+                    ProviderProperties properties = context.getBean(ProviderProperties.class);
+                    assertTrue(properties.settingFor("mock-recognition").isEnabled(),
+                            "显式配置仍可打开 Mock Provider，供开发/演示使用");
+                });
     }
 
     @Test

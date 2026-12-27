@@ -453,3 +453,31 @@ test('识别成功即进入 SUCCEEDED 并停止轮询，Mock 结果仍标注为�
   assert.equal(queries.length, 1, '识别终态后不再轮询');
   controller.dispose();
 });
+
+test('10 秒 Loopback 片段满足 AudD 12 秒上限，手动上传超 12 秒给出识别提示但不改变片段契约', () => {
+  const { inspectClipFile } = require('../dist-electron/clips.js');
+  const dir = mkdtempSync(join(tmpdir(), 'mb-clip-boundary-'));
+  try {
+    const tenSec = join(dir, 'ten.wav');
+    const thirteenSec = join(dir, 'thirteen.wav');
+    require('node:fs').writeFileSync(tenSec,
+      encodeWav([new Float32Array(CAPTURE_SAMPLE_RATE * 10)], CAPTURE_SAMPLE_RATE));
+    require('node:fs').writeFileSync(thirteenSec,
+      encodeWav([new Float32Array(CAPTURE_SAMPLE_RATE * 13)], CAPTURE_SAMPLE_RATE));
+
+    const safe = inspectClipFile(tenSec);
+    const long = inspectClipFile(thirteenSec);
+
+    assert.equal(safe.accepted, true);
+    assert.equal(safe.durationMs, 10000);
+    assert.ok(safe.durationMs <= 12000, '10 秒 Loopback 采集必须满足 AudD 12 秒上限');
+    assert.equal(safe.notes.some((n) => n.includes('12 秒')), false);
+
+    assert.equal(long.accepted, true, '超过 12 秒仍保持原有 5 分钟片段契约，不拦截上传');
+    assert.equal(long.durationMs, 13000);
+    assert.ok(long.notes.some((n) => n.includes('AudD 识别上限 12 秒')),
+      '手动上传超 12 秒必须给出识别用途提示');
+  } finally {
+    require('node:fs').rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -8,6 +8,8 @@ import { consentScopeFor, type ConsentScope } from './recognition-policy';
 
 export const MAX_CLIP_BYTES = 26214400;
 const MAX_DURATION_MS = 300000;
+/** AudD 标准接口只分析前 12 秒；超过该时长的片段仅用于识曲时会被 Provider 拒绝 */
+const RECOGNITION_MAX_DURATION_MS = 12000;
 const MIN_DURATION_MS = 500;
 const CONSENT_PURPOSE = '本机文件导入：上传原始音频用于识曲';
 const CAPTURE_PURPOSE = '系统声音采集：上传 10 秒系统音频片段用于识曲';
@@ -203,6 +205,8 @@ export function inspectClipFile(filePath: string): ClipSelection {
     notes.push(`容器时长 ${durationMs} ms 不足 500 ms，服务端会拒绝（客户端不拦截）`);
   } else if (durationMs > MAX_DURATION_MS) {
     notes.push(`容器时长 ${durationMs} ms 超过 5 分钟，服务端会拒绝（客户端不拦截）`);
+  } else if (durationMs > RECOGNITION_MAX_DURATION_MS) {
+    notes.push(`容器时长 ${durationMs} ms 超过 AudD 识别上限 12 秒：仍可上传保存片段，但用于识曲时会被拒绝，建议截取 ≤12 秒`);
   }
 
   return {

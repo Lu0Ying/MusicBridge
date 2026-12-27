@@ -12,7 +12,9 @@ musicbridge:
   providers:
     entries:
       mock-recognition:
-        enabled: true
+        # 默认关闭：AudD 无匹配或临时故障时不回落到固定样本，避免污染真实联调观察；
+        # 需要 Mock 演示时可通过显式配置（如 JVM -D 或 provider_overrides）单独打开。
+        enabled: false
       mock-metadata:
         enabled: true
       mock-lyrics:

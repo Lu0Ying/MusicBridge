@@ -80,6 +80,8 @@ public class ProviderProperties {
         /** 未显式配置表示成本未知（落库为 NULL）；显式 0 才表示免费 */
         private BigDecimal costPerUnit = null;
         private String apiKey = "";
+        /** 需要成对凭据的 Provider（如 ACRCloud Access Secret）；只从环境变量读取，不进入任何状态 DTO */
+        private String accessSecret = "";
         private String baseUrl = "";
         /** AI 文本生成等服务使用的模型标识（非密钥）；未配置时为空 */
         private String model = "";
@@ -146,6 +148,14 @@ public class ProviderProperties {
 
         public void setApiKey(String apiKey) {
             this.apiKey = apiKey;
+        }
+
+        public String getAccessSecret() {
+            return accessSecret;
+        }
+
+        public void setAccessSecret(String accessSecret) {
+            this.accessSecret = accessSecret;
         }
 
         public String getBaseUrl() {

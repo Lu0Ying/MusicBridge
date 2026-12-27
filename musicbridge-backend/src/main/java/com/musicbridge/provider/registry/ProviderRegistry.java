@@ -25,8 +25,8 @@ import java.util.Set;
 @Component
 public class ProviderRegistry {
 
-    /** 必须配置 API Key 才能工作的 Provider；缺失时不得参与选路 */
-    private static final Set<String> API_KEY_REQUIRED_PROVIDERS = Set.of("audd");
+    /** 必须配置凭据才能工作的 Provider；缺失时不得参与选路 */
+    private static final Set<String> API_KEY_REQUIRED_PROVIDERS = Set.of("audd", "acrcloud");
     private static final Logger logger = LoggerFactory.getLogger(ProviderRegistry.class);
 
     private final Map<String, MusicProvider> providers = new LinkedHashMap<>();
@@ -41,9 +41,8 @@ public class ProviderRegistry {
 
     /**
      * 缺少 API Key 的 Provider 在启动期即置为 disabled，避免“显示启用却必然失败”。
-     * <p>当前只有 AudD 需要 Key：未设置 {@code AUDD_API_KEY} 时即便 {@code enabled=true}
-     * （例如 MVP profile 打开了 {@code AUDD_RECOGNITION_ENABLED}）也不参与选路，
-     * 更不会发起任何真实请求。</p>
+     * <p>AudD 与 ACRCloud 需要完整凭据（AudD Token；ACRCloud Access Key/Secret/Host）：
+     * 凭据缺失时即便 {@code enabled=true} 也不参与选路，更不会发起任何真实请求。</p>
      */
     private void disableProvidersMissingApiKey() {
         API_KEY_REQUIRED_PROVIDERS.forEach(providerId -> {
@@ -137,7 +136,7 @@ public class ProviderRegistry {
 
     /**
      * 可参与选路 = 配置已启用 + 静态配置完整。
-     * <p>需要 API Key 的 Provider（当前为 AudD）在未配置 Token 时即使显式 enabled=true 也不参与选路，
+     * <p>需要凭据的 Provider（AudD、ACRCloud）在配置不完整时即使显式 enabled=true 也不参与选路，
      * 避免“带病调用”后才在运行时被动停用；其余 Provider 只看 enabled 开关。</p>
      */
     private boolean routable(MusicProvider provider) {

@@ -609,7 +609,8 @@ public class ProviderManager {
     private boolean canRetry(ProviderException error, int retry, int maxRetries) {
         return switch (error.errorCode()) {
             case TEMPORARY_UNAVAILABLE -> retry < maxRetries;
-            case RATE_LIMITED -> retry == 0;
+            // maxRetries=0 的 Provider（如 ACRCloud）禁止任何自动重试，避免重复上传计费
+            case RATE_LIMITED -> retry == 0 && maxRetries > 0;
             default -> false;
         };
     }

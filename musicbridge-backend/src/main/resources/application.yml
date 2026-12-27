@@ -163,13 +163,17 @@ musicbridge:
         cost-per-unit: 0
         api-key: ${ACOUSTID_API_KEY:}
       acrcloud:
-        enabled: false
+        enabled: ${ACRCLOUD_RECOGNITION_ENABLED:false}
         # 备选 Provider：数值必须大于 AudD(100)，避免两者同时启用时 ACRCloud 抢先
         priority: 110
+        # 识别请求不得自动重复上传，避免重复消耗计费请求
+        max-retries: 0
+        timeout-ms: 30000
         requests-per-second: 5
         burst-capacity: 5
         cost-per-unit: 0
         api-key: ${ACRCLOUD_ACCESS_KEY:}
+        access-secret: ${ACRCLOUD_ACCESS_SECRET:}
         base-url: ${ACRCLOUD_HOST:}
       musicbrainz:
         # 元数据主源；免费读接口无需 Key，仍需与 iTunes 一样显式开关，避免未确认合规时被动出网

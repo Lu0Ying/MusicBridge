@@ -66,9 +66,9 @@ class AuddProviderRoutingTest {
     private static final String FAKE_TOKEN = "test-token-not-real";
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-09T00:00:00Z"), ZoneOffset.UTC);
 
-    private final ProviderCallExecutor callExecutor = new ProviderCallExecutor();
+    private ProviderCallExecutor callExecutor = new ProviderCallExecutor();
     private final InMemoryProviderCallLogRecorder recorder = new InMemoryProviderCallLogRecorder();
-    private final ProviderRuntimeState runtimeState = new ProviderRuntimeState();
+    private ProviderRuntimeState runtimeState = new ProviderRuntimeState();
     private final AtomicInteger uploads = new AtomicInteger();
     private ProviderProperties properties;
     private ProviderManager manager;
@@ -237,11 +237,40 @@ class AuddProviderRoutingTest {
     }
 
     @Test
-    void retriesProduceOneBilledLogRowPerPhysicalAttempt() {
+    void auddInternalError19UsesLimitedRetryAndOneBilledLogRowPerAttempt() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 1);
+        audd.setApiKey(FAKE_TOKEN);
+        audd.setCostPerUnit(new java.math.BigDecimal("0.005"));
+        AuddRecognitionProvider failing = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200,
+                            "{\"status\":\"error\",\"error\":{\"error_code\":19,\"error_message\":\"internal\"}}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(failing));
+
+        assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-error-19"), taskContext("task-9")));
+
+        assertEquals(2, uploads.get(), "error_code 19 在 maxRetries=1 下仅做一次有限退避重试");
+        List<ProviderCallLog> logs = recorder.recent(20).stream()
+                .filter(log -> !log.cacheHit() && AuddRecognitionProvider.PROVIDER_ID.equals(log.provider()))
+                .sorted(java.util.Comparator.comparingInt(ProviderCallLog::retryCount))
+                .toList();
+        assertEquals(List.of(0, 1), logs.stream().map(ProviderCallLog::retryCount).toList(),
+                "每次物理调用各有一行日志，便于核对重复计费");
+        logs.forEach(log -> assertEquals(0, new java.math.BigDecimal("0.005").compareTo(log.estimatedCost()),
+                "每行按单次调用计成本"));
+    }
+
+    @Test
+    void http5xxDoesNotAutoReuploadToAvoidDoubleBilling() {
         properties = new ProviderProperties();
         ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 3);
         audd.setApiKey(FAKE_TOKEN);
-        audd.setCostPerUnit(new java.math.BigDecimal("0.005"));
         AuddRecognitionProvider failing = new AuddRecognitionProvider(properties,
                 (token, name, type, bytes) -> {
                     uploads.incrementAndGet();
@@ -251,18 +280,69 @@ class AuddProviderRoutingTest {
                 new ObjectMapper(), CLOCK);
         manager = buildManager(List.of(failing));
 
-        assertThrows(ProviderException.class,
-                () -> manager.recognize(rawRequest("clip-retry-billing"), taskContext("task-9")));
+        ProviderException error = assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-http-5xx"), taskContext("task-5xx")));
 
-        assertEquals(4, uploads.get(), "首次 + 最多 3 次重试，每次都是真实外部调用");
-        List<ProviderCallLog> logs = recorder.recent(20).stream()
+        assertEquals(ProviderErrorCode.UPSTREAM_ERROR, error.errorCode());
+        assertEquals(1, uploads.get(), "HTTP 5xx 可能已被计费，不得默认重复上传");
+        assertEquals(1, recorder.recent(20).stream()
                 .filter(log -> !log.cacheHit() && AuddRecognitionProvider.PROVIDER_ID.equals(log.provider()))
-                .sorted(java.util.Comparator.comparingInt(ProviderCallLog::retryCount))
-                .toList();
-        assertEquals(List.of(0, 1, 2, 3), logs.stream().map(ProviderCallLog::retryCount).toList(),
-                "每次物理调用必须各有一行日志，便于核对重复计费");
-        logs.forEach(log -> assertEquals(0, new java.math.BigDecimal("0.005").compareTo(log.estimatedCost()),
-                "每行按单次调用计成本，重试会重复计费"));
+                .count());
+    }
+
+    @Test
+    void officialQuotaErrorDoesNotRetryWhenNoOtherRealProviderExists() {
+        properties = new ProviderProperties();
+        ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 3);
+        audd.setApiKey(FAKE_TOKEN);
+        AuddRecognitionProvider failing = new AuddRecognitionProvider(properties,
+                (token, name, type, bytes) -> {
+                    uploads.incrementAndGet();
+                    return new AuddApiResponse(200,
+                            "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}", null);
+                },
+                (userId, clipId) -> Optional.of(new AuddAudioClip(new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                new ObjectMapper(), CLOCK);
+        manager = buildManager(List.of(failing));
+
+        ProviderException error = assertThrows(ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-quota"), taskContext("task-quota")));
+
+        assertEquals(ProviderErrorCode.QUOTA_EXCEEDED, error.errorCode());
+        assertEquals("902", error.providerErrorCode());
+        assertEquals(1, uploads.get(), "配额错误不得重试");
+    }
+
+    @Test
+    void authAndUpstreamErrorsDoNotFallBackToMock() {
+        for (String code : List.of("900", "904")) {
+            callExecutor.shutdown();
+            callExecutor = new ProviderCallExecutor();
+            runtimeState = new ProviderRuntimeState();
+            uploads.set(0);
+            properties = new ProviderProperties();
+            ProviderProperties.ProviderSetting audd = enable(AuddRecognitionProvider.PROVIDER_ID, 100, 3);
+            audd.setApiKey(FAKE_TOKEN);
+            enable(MockRecognitionProvider.PROVIDER_ID, 999, 0);
+            AuddRecognitionProvider failing = new AuddRecognitionProvider(properties,
+                    (token, name, type, bytes) -> {
+                        uploads.incrementAndGet();
+                        return new AuddApiResponse(200,
+                                "{\"status\":\"error\",\"error\":{\"error_code\":" + code + "}}", null);
+                    },
+                    (userId, clipId) -> Optional.of(new AuddAudioClip(
+                            new byte[]{1}, "clip.mp3", "audio/mpeg", 10_000)),
+                    new ObjectMapper(), CLOCK);
+            manager = buildManager(List.of(failing, new MockRecognitionProvider()));
+
+            ProviderException error = assertThrows(ProviderException.class,
+                    () -> manager.recognize(rawRequest("clip-" + code), taskContext("task-" + code)));
+            assertFalse(error.errorCode() == ProviderErrorCode.NO_MATCH, "error_code " + code + " 不得被 Mock 覆盖");
+            assertEquals(1, uploads.get());
+            assertTrue(recorder.recent(20).stream().noneMatch(
+                    log -> !log.cacheHit() && MockRecognitionProvider.PROVIDER_ID.equals(log.provider())),
+                    "error_code " + code + " 不应触发 Mock 伪造结果");
+        }
     }
 
     @Test

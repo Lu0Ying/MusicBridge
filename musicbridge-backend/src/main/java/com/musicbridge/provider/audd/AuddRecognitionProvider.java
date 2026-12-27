@@ -155,44 +155,79 @@ public class AuddRecognitionProvider implements RecognitionProvider {
 
     private RecognitionResult parse(AuddApiResponse response) {
         int status = response.statusCode();
-        if (status == 401) {
-            throw httpError(ProviderErrorCode.AUTH_INVALID, status);
-        }
-        if (status == 402) {
-            throw httpError(ProviderErrorCode.QUOTA_EXCEEDED, status);
-        }
-        if (status == 403) {
-            // 未知范围按账号级处理：停用 Provider，避免同一密钥继续失败
-            throw httpError(ProviderErrorCode.PERMISSION_DENIED, status);
-        }
-        if (status == 429) {
-            throw ProviderException.rateLimited(id(), "AudD 返回 429 限流", response.retryAfter());
-        }
-        if (status == 400 || status == 413 || status == 415 || status == 422) {
-            throw httpError(ProviderErrorCode.UNSUPPORTED_INPUT, status);
-        }
-        if (status == 404) {
-            throw httpError(ProviderErrorCode.CONFIG_ERROR, status);
-        }
-        if (status >= 500) {
-            throw httpError(ProviderErrorCode.TEMPORARY_UNAVAILABLE, status);
+        JsonNode root = parseOptionalTree(response.body());
+        String auddStatus = root == null ? null : root.path("status").asText("");
+
+        // AudD 标准接口常以 HTTP 200 + status:"error" 返回业务错误，优先按 error_code 精确分类
+        if ("error".equals(auddStatus)) {
+            throw auddError(root.path("error"), status);
         }
         if (status < 200 || status >= 300) {
-            throw httpError(ProviderErrorCode.TEMPORARY_UNAVAILABLE, status);
+            throw httpStatusError(status, response.retryAfter());
         }
-
-        JsonNode root = readTree(response.body());
-        String auddStatus = root.path("status").asText("");
+        if (root == null) {
+            throw ProviderException.of(id(), ProviderErrorCode.UPSTREAM_ERROR, "AudD 响应为空或不是合法 JSON");
+        }
         if ("success".equals(auddStatus)) {
             return successResult(root.get("result"));
         }
-        if ("error".equals(auddStatus)) {
-            // 官方错误码表尚未核实：保留原始码并按临时故障保守处理
-            String providerCode = text(root.path("error"), "error_code");
-            throw new ProviderException(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE,
-                    "AudD 返回 error 状态", null, providerCode, status, null, null);
+        throw ProviderException.of(id(), ProviderErrorCode.UPSTREAM_ERROR, "AudD 响应缺少有效 status");
+    }
+
+    private ProviderException auddError(JsonNode errorNode, int httpStatus) {
+        String rawCode = text(errorNode, "error_code");
+        String candidate = rawCode == null || rawCode.isBlank()
+                ? (httpStatus >= 500 ? "HTTP_" + httpStatus : "UNKNOWN")
+                : rawCode.trim().replaceAll("[\\p{Cntrl}]+", "");
+        String code = candidate.length() > 64 ? candidate.substring(0, 64) : candidate;
+        String detail = safeErrorMessage(text(errorNode, "error_message"));
+        String message = "AudD 返回业务错误 " + code + (detail.isEmpty() ? "" : "：" + detail);
+        ProviderErrorCode mapped = switch (code) {
+            // 鉴权：停用 Provider，不重试、不切换
+            case "900", "901", "903" -> ProviderErrorCode.AUTH_INVALID;
+            // 配额：冷却，不重试
+            case "902" -> ProviderErrorCode.QUOTA_EXCEEDED;
+            // 仅官方明确可退避重试的内部错误 19，受 ProviderSetting.maxRetries 限制
+            case "19" -> ProviderErrorCode.TEMPORARY_UNAVAILABLE;
+            // 音频无效/超长/无法指纹化：不重试
+            case "300", "400", "500" -> ProviderErrorCode.UNSUPPORTED_INPUT;
+            // 904/905 订阅、600/601/602 与 700/701/702 请求、610/611 流限额、
+            // 100/1000 未知服务错误及未收录的错误码：明确标记，不伪装成可重试临时故障
+            default -> ProviderErrorCode.UPSTREAM_ERROR;
+        };
+        return new ProviderException(id(), mapped, message, null, code, httpStatus, null, null);
+    }
+
+    private ProviderException httpStatusError(int status, Duration retryAfter) {
+        String providerCode = "HTTP_" + status;
+        if (status == 429) {
+            return new ProviderException(id(), ProviderErrorCode.RATE_LIMITED,
+                    "AudD 返回 429 限流", null, providerCode, status, retryAfter, null);
         }
-        throw ProviderException.of(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE, "AudD 响应缺少有效 status");
+        ProviderErrorCode mapped = switch (status) {
+            case 401 -> ProviderErrorCode.AUTH_INVALID;
+            case 402 -> ProviderErrorCode.QUOTA_EXCEEDED;
+            case 403 -> ProviderErrorCode.PERMISSION_DENIED;
+            case 400, 413, 415, 422 -> ProviderErrorCode.UNSUPPORTED_INPUT;
+            case 404 -> ProviderErrorCode.CONFIG_ERROR;
+            // 5xx 与其他非 2xx：上传可能已被计费，不自动重复上传
+            default -> ProviderErrorCode.UPSTREAM_ERROR;
+        };
+        String message = status >= 500
+                ? "AudD 返回 HTTP " + status + "，为避免重复计费不自动重试"
+                : "AudD 返回 HTTP " + status;
+        return new ProviderException(id(), mapped, message, null, providerCode, status, null, null);
+    }
+
+    /** 只保留安全可展示的错误描述：去控制字符、脱敏长串、限长，不记录完整响应体或令牌 */
+    private static String safeErrorMessage(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String cleaned = raw.replaceAll("[\\p{Cntrl}]+", " ")
+                .replaceAll("[A-Za-z0-9_-]{24,}", "[已脱敏]")
+                .trim();
+        return cleaned.length() > 160 ? cleaned.substring(0, 160) + "…" : cleaned;
     }
 
     private RecognitionResult successResult(JsonNode result) {
@@ -289,24 +324,15 @@ public class AuddRecognitionProvider implements RecognitionProvider {
         return value.isTextual() ? value.asText() : value.asText(null);
     }
 
-    private JsonNode readTree(String body) {
+    private JsonNode parseOptionalTree(String body) {
         if (body == null || body.isBlank()) {
-            throw ProviderException.of(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE, "AudD 返回空响应体");
+            return null;
         }
         try {
             JsonNode root = objectMapper.readTree(body);
-            if (root == null || !root.isObject()) {
-                throw ProviderException.of(id(), ProviderErrorCode.TEMPORARY_UNAVAILABLE,
-                        "AudD 响应不是 JSON 对象");
-            }
-            return root;
+            return root != null && root.isObject() ? root : null;
         } catch (JsonProcessingException e) {
-            throw ProviderException.temporary(id(), "AudD 响应无法解析", e);
+            return null;
         }
-    }
-
-    private ProviderException httpError(ProviderErrorCode code, int status) {
-        return new ProviderException(id(), code, "AudD 返回 HTTP " + status,
-                null, null, status, null, null);
     }
 }

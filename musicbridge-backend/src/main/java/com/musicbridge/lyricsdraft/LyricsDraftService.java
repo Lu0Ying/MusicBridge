@@ -332,6 +332,7 @@ public class LyricsDraftService {
             case TEMPORARY_UNAVAILABLE -> error(HttpStatus.BAD_GATEWAY, "AI_PROVIDER_UNAVAILABLE", null);
             case UNSUPPORTED_INPUT -> error(HttpStatus.BAD_REQUEST, "AI_INPUT_INVALID", null);
             case NO_MATCH -> error(HttpStatus.BAD_GATEWAY, "AI_OUTPUT_EMPTY", null);
+            case UPSTREAM_ERROR -> error(HttpStatus.BAD_GATEWAY, "AI_PROVIDER_UNAVAILABLE", null);
         };
     }
 

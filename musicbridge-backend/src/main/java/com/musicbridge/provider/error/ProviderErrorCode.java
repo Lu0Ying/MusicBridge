@@ -20,5 +20,7 @@ public enum ProviderErrorCode {
     /** 输入类型/时长/格式不支持：不重试，直接换下一个 Provider */
     UNSUPPORTED_INPUT,
     /** 200 但空结果：不重试，成本允许时切换，写负缓存 */
-    NO_MATCH
+    NO_MATCH,
+    /** Provider 明确返回的不可重试业务错误（如订阅/参数/未知错误码/5xx）：不重试、不停用，由上层给出明确提示 */
+    UPSTREAM_ERROR
 }

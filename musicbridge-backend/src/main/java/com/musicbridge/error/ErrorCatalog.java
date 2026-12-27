@@ -78,6 +78,7 @@ public final class ErrorCatalog {
         register(map, "PROVIDER_RATE_LIMITED", "识别请求过于频繁，已被限流，请稍后重试。", true, "recognition");
         register(map, "PROVIDER_TIMEOUT", "识别服务响应超时，请检查网络后重试。", true, "recognition");
         register(map, "PROVIDER_NETWORK_ERROR", "无法连接识别服务，请检查网络后重试。", true, "recognition");
+        register(map, "PROVIDER_ERROR", "识别服务返回业务错误，请检查服务状态或请求参数。", false, "recognition");
         register(map, "INVALID_AUDIO", "音频数据无效或格式不受支持，请重新录制或导入。", false, "recognition");
         register(map, "TIMEOUT", "识别任务超过总时限，请重试。", true, "recognition");
         register(map, "BUDGET_EXCEEDED", "本次调用已超出外部服务预算，已停止请求。", true, "recognition");

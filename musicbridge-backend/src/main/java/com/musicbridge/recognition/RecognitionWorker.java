@@ -225,9 +225,12 @@ public class RecognitionWorker {
                     }
                 }
             }
-            // 只落脱敏文案，不保存 Provider 原始响应
+            // 只落脱敏文案与原始错误码，不保存 Provider 原始响应或鉴权信息
+            String providerCode = providerException.providerErrorCode();
+            String codeSuffix = providerCode == null || providerCode.isBlank()
+                    ? "" : "（Provider 错误码 " + providerCode.replaceAll("[\\p{Cntrl}]+", "") + "）";
             terminal(task, RecognitionTaskStatus.FAILED, providerId, code,
-                    "Provider 调用失败: " + providerException.errorCode().name(), calls, switches);
+                    "Provider 调用失败: " + providerException.errorCode().name() + codeSuffix, calls, switches);
             return;
         }
         log.warn("识曲任务出现未归一化异常 recognitionId={}", task.id(), cause);
@@ -307,6 +310,7 @@ public class RecognitionWorker {
             case AUTH_INVALID -> "PROVIDER_AUTH_INVALID";
             case PERMISSION_DENIED -> "PROVIDER_PERMISSION_DENIED";
             case CONFIG_ERROR -> "PROVIDER_CONFIG_ERROR";
+            case UPSTREAM_ERROR -> "PROVIDER_ERROR";
         };
     }
 }

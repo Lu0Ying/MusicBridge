@@ -597,6 +597,8 @@ public class ProviderManager {
                         && retryAfter.toMillis() > properties.getPolicy().getRetryAfterSwitchThresholdMs();
             }
             case QUOTA_EXCEEDED, TEMPORARY_UNAVAILABLE, UNSUPPORTED_INPUT, NO_MATCH -> true;
+            // Provider 明确回复的业务错误（订阅/参数/未知码/5xx）：不切换，避免用 Mock 或另一个源伪造结果
+            case UPSTREAM_ERROR -> false;
         };
     }
 

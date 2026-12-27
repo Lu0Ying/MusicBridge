@@ -47,6 +47,7 @@ public class ApiExceptionHandler {
             case TEMPORARY_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
             case UNSUPPORTED_INPUT -> HttpStatus.BAD_REQUEST;
             case NO_MATCH -> HttpStatus.NOT_FOUND;
+            case UPSTREAM_ERROR -> HttpStatus.BAD_GATEWAY;
         };
         return ResponseEntity.status(status)
                 .body(ApiError.from(UserError.fromCode(exception.errorCode().name(), exception.getMessage(),

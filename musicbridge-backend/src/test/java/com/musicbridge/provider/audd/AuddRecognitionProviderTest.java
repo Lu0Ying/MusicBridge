@@ -108,28 +108,30 @@ class AuddRecognitionProviderTest {
     }
 
     @Test
-    void mapsServerErrorToTemporaryUnavailable() {
+    void mapsHttp5xxToNonRetryableUpstreamError() {
         AuddRecognitionProvider provider = provider(tokenSetting(FAKE_TOKEN), response(503, "{}"), 10_000);
 
         ProviderException error = assertThrows(ProviderException.class,
                 () -> provider.recognize(rawRequest(Duration.ofSeconds(5)), CTX));
 
-        assertEquals(ProviderErrorCode.TEMPORARY_UNAVAILABLE, error.errorCode());
+        assertEquals(ProviderErrorCode.UPSTREAM_ERROR, error.errorCode());
         assertEquals(503, error.httpStatus());
+        assertEquals("HTTP_503", error.providerErrorCode());
+        assertTrue(error.getMessage().contains("不自动重试"));
     }
 
     @Test
-    void mapsMalformedBodyToTemporaryUnavailable() {
+    void mapsMalformedBodyToUpstreamError() {
         AuddRecognitionProvider provider = provider(tokenSetting(FAKE_TOKEN), response(200, "<html>oops</html>"), 10_000);
 
         ProviderException error = assertThrows(ProviderException.class,
                 () -> provider.recognize(rawRequest(Duration.ofSeconds(5)), CTX));
 
-        assertEquals(ProviderErrorCode.TEMPORARY_UNAVAILABLE, error.errorCode());
+        assertEquals(ProviderErrorCode.UPSTREAM_ERROR, error.errorCode());
     }
 
     @Test
-    void mapsErrorStatusToTemporaryUnavailableAndKeepsProviderCode() {
+    void mapsOfficialError901ToAuthInvalidAndKeepsProviderCode() {
         AuddRecognitionProvider provider = provider(tokenSetting(FAKE_TOKEN),
                 response(200, "{\"status\":\"error\",\"error\":{\"error_code\":901,\"error_message\":\"x\"}}"),
                 10_000);
@@ -137,8 +139,9 @@ class AuddRecognitionProviderTest {
         ProviderException error = assertThrows(ProviderException.class,
                 () -> provider.recognize(rawRequest(Duration.ofSeconds(5)), CTX));
 
-        assertEquals(ProviderErrorCode.TEMPORARY_UNAVAILABLE, error.errorCode());
-        assertEquals("901", error.providerErrorCode(), "未核实的官方错误码必须原样保留，便于后续建映射");
+        assertEquals(ProviderErrorCode.AUTH_INVALID, error.errorCode());
+        assertEquals("901", error.providerErrorCode(), "官方错误码必须原样保留，便于排查");
+        assertTrue(error.getMessage().contains("901"));
     }
 
     @Test
@@ -229,6 +232,79 @@ class AuddRecognitionProviderTest {
 
         assertEquals(ProviderErrorCode.UNSUPPORTED_INPUT, error.errorCode());
         assertEquals(0, uploads.get());
+    }
+
+    @Test
+    void mapsOfficialHttp200ErrorCodesToExactCategories() {
+        java.util.Map<String, ProviderErrorCode> expected = java.util.Map.ofEntries(
+                java.util.Map.entry("900", ProviderErrorCode.AUTH_INVALID),
+                java.util.Map.entry("901", ProviderErrorCode.AUTH_INVALID),
+                java.util.Map.entry("903", ProviderErrorCode.AUTH_INVALID),
+                java.util.Map.entry("902", ProviderErrorCode.QUOTA_EXCEEDED),
+                java.util.Map.entry("904", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("905", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("600", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("601", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("602", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("700", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("701", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("702", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("300", ProviderErrorCode.UNSUPPORTED_INPUT),
+                java.util.Map.entry("400", ProviderErrorCode.UNSUPPORTED_INPUT),
+                java.util.Map.entry("500", ProviderErrorCode.UNSUPPORTED_INPUT),
+                java.util.Map.entry("610", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("611", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("19", ProviderErrorCode.TEMPORARY_UNAVAILABLE),
+                java.util.Map.entry("100", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("1000", ProviderErrorCode.UPSTREAM_ERROR),
+                java.util.Map.entry("99999", ProviderErrorCode.UPSTREAM_ERROR));
+
+        for (java.util.Map.Entry<String, ProviderErrorCode> entry : expected.entrySet()) {
+            String code = entry.getKey();
+            AuddRecognitionProvider provider = provider(tokenSetting(FAKE_TOKEN),
+                    response(200, "{\"status\":\"error\",\"error\":{\"error_code\":" + code
+                            + ",\"error_message\":\"reason for " + code + "\"}}"),
+                    10_000);
+            ProviderException error = assertThrows(ProviderException.class,
+                    () -> provider.recognize(rawRequest(Duration.ofSeconds(5)), CTX), "code=" + code);
+            assertEquals(entry.getValue(), error.errorCode(), "code=" + code);
+            assertEquals(code, error.providerErrorCode(), "code=" + code);
+            assertTrue(error.getMessage().contains(code), "code=" + code);
+        }
+    }
+
+    @Test
+    void sanitizesProviderErrorMessageWithoutLeakingLongTokens() {
+        String longLikeToken = "abc123XYZ_-9876543210abcdef1234567890";
+        AuddRecognitionProvider provider = provider(tokenSetting(FAKE_TOKEN),
+                response(200, "{\"status\":\"error\",\"error\":{\"error_code\":900,\"error_message\":\"bad "
+                        + longLikeToken + "\"}}"),
+                10_000);
+
+        ProviderException error = assertThrows(ProviderException.class,
+                () -> provider.recognize(rawRequest(Duration.ofSeconds(5)), CTX));
+
+        assertFalse(error.getMessage().contains(longLikeToken));
+        assertTrue(error.getMessage().contains("[已脱敏]"));
+        assertEquals("900", error.providerErrorCode());
+    }
+
+    @Test
+    void acceptsSuccessWithOptionalFieldsMissingAndKeepsNoMatchSemantics() {
+        AuddRecognitionProvider minimal = provider(tokenSetting(FAKE_TOKEN),
+                response(200, "{\"status\":\"success\",\"result\":{\"artist\":\"A\",\"title\":\"T\"}}"), 10_000);
+        RecognitionResult result = minimal.recognize(rawRequest(Duration.ofSeconds(5)), CTX);
+        assertEquals(1, result.candidates().size());
+        assertEquals("T", result.candidates().get(0).title());
+        assertEquals(java.util.List.of("A"), result.candidates().get(0).artists());
+        assertNull(result.candidates().get(0).duration());
+        assertNull(result.candidates().get(0).candidateReleaseHint());
+        assertTrue(result.candidates().get(0).externalIds().isEmpty());
+
+        AuddRecognitionProvider noMatch = provider(tokenSetting(FAKE_TOKEN),
+                response(200, "{\"status\":\"success\",\"result\":null}"), 10_000);
+        assertTrue(noMatch.recognize(rawRequest(Duration.ofSeconds(5)), CTX).candidates().isEmpty(),
+                "success + result:null 是正常的无匹配，不是异常");
     }
 
     // ---------------------------------------------------------------- 测试辅助

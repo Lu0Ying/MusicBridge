@@ -147,6 +147,8 @@ musicbridge:
       audd:
         enabled: false
         priority: 100
+        # 仅 AudD：对错误 19 与连接失败做一次有限退避重试；业务错误与 5xx 不自动重试，避免重复计费
+        max-retries: 1
         base-url: ${AUDD_BASE_URL:https://api.audd.io/}
         timeout-ms: 30000
         requests-per-second: 5

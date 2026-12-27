@@ -3,6 +3,7 @@ package com.musicbridge.provider.acrcloud;
 import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.provider.error.ProviderErrorCode;
 import com.musicbridge.provider.error.ProviderException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -31,6 +32,7 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
     private final String endpoint;
     private final Clock clock;
 
+    @Autowired
     public RestClientAcrCloudApiClient(ProviderProperties properties, Clock clock) {
         this(defaultBuilder(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getTimeoutMs()),
                 endpointOf(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getBaseUrl()),
@@ -45,9 +47,9 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
     }
 
     static String endpointOf(String host) {
+        // 启动期允许 Host 为空（ACRCloud 默认关闭）；缺 Host 时由 Provider.checkConfig() 禁用并在调用前拦截
         if (host == null || host.isBlank()) {
-            throw ProviderException.of(AcrCloudRecognitionProvider.PROVIDER_ID,
-                    ProviderErrorCode.CONFIG_ERROR, "缺少 ACRCloud Host");
+            return null;
         }
         String trimmed = host.trim();
         if (trimmed.chars().anyMatch(Character::isWhitespace) || trimmed.contains("\r") || trimmed.contains("\n")) {
@@ -70,6 +72,10 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
     @Override
     public AcrCloudApiResponse upload(String accessKey, String accessSecret,
                                       String fileName, String contentType, byte[] audio) {
+        if (endpoint == null || endpoint.isBlank()) {
+            throw ProviderException.of(AcrCloudRecognitionProvider.PROVIDER_ID,
+                    ProviderErrorCode.CONFIG_ERROR, "缺少 ACRCloud Host");
+        }
         long timestamp = clock.instant().getEpochSecond();
         String signature = AcrCloudSignature.sign(accessSecret, accessKey, timestamp);
 

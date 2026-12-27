@@ -90,6 +90,8 @@ class AcrCloudRoutingPipelineTest {
     private volatile String auddResponse = "{\"status\":\"success\",\"result\":null}";
     private ProviderManager manager;
     private MockRecognitionProvider mockProvider;
+    private MusicEventWriter eventWriter;
+    private RecognitionHistoryService historyService;
 
     @BeforeEach
     void setUp() {
@@ -100,7 +102,10 @@ class AcrCloudRoutingPipelineTest {
         acr.setApiKey(FAKE_KEY);
         acr.setAccessSecret(FAKE_SECRET);
         acr.setBaseUrl("identify-cn-north-1.acrcloud.cn");
-        enable(properties, MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        // 与 local/mvp 默认一致：Mock 默认关闭，确保断言的是真实 Provider 行为
+        ProviderProperties.ProviderSetting mock = enable(properties,
+                MockRecognitionProvider.PROVIDER_ID, 999, 0);
+        mock.setEnabled(false);
 
         runtimeState = new ProviderRuntimeState();
         recorder = new InMemoryProviderCallLogRecorder();
@@ -123,6 +128,8 @@ class AcrCloudRoutingPipelineTest {
         mockProvider = new MockRecognitionProvider();
         manager = managerOf(properties, runtimeState, recorder, callExecutor,
                 List.of(auddProvider, acrProvider, mockProvider));
+        eventWriter = mock(MusicEventWriter.class);
+        historyService = mock(RecognitionHistoryService.class);
     }
 
     @AfterEach
@@ -284,6 +291,99 @@ class AcrCloudRoutingPipelineTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void auddQuotaWithAcrCloudDisabledReportsDisabledBackupAndActualProvider() {
+        properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).setEnabled(false);
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-disabled-backup");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-disabled-backup");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status());
+        assertEquals("audd", task.providerId(), "失败任务的 provider_id 必须记录实际调用的 Provider");
+        assertEquals("PROVIDER_QUOTA_EXCEEDED", task.errorCode());
+        assertTrue(task.errorMessage().contains("902"), task.errorMessage());
+        assertTrue(task.errorMessage().contains("备用识别服务不可用: acrcloud(未启用)"), task.errorMessage());
+        assertEquals(1, auddUploads[0]);
+        assertEquals(0, acrUploads[0]);
+        assertEquals(0, mockCalls());
+    }
+
+    @Test
+    void auddQuotaWithAcrCloudSuccessProducesCandidateAndPreservesCallChain() {
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-quota-then-success");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-quota-then-success");
+        assertEquals(RecognitionTaskStatus.SUCCEEDED, task.status());
+        assertEquals(AcrCloudRecognitionProvider.PROVIDER_ID, task.providerId());
+        assertEquals(1, task.candidateCount());
+        assertEquals("晴天", repository.findCandidates(task.id()).get(0).title());
+        assertEquals(1, auddUploads[0]);
+        assertEquals(1, acrUploads[0]);
+        assertEquals(0, mockCalls());
+        assertEquals(2, callLogs(task.id()).size(), "两个 Provider 的调用记录都应保留");
+    }
+
+    @Test
+    void auddQuotaWithAcrCloudQuotaPreservesBothErrorsInTaskMessage() {
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+        acrResponse = new AcrCloudApiResponse(200, "{\"status\":{\"code\":3003,\"msg\":\"Limit exceeded\"}}", null);
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-both-quota");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-both-quota");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status());
+        assertEquals(AcrCloudRecognitionProvider.PROVIDER_ID, task.providerId());
+        assertEquals("PROVIDER_QUOTA_EXCEEDED", task.errorCode());
+        assertTrue(task.errorMessage().contains(
+                "audd=QUOTA_EXCEEDED(902) -> acrcloud=QUOTA_EXCEEDED(3003)"), task.errorMessage());
+        assertEquals(2, callLogs(task.id()).size());
+        assertEquals(0, mockCalls());
+    }
+
+    @Test
+    void bothProvidersFailNeverCreateMockCandidate() {
+        properties.settingFor(MockRecognitionProvider.PROVIDER_ID).setEnabled(true);
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+        acrResponse = new AcrCloudApiResponse(200, "{\"status\":{\"code\":3001,\"msg\":\"Invalid Access Key\"}}", null);
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-no-mock");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-no-mock");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status());
+        assertEquals("PROVIDER_AUTH_INVALID", task.errorCode());
+        assertTrue(repository.findCandidates(task.id()).isEmpty());
+        assertEquals(0, mockCalls());
+    }
+
+    private InMemoryRecognitionRepository runWorkerTask(String taskId) {
+        InMemoryRecognitionRepository repository = new InMemoryRecognitionRepository();
+        ClipRepository clipRepository = mock(ClipRepository.class);
+        ConsentService consentService = mock(ConsentService.class);
+        when(clipRepository.findByIdAndUserId(CLIP_ID, USER))
+                .thenReturn(Optional.of(clip(ClipStatus.STORED)));
+        when(consentService.requireActive(USER, CONSENT_ID))
+                .thenReturn(new UploadConsentRecord(CONSENT_ID, USER, "RAW_AUDIO", "recognition",
+                        NOW.minusSeconds(60), null, null, 30));
+        repository.tasks.put(taskId, new RecognitionTaskRecord(taskId, USER,
+                com.musicbridge.provider.recognition.RecognitionInputType.RAW_AUDIO,
+                CLIP_ID, CONSENT_ID, null, "dedupe-" + taskId, null, RecognitionTaskStatus.PENDING,
+                null, 0, null, null, 0, 0, "trace-" + taskId, NOW, null, null, NOW.plusSeconds(3600)));
+        RecognitionProperties recognitionProperties = new RecognitionProperties();
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            RecognitionWorker worker = new RecognitionWorker(repository, clipRepository, consentService,
+                    manager, properties, recognitionProperties, new FingerprintVault(),
+                    eventWriter, historyService, executor, Clock.fixed(NOW, ZoneOffset.UTC));
+            worker.process(taskId);
+        } finally {
+            executor.shutdownNow();
+        }
+        return repository;
     }
 
     private int mockCalls() {

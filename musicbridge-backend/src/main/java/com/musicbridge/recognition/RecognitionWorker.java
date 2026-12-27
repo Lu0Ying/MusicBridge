@@ -229,8 +229,23 @@ public class RecognitionWorker {
             String providerCode = providerException.providerErrorCode();
             String codeSuffix = providerCode == null || providerCode.isBlank()
                     ? "" : "（Provider 错误码 " + providerCode.replaceAll("[\\p{Cntrl}]+", "") + "）";
-            terminal(task, RecognitionTaskStatus.FAILED, providerId, code,
-                    "Provider 调用失败: " + providerException.errorCode().name() + codeSuffix, calls, switches);
+            String message = "Provider 调用失败: " + providerException.errorCode().name() + codeSuffix;
+            String managerMessage = providerException.getMessage();
+            if (managerMessage != null) {
+                int trailIndex = managerMessage.indexOf("；调用链: ");
+                if (trailIndex >= 0) {
+                    // 保留前序 Provider 的错误信息，不覆盖完整切换链
+                    message += managerMessage.substring(trailIndex);
+                }
+            }
+            if (switches == 0 && isSwitchableError(providerException.errorCode())) {
+                List<String> unavailable = providerManager.unavailableRecognitionProviders(
+                        RecognitionInputType.RAW_AUDIO, providerId);
+                if (!unavailable.isEmpty()) {
+                    message += "；备用识别服务不可用: " + String.join(", ", unavailable);
+                }
+            }
+            terminal(task, RecognitionTaskStatus.FAILED, providerId, code, message, calls, switches);
             return;
         }
         log.warn("识曲任务出现未归一化异常 recognitionId={}", task.id(), cause);
@@ -245,11 +260,18 @@ public class RecognitionWorker {
 
     private void terminal(RecognitionTaskRecord task, RecognitionTaskStatus status, String providerId,
                           String errorCode, String errorMessage, int calls, int switches) {
-        boolean updated = repository.markTerminal(task.id(), status, null, 0, errorCode, errorMessage,
+        boolean updated = repository.markTerminal(task.id(), status, providerId, 0, errorCode, errorMessage,
                 calls, switches, clock.instant());
         if (updated) {
             historyService.recordTerminal(task, status, providerId, errorCode, null);
         }
+    }
+
+    private static boolean isSwitchableError(ProviderErrorCode code) {
+        return switch (code) {
+            case QUOTA_EXCEEDED, TEMPORARY_UNAVAILABLE, UNSUPPORTED_INPUT, NO_MATCH -> true;
+            default -> false;
+        };
     }
 
     private List<RecognitionCandidateRecord> toRecords(RecognitionTaskRecord task, RecognitionResult result) {

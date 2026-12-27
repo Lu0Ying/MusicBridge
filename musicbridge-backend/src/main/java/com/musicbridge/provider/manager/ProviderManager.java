@@ -407,6 +407,7 @@ public class ProviderManager {
         ProviderException lastError = null;
         T lastEmptyResult = null;
         MusicProvider previousProvider = null;
+        List<String> failureTrail = new ArrayList<>();
 
         for (MusicProvider provider : candidates) {
             boolean switching = previousProvider != null;
@@ -423,6 +424,8 @@ public class ProviderManager {
                 return attempt.value();
             }
             lastError = attempt.error();
+            failureTrail.add(provider.id() + "=" + lastError.errorCode().name()
+                    + (lastError.providerErrorCode() != null ? "(" + lastError.providerErrorCode() + ")" : ""));
             if (lastError.errorCode() == ProviderErrorCode.NO_MATCH && attempt.value() != null) {
                 lastEmptyResult = attempt.value();
             }
@@ -442,7 +445,54 @@ public class ProviderManager {
             throw ProviderException.of(null, ProviderErrorCode.NO_MATCH,
                     "所有 Provider 均无可用结果: " + task.operation());
         }
+        if (failureTrail.size() > 1) {
+            // 保留前序 Provider 的错误信息，避免后一个 Provider 的错误覆盖完整调用链
+            throw new ProviderException(lastError.providerId(), lastError.errorCode(),
+                    lastError.getMessage() + "；调用链: " + String.join(" -> ", failureTrail),
+                    lastError.permissionScope(), lastError.providerErrorCode(),
+                    lastError.httpStatus(), lastError.retryAfter(), lastError.getCause());
+        }
         throw lastError;
+    }
+
+    /**
+     * 诊断：列出支持该输入类型、但当前未参与选路的非 Mock Provider 及安全原因（不泄露凭据）。
+     * <p>用于在主 Provider 配额耗尽且无备用可切换时，给出明确的未启用/配置不完整提示。</p>
+     */
+    public List<String> unavailableRecognitionProviders(RecognitionInputType inputType) {
+        return unavailableRecognitionProviders(inputType, null);
+    }
+
+    public List<String> unavailableRecognitionProviders(RecognitionInputType inputType,
+                                                        String excludeProviderId) {
+        Instant now = clock.instant();
+        List<String> result = new ArrayList<>();
+        for (MusicProvider provider : registry.candidates(ProviderCapability.RECOGNITION)) {
+            if (provider.id().startsWith("mock-")
+                    || provider.id().equals(excludeProviderId)
+                    || !(provider instanceof RecognitionProvider recognitionProvider)
+                    || !recognitionProvider.supports(inputType)) {
+                continue;
+            }
+            ProviderProperties.ProviderSetting setting = properties.settingFor(provider.id());
+            String reason;
+            if (!setting.isEnabled()) {
+                reason = "未启用";
+            } else if (!provider.checkConfig().ready()) {
+                reason = "配置不完整: " + String.join(",", provider.checkConfig().missingItems());
+            } else if (runtimeState.isDisabled(provider.id())) {
+                reason = "运行时停用";
+            } else if (runtimeState.isProviderCoolingDown(provider.id(), now)
+                    || runtimeState.isCapabilityCoolingDown(provider.id(), provider.capability(), now)) {
+                reason = "冷却中";
+            } else if (circuitRegistry.state(provider.id()) == CircuitState.OPEN) {
+                reason = "熔断中";
+            } else {
+                continue;
+            }
+            result.add(provider.id() + "(" + reason + ")");
+        }
+        return result;
     }
 
     /**

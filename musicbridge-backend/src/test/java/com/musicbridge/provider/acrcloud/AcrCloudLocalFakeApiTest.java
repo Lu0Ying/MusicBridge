@@ -14,8 +14,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.FAKE_HOST;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.FAKE_KEY;
@@ -24,6 +28,7 @@ import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.enable;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.managerOf;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.rawRequest;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.taskContext;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -120,6 +125,60 @@ class AcrCloudLocalFakeApiTest {
     }
 
     @Test
+    void multipartStructureMatchesOfficialAcrCloudContract() {
+        scenario = "success";
+        captured.clear();
+        var result = manager.recognize(rawRequest("clip-acr-contract"), taskContext("task-acr-contract"));
+
+        Captured req = captured.get(0);
+        assertTrue(req.contentType().toLowerCase().startsWith("multipart/form-data;"),
+                "整体 Content-Type 必须是 multipart/form-data，且由 Spring 自动生成 boundary");
+        Map<String, Part> parts = parseMultipart(req.contentType(), req.body());
+        assertEquals(List.of("sample", "sample_bytes", "access_key", "data_type",
+                "signature_version", "timestamp", "signature"), new ArrayList<>(parts.keySet()));
+
+        Part sample = parts.get("sample");
+        assertTrue(sample.headers().contains("Content-Disposition: form-data; name=\"sample\"; filename=\"clip.wav\""),
+                sample.headers());
+        assertTrue(sample.headers().contains("Content-Type: application/octet-stream"),
+                "sample 必须遵循官方 Java 示例使用 application/octet-stream：" + sample.headers());
+        assertFalse(sample.headers().contains("audio/wav"), "不得透传 audio/wav 作为 sample 媒体类型");
+        assertArrayEquals(AUDIO, sample.content(), "sample 二进制内容必须与片段字节完全一致");
+
+        String sampleBytes = new String(parts.get("sample_bytes").content(), StandardCharsets.UTF_8);
+        assertEquals(Integer.toString(AUDIO.length), sampleBytes);
+        assertEquals(sample.content().length, Integer.parseInt(sampleBytes),
+                "sample_bytes 必须等于实际上传的 sample 字节数");
+        assertEquals(FAKE_KEY, new String(parts.get("access_key").content(), StandardCharsets.UTF_8));
+        assertEquals(AcrCloudSignature.DATA_TYPE,
+                new String(parts.get("data_type").content(), StandardCharsets.UTF_8));
+        assertEquals(AcrCloudSignature.SIGNATURE_VERSION,
+                new String(parts.get("signature_version").content(), StandardCharsets.UTF_8));
+        assertEquals(Long.toString(TIMESTAMP),
+                new String(parts.get("timestamp").content(), StandardCharsets.UTF_8));
+        assertEquals(AcrCloudSignature.sign(FAKE_SECRET, FAKE_KEY, TIMESTAMP),
+                new String(parts.get("signature").content(), StandardCharsets.UTF_8));
+        assertFalse(req.body().contains(FAKE_SECRET), "Access Secret 不得出现在请求中");
+        assertEquals("晴天", result.candidates().get(0).title());
+    }
+
+    @Test
+    void code3002KeepsExactVendorDetail() {
+        runtimeState.enableProvider(AcrCloudRecognitionProvider.PROVIDER_ID);
+        scenario = "code3002";
+        captured.clear();
+        com.musicbridge.provider.error.ProviderException error = assertThrows(
+                com.musicbridge.provider.error.ProviderException.class,
+                () -> manager.recognize(rawRequest("clip-3002"), taskContext("task-3002")));
+        assertEquals(com.musicbridge.provider.error.ProviderErrorCode.UPSTREAM_ERROR, error.errorCode());
+        assertEquals("3002", error.providerErrorCode());
+        assertEquals("Invalid http content type", error.vendorDetail());
+        assertTrue(error.getMessage().contains("Invalid http content type"), error.getMessage());
+        assertEquals("3002", recorder.recent(5).get(0).providerErrorCode());
+        assertEquals(1, captured.size(), "3002 不得自动重试");
+    }
+
+    @Test
     void errorScenariosDoNotRetryAndWriteCallLogs() {
         check("no_match", com.musicbridge.provider.error.ProviderErrorCode.NO_MATCH,
                 "1001", 1, false);
@@ -190,6 +249,33 @@ class AcrCloudLocalFakeApiTest {
                 && multipartBody.contains("\r\n\r\n" + value + "\r\n");
     }
 
+    /** 按 HTTP Content-Type 中的 boundary 严格解析 multipart，逐段校验头与原始字节 */
+    private static Map<String, Part> parseMultipart(String contentType, String body) {
+        Matcher boundaryMatcher = Pattern.compile("boundary=(?:\"([^\"]+)\"|([^;\\s]+))")
+                .matcher(contentType);
+        assertTrue(boundaryMatcher.find(), "整体 Content-Type 缺少有效 boundary: " + contentType);
+        String boundary = boundaryMatcher.group(1) != null ? boundaryMatcher.group(1) : boundaryMatcher.group(2);
+        assertTrue(boundary != null && !boundary.isBlank(), "boundary 不能为空");
+
+        Map<String, Part> parts = new LinkedHashMap<>();
+        for (String segment : body.split(Pattern.quote("--" + boundary))) {
+            String part = segment.startsWith("\r\n") ? segment.substring(2) : segment;
+            int sep = part.indexOf("\r\n\r\n");
+            if (sep < 0) {
+                continue;
+            }
+            String headers = part.substring(0, sep);
+            String raw = part.substring(sep + 4);
+            String content = raw.endsWith("\r\n") ? raw.substring(0, raw.length() - 2) : raw;
+            Matcher nameMatcher = Pattern.compile("name=\"([^\"]+)\"").matcher(headers);
+            if (nameMatcher.find()) {
+                parts.put(nameMatcher.group(1),
+                        new Part(headers, content.getBytes(StandardCharsets.ISO_8859_1)));
+            }
+        }
+        return parts;
+    }
+
     private static FakeResponse responseFor(String name) {
         return switch (name) {
             case "success" -> new FakeResponse(200, """
@@ -205,7 +291,7 @@ class AcrCloudLocalFakeApiTest {
             case "temporary" -> new FakeResponse(200, "{\"status\":{\"code\":3000,\"msg\":\"http error\"}}");
             case "unknown" -> new FakeResponse(200, "{\"status\":{\"code\":3014,\"msg\":\"unknown\"}}");
             case "code3002" -> new FakeResponse(200,
-                    "{\"status\":{\"code\":3002,\"msg\":\"invalid parameter\"}}");
+                    "{\"status\":{\"code\":3002,\"msg\":\"Invalid http content type\"}}");
             case "auth1011" -> new FakeResponse(200,
                     "{\"status\":{\"code\":1011,\"msg\":\"Unauthorized\"}}");
             case "http429" -> new FakeResponse(429, "{}");
@@ -226,5 +312,8 @@ class AcrCloudLocalFakeApiTest {
     }
 
     private record Captured(String method, String path, String contentType, String body) {
+    }
+
+    private record Part(String headers, byte[] content) {
     }
 }

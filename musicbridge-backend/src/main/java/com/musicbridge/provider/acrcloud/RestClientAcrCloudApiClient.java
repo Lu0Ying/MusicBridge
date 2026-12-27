@@ -22,6 +22,9 @@ import java.time.Duration;
  * ACRCloud 识别接口的 HTTP 实现：HMAC-SHA1 签名 + multipart/form-data 上传音频。
  * <p>Host 由 {@code ACRCLOUD_HOST} 提供（可为纯域名或含协议的本地测试地址）；
  * Access Secret 只用于计算签名，绝不放入表单参数、日志或异常。本类不做重试。</p>
+ * <p>multipart 由 Spring {@code FormHttpMessageConverter} 编码并自动生成 boundary；
+ * {@code sample} 文件部分固定使用 {@code application/octet-stream}，与 ACRCloud 官方 Java 示例一致。
+ * 此前直接透传片段的 {@code audio/wav} 会触发 ACRCloud {@code 3002 Invalid http content type}。</p>
  */
 @Component
 public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
@@ -95,7 +98,9 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
             }
         };
         HttpHeaders fileHeaders = new HttpHeaders();
-        fileHeaders.setContentType(mediaType(contentType));
+        // ACRCloud 官方 Java 示例对 sample 文件部分使用 application/octet-stream，
+        // 由服务端按音频魔数识别格式；不要透传 clip 的 audio/wav，否则触发 3002 Invalid http content type
+        fileHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
         body.add("sample", new HttpEntity<>(sample, fileHeaders));
         body.add("sample_bytes", Integer.toString(audio.length));
         body.add("access_key", accessKey);
@@ -119,14 +124,6 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
             return fixedEndpoint;
         }
         return endpointOf(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getBaseUrl());
-    }
-
-    private static MediaType mediaType(String contentType) {
-        try {
-            return contentType == null ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(contentType);
-        } catch (RuntimeException e) {
-            return MediaType.APPLICATION_OCTET_STREAM;
-        }
     }
 
     private static Duration retryAfter(String header) {

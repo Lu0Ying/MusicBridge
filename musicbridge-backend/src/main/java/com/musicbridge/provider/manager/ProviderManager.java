@@ -450,7 +450,8 @@ public class ProviderManager {
             throw new ProviderException(lastError.providerId(), lastError.errorCode(),
                     lastError.getMessage() + "；调用链: " + String.join(" -> ", failureTrail),
                     lastError.permissionScope(), lastError.providerErrorCode(),
-                    lastError.httpStatus(), lastError.retryAfter(), lastError.getCause());
+                    lastError.httpStatus(), lastError.retryAfter(), lastError.getCause(),
+                    lastError.vendorDetail());
         }
         throw lastError;
     }

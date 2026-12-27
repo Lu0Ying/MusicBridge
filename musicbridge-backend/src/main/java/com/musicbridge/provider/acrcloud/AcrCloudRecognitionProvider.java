@@ -19,6 +19,8 @@ import com.musicbridge.provider.recognition.RecognitionInputType;
 import com.musicbridge.provider.recognition.RecognitionProvider;
 import com.musicbridge.provider.recognition.RecognitionRequest;
 import com.musicbridge.provider.recognition.RecognitionResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -41,6 +43,7 @@ import java.util.Set;
 public class AcrCloudRecognitionProvider implements RecognitionProvider {
 
     public static final String PROVIDER_ID = "acrcloud";
+    private static final Logger log = LoggerFactory.getLogger(AcrCloudRecognitionProvider.class);
 
     /** 官方识别 API：接口只分析前 12 秒，建议识别内容小于 12 秒 */
     static final int MAX_AUDIO_SECONDS = 12;
@@ -179,12 +182,18 @@ public class AcrCloudRecognitionProvider implements RecognitionProvider {
             throw httpStatusError(status, response.retryAfter());
         }
         if (root == null) {
-            throw ProviderException.of(id(), ProviderErrorCode.UPSTREAM_ERROR, "ACRCloud 响应为空或不是合法 JSON");
+            throw new ProviderException(id(), ProviderErrorCode.UPSTREAM_ERROR,
+                    "ACRCloud 响应为空或不是合法 JSON", null, "INVALID_RESPONSE", status, null, null,
+                    "响应为空或不是合法 JSON");
         }
         JsonNode statusNode = root.path("status");
-        Integer code = statusNode.isNumber() ? statusNode.asInt() : parseInt(statusNode.path("code").asText(""));
+        // 三元表达式混合 int 与 Integer 会触发自动拆箱导致 NPE，两侧都显式保持 Integer
+        Integer code = statusNode.isNumber()
+                ? Integer.valueOf(statusNode.asInt()) : parseInt(statusNode.path("code").asText(""));
         if (code == null) {
-            throw ProviderException.of(id(), ProviderErrorCode.UPSTREAM_ERROR, "ACRCloud 响应缺少有效 status.code");
+            throw new ProviderException(id(), ProviderErrorCode.UPSTREAM_ERROR,
+                    "ACRCloud 响应缺少有效 status.code", null, "INVALID_RESPONSE", status, null, null,
+                    "响应缺少有效 status.code");
         }
         String rawCode = Integer.toString(code);
         String detail = safeErrorMessage(text(statusNode, "msg"));
@@ -206,7 +215,9 @@ public class AcrCloudRecognitionProvider implements RecognitionProvider {
     private ProviderException acrCloudError(ProviderErrorCode category, String rawCode,
                                             String detail, int httpStatus) {
         String message = "ACRCloud 返回业务错误 " + rawCode + (detail.isEmpty() ? "" : "：" + detail);
-        return new ProviderException(id(), category, message, null, rawCode, httpStatus, null, null);
+        // 只记录脱敏后的原始错误码与供应商说明，不记录密钥、签名、请求或响应原文
+        log.warn("ACRCloud 业务错误 code={} detail={}", rawCode, detail);
+        return new ProviderException(id(), category, message, null, rawCode, httpStatus, null, null, detail);
     }
 
     private ProviderException httpStatusError(int status, Duration retryAfter) {

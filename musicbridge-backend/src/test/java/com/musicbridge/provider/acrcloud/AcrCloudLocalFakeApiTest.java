@@ -26,6 +26,7 @@ import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.rawRequest;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.taskContext;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,8 +132,33 @@ class AcrCloudLocalFakeApiTest {
                 "3000", 1, false);
         check("unknown", com.musicbridge.provider.error.ProviderErrorCode.UPSTREAM_ERROR,
                 "3014", 1, false);
+        check("code3002", com.musicbridge.provider.error.ProviderErrorCode.UPSTREAM_ERROR,
+                "3002", 1, false);
+        check("auth1011", com.musicbridge.provider.error.ProviderErrorCode.AUTH_INVALID,
+                "1011", 1, true);
+        runtimeState.enableProvider(AcrCloudRecognitionProvider.PROVIDER_ID);
+        check("http429", com.musicbridge.provider.error.ProviderErrorCode.RATE_LIMITED,
+                "HTTP_429", 1, false);
         check("http500", com.musicbridge.provider.error.ProviderErrorCode.TEMPORARY_UNAVAILABLE,
                 "HTTP_500", 1, false);
+    }
+
+    @Test
+    void malformedResponsesKeepAccurateVendorDetail() {
+        for (String name : List.of("malformed", "missing_code")) {
+            runtimeState.enableProvider(AcrCloudRecognitionProvider.PROVIDER_ID);
+            scenario = name;
+            captured.clear();
+            com.musicbridge.provider.error.ProviderException error = assertThrows(
+                    com.musicbridge.provider.error.ProviderException.class,
+                    () -> manager.recognize(rawRequest("clip-" + name), taskContext("task-" + name)));
+            assertEquals(com.musicbridge.provider.error.ProviderErrorCode.UPSTREAM_ERROR,
+                    error.errorCode(), name + ": " + error.getMessage());
+            assertEquals("INVALID_RESPONSE", error.providerErrorCode(), name);
+            assertNotNull(error.vendorDetail(), name);
+            assertEquals(1, captured.size(), name);
+            assertEquals("INVALID_RESPONSE", recorder.recent(10).get(0).providerErrorCode(), name);
+        }
     }
 
     private void check(String name, com.musicbridge.provider.error.ProviderErrorCode expectedCode,
@@ -178,7 +204,14 @@ class AcrCloudLocalFakeApiTest {
             case "quota" -> new FakeResponse(200, "{\"status\":{\"code\":3003,\"msg\":\"Limit exceeded\"}}");
             case "temporary" -> new FakeResponse(200, "{\"status\":{\"code\":3000,\"msg\":\"http error\"}}");
             case "unknown" -> new FakeResponse(200, "{\"status\":{\"code\":3014,\"msg\":\"unknown\"}}");
+            case "code3002" -> new FakeResponse(200,
+                    "{\"status\":{\"code\":3002,\"msg\":\"invalid parameter\"}}");
+            case "auth1011" -> new FakeResponse(200,
+                    "{\"status\":{\"code\":1011,\"msg\":\"Unauthorized\"}}");
+            case "http429" -> new FakeResponse(429, "{}");
             case "http500" -> new FakeResponse(500, "{}");
+            case "malformed" -> new FakeResponse(200, "<html>bad gateway</html>");
+            case "missing_code" -> new FakeResponse(200, "{\"status\":{\"msg\":\"missing code\"}}");
             default -> new FakeResponse(200, "{}");
         };
     }

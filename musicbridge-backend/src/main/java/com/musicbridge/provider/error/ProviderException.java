@@ -15,6 +15,8 @@ public class ProviderException extends RuntimeException {
     private final String providerErrorCode;
     private final Integer httpStatus;
     private final Duration retryAfter;
+    /** 供应商返回的脱敏说明（如 ACRCloud status.msg），用于任务级准确报错；不进日志原文 */
+    private final String vendorDetail;
 
     public ProviderException(String providerId,
                              ProviderErrorCode errorCode,
@@ -24,6 +26,19 @@ public class ProviderException extends RuntimeException {
                              Integer httpStatus,
                              Duration retryAfter,
                              Throwable cause) {
+        this(providerId, errorCode, message, permissionScope, providerErrorCode,
+                httpStatus, retryAfter, cause, null);
+    }
+
+    public ProviderException(String providerId,
+                             ProviderErrorCode errorCode,
+                             String message,
+                             PermissionScope permissionScope,
+                             String providerErrorCode,
+                             Integer httpStatus,
+                             Duration retryAfter,
+                             Throwable cause,
+                             String vendorDetail) {
         super(message, cause);
         this.providerId = providerId;
         this.errorCode = errorCode;
@@ -31,6 +46,7 @@ public class ProviderException extends RuntimeException {
         this.providerErrorCode = providerErrorCode;
         this.httpStatus = httpStatus;
         this.retryAfter = retryAfter;
+        this.vendorDetail = vendorDetail;
     }
 
     public static ProviderException of(String providerId, ProviderErrorCode code, String message) {
@@ -80,6 +96,10 @@ public class ProviderException extends RuntimeException {
 
     public Duration retryAfter() {
         return retryAfter;
+    }
+
+    public String vendorDetail() {
+        return vendorDetail;
     }
 
     /** 账号级 403 或未知范围的 403 视为不可切换 */

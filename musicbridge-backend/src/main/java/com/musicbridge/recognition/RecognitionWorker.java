@@ -230,6 +230,14 @@ public class RecognitionWorker {
             String codeSuffix = providerCode == null || providerCode.isBlank()
                     ? "" : "（Provider 错误码 " + providerCode.replaceAll("[\\p{Cntrl}]+", "") + "）";
             String message = "Provider 调用失败: " + providerException.errorCode().name() + codeSuffix;
+            String vendorDetail = providerException.vendorDetail();
+            if (vendorDetail != null && !vendorDetail.isBlank()) {
+                String safeDetail = vendorDetail.replaceAll("[\\p{Cntrl}]+", " ").trim();
+                if (safeDetail.length() > 160) {
+                    safeDetail = safeDetail.substring(0, 160) + "…";
+                }
+                message += "；供应商说明: " + safeDetail;
+            }
             String managerMessage = providerException.getMessage();
             if (managerMessage != null) {
                 int trailIndex = managerMessage.indexOf("；调用链: ");

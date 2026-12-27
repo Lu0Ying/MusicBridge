@@ -51,6 +51,7 @@ import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.managerOf;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.rawRequest;
 import static com.musicbridge.provider.acrcloud.AcrCloudTestSupport.taskContext;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -358,6 +359,42 @@ class AcrCloudRoutingPipelineTest {
         assertEquals("PROVIDER_AUTH_INVALID", task.errorCode());
         assertTrue(repository.findCandidates(task.id()).isEmpty());
         assertEquals(0, mockCalls());
+    }
+
+    @Test
+    void acrCloud3002TaskErrorKeepsVendorCodeAndMessage() {
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+        acrResponse = new AcrCloudApiResponse(200,
+                "{\"status\":{\"code\":3002,\"msg\":\"invalid parameter\"}}", null);
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-acr-3002");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-acr-3002");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status());
+        assertEquals(AcrCloudRecognitionProvider.PROVIDER_ID, task.providerId());
+        assertEquals("PROVIDER_ERROR", task.errorCode());
+        assertTrue(task.errorMessage().contains("3002"), task.errorMessage());
+        assertTrue(task.errorMessage().contains("供应商说明: invalid parameter"), task.errorMessage());
+        assertTrue(task.errorMessage().contains(
+                "audd=QUOTA_EXCEEDED(902) -> acrcloud=UPSTREAM_ERROR(3002)"), task.errorMessage());
+        assertFalse(task.errorMessage().contains(FAKE_SECRET), "任务错误文案不得泄露 Access Secret");
+        assertEquals(2, callLogs(task.id()).size());
+    }
+
+    @Test
+    void acrCloudMalformedResponseTaskErrorIsAccurate() {
+        auddResponse = "{\"status\":\"error\",\"error\":{\"error_code\":902,\"error_message\":\"quota\"}}";
+        acrResponse = new AcrCloudApiResponse(200, "<html>unexpected</html>", null);
+
+        InMemoryRecognitionRepository repository = runWorkerTask("task-acr-malformed");
+
+        RecognitionTaskRecord task = repository.tasks.get("task-acr-malformed");
+        assertEquals(RecognitionTaskStatus.FAILED, task.status());
+        assertEquals("PROVIDER_ERROR", task.errorCode());
+        assertTrue(task.errorMessage().contains("INVALID_RESPONSE"), task.errorMessage());
+        assertTrue(task.errorMessage().contains("响应为空或不是合法 JSON"), task.errorMessage());
+        assertEquals(0, mockCalls());
+        assertEquals(0, repository.findCandidates(task.id()).size());
     }
 
     private InMemoryRecognitionRepository runWorkerTask(String taskId) {

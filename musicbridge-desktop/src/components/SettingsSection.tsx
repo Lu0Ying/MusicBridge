@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { LocalMusicSettings, ProviderConfigView, RuntimeStatus, ServiceStatusView } from '../types';
+import type {
+  AcrCloudSettingsUpdate,
+  AcrCloudSettingsView,
+  LocalMusicSettings,
+  ProviderConfigView,
+  RuntimeStatus,
+  ServiceStatusView
+} from '../types';
 import { STATE_LABEL } from '../lib/format';
 import { formatErrorText } from '../lib/errors';
 
@@ -77,6 +84,10 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [auddProviderReady, setAuddProviderReady] = useState(false);
   const [auddProviderEnabled, setAuddProviderEnabled] = useState(false);
   const [auddMissingItems, setAuddMissingItems] = useState<string[]>([]);
+  const [acrCloudAccessKey, setAcrCloudAccessKey] = useState('');
+  const [acrCloudAccessSecret, setAcrCloudAccessSecret] = useState('');
+  const [acrCloudHost, setAcrCloudHost] = useState('identify-cn-north-1.acrcloud.cn');
+  const [acrCloudView, setAcrCloudView] = useState<AcrCloudSettingsView | null>(null);
   const [providers, setProviders] = useState<ProviderConfigView[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -123,6 +134,10 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
       setAuddMissingItems(outcome.settings.recognition.missingConfigItems);
       setAuddApiKey('');
+      setAcrCloudView(outcome.settings.acrCloud ?? null);
+      setAcrCloudHost(outcome.settings.acrCloud?.host ?? 'identify-cn-north-1.acrcloud.cn');
+      setAcrCloudAccessKey('');
+      setAcrCloudAccessSecret('');
       setProviders(outcome.settings.providers);
       setLoaded(true);
     } catch (err) {
@@ -245,7 +260,16 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       if (aiApiKey.trim()) {
         aiUpdate.apiKey = aiApiKey.trim();
       }
-      const recognitionUpdate = auddApiKey.trim() ? { apiKey: auddApiKey.trim() } : undefined;
+      const acrCloudUpdate: AcrCloudSettingsUpdate = { host: acrCloudHost.trim() };
+      if (acrCloudAccessKey.trim()) {
+        acrCloudUpdate.accessKey = acrCloudAccessKey.trim();
+      }
+      if (acrCloudAccessSecret.trim()) {
+        acrCloudUpdate.accessSecret = acrCloudAccessSecret.trim();
+      }
+      const recognitionUpdate = auddApiKey.trim()
+        ? { apiKey: auddApiKey.trim(), acrCloud: acrCloudUpdate }
+        : { acrCloud: acrCloudUpdate };
       const outcome = await window.musicbridge.updateSettings(
         { language: language.trim(), preferSynced },
         providers.map((provider) => ({
@@ -280,6 +304,10 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
       setAuddMissingItems(outcome.settings.recognition.missingConfigItems);
       setAuddApiKey('');
+      setAcrCloudView(outcome.settings.acrCloud ?? null);
+      setAcrCloudHost(outcome.settings.acrCloud?.host ?? 'identify-cn-north-1.acrcloud.cn');
+      setAcrCloudAccessKey('');
+      setAcrCloudAccessSecret('');
       setProviders(outcome.settings.providers);
       setNotice('设置已保存，重启后仍会保留。');
     } catch (err) {
@@ -298,6 +326,7 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const deeplProvider = providers.find((provider) => provider.providerId === 'deepl');
 
   const auddProvider = providers.find((provider) => provider.providerId === 'audd');
+  const acrCloudProvider = providers.find((provider) => provider.providerId === 'acrcloud');
   const auddStatusText = auddProvider
     ? auddProvider.configReady
       ? auddProvider.enabled ? '已配置并启用' : '已配置，未启用'
@@ -449,6 +478,83 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                 <p className="field-hint">
                   {auddKeyConfigured ? '后端已配置 AudD Token（不会回显）。' : '尚未配置 AudD Token，识曲功能暂不可用。'}
                   {auddMissingItems.length > 0 ? ` 缺少：${auddMissingItems.join('、')}` : ''}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="settings-section">
+            <div className="section-head">
+              <h3>识曲备用服务（ACRCloud）</h3>
+              <span className={`mini-status ${acrCloudView?.configReady ? 'ok' : ''}`}>
+                {acrCloudView?.configReady ? '配置就绪' : '配置不完整'}
+                {acrCloudView?.enabled ? ' · 已启用' : ' · 未启用'}
+              </span>
+            </div>
+            <p className="hint">
+              AudD 无匹配或配额耗尽时自动切换到 ACRCloud；优先级固定为 AudD(100) → ACRCloud(110)。
+              凭据仅保存在本机后端，不会回显或写入日志；留空表示保持已保存值。
+            </p>
+            <div className="form-row">
+              <label className="switch-label" htmlFor="settings-acrcloud-enabled">
+                <input
+                  id="settings-acrcloud-enabled"
+                  type="checkbox"
+                  checked={acrCloudProvider?.enabled ?? false}
+                  disabled={!ready || loading || saving || !acrCloudProvider}
+                  onChange={(event) => updateProvider('acrcloud', { enabled: event.target.checked })}
+                />
+                启用 ACRCloud 备用识别
+              </label>
+            </div>
+            <div className="form-row">
+              <label htmlFor="settings-acrcloud-host">Host</label>
+              <div className="control">
+                <input
+                  id="settings-acrcloud-host"
+                  value={acrCloudHost}
+                  maxLength={255}
+                  placeholder="identify-cn-north-1.acrcloud.cn"
+                  disabled={!ready || loading || saving}
+                  onChange={(event) => setAcrCloudHost(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="form-row">
+              <label htmlFor="settings-acrcloud-key">Access Key</label>
+              <div className="control">
+                <input
+                  id="settings-acrcloud-key"
+                  type="password"
+                  autoComplete="off"
+                  value={acrCloudAccessKey}
+                  maxLength={512}
+                  placeholder={acrCloudView?.accessKeyConfigured ? '已配置（留空保持不变）' : '输入 Access Key'}
+                  disabled={!ready || loading || saving}
+                  onChange={(event) => setAcrCloudAccessKey(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="form-row">
+              <label htmlFor="settings-acrcloud-secret">Access Secret</label>
+              <div className="control">
+                <input
+                  id="settings-acrcloud-secret"
+                  type="password"
+                  autoComplete="off"
+                  value={acrCloudAccessSecret}
+                  maxLength={512}
+                  placeholder={acrCloudView?.accessSecretConfigured ? '已配置（留空保持不变）' : '输入 Access Secret'}
+                  disabled={!ready || loading || saving}
+                  onChange={(event) => setAcrCloudAccessSecret(event.target.value)}
+                />
+                <p className="field-hint">
+                  {acrCloudView?.configReady
+                    ? '凭据与 Host 已配置完成，保存后重启仍会保留。'
+                    : '尚未配置完整：'}
+                  {acrCloudView && acrCloudView.missingConfigItems.length > 0
+                    ? ` 缺少：${acrCloudView.missingConfigItems.join('、')}`
+                    : ''}
                 </p>
               </div>
             </div>

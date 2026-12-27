@@ -612,7 +612,10 @@ function registerIpc(
         aiUpdate.apiKey = record.apiKey;
       }
     }
-    let recognitionUpdate: { apiKey?: string } | undefined;
+    let recognitionUpdate: {
+      apiKey?: string;
+      acrCloud?: { accessKey?: string; accessSecret?: string; host?: string };
+    } | undefined;
     if (recognition !== undefined && recognition !== null) {
       const record = typeof recognition === 'object' ? recognition as Record<string, unknown> : null;
       if (!record) {
@@ -624,6 +627,23 @@ function registerIpc(
           throw new Error('recognition.apiKey 必须是字符串');
         }
         recognitionUpdate.apiKey = record.apiKey;
+      }
+      if (record.acrCloud !== undefined && record.acrCloud !== null) {
+        const acr = typeof record.acrCloud === 'object'
+          ? record.acrCloud as Record<string, unknown> : null;
+        if (!acr) {
+          throw new Error('recognition.acrCloud 必须是对象');
+        }
+        const acrUpdate: { accessKey?: string; accessSecret?: string; host?: string } = {};
+        for (const field of ['accessKey', 'accessSecret', 'host'] as const) {
+          if (acr[field] !== undefined) {
+            if (typeof acr[field] !== 'string') {
+              throw new Error(`recognition.acrCloud.${field} 必须是字符串`);
+            }
+            acrUpdate[field] = acr[field] as string;
+          }
+        }
+        recognitionUpdate.acrCloud = acrUpdate;
       }
     }
     return recognitionRef.updateSettings(

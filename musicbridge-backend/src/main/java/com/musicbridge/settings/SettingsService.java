@@ -37,8 +37,13 @@ public class SettingsService {
     static final String AI_LYRICS_CONFIG_APP_SETTING = "ai_lyrics_config";
     static final String AI_LYRICS_API_KEY_APP_SETTING = "ai_lyrics_api_key";
     static final String AUDD_API_KEY_APP_SETTING = "audd_api_key";
+    static final String ACRCLOUD_ACCESS_KEY_APP_SETTING = "acrcloud_access_key";
+    static final String ACRCLOUD_ACCESS_SECRET_APP_SETTING = "acrcloud_access_secret";
+    static final String ACRCLOUD_HOST_APP_SETTING = "acrcloud_host";
     static final String AI_PROVIDER_ID = "openai-compatible";
     static final String AUDD_PROVIDER_ID = "audd";
+    static final String ACRCLOUD_PROVIDER_ID = "acrcloud";
+    static final String DEFAULT_ACRCLOUD_HOST = "identify-cn-north-1.acrcloud.cn";
     private static final String DEFAULT_LYRICS_LANGUAGE = "zh-CN";
     private static final String DEFAULT_TRANSLATION_PROVIDER = "argos";
     private static final String DEFAULT_TRANSLATION_LANGUAGE = "zh-CN";
@@ -81,7 +86,7 @@ public class SettingsService {
                 setting.translationLanguage(), deeplConfigured);
         return new SettingsView(new LyricsPreference(setting.lyricsLanguage(), setting.lyricsPreferSynced()),
                 translation, buildAiLyricsSettings(setting.aiLyricsEnabled()),
-                buildRecognitionSettings(), providerViews());
+                buildRecognitionSettings(), buildAcrCloudSettings(), providerViews());
     }
 
     @Transactional
@@ -196,6 +201,9 @@ public class SettingsService {
                 markProviderEnabled(providerOverrides, AUDD_PROVIDER_ID);
             }
         }
+        if (request.recognition() != null && request.recognition().acrCloud() != null) {
+            applyAcrCloudConfig(request.recognition().acrCloud(), providerOverrides);
+        }
         if (providerOverrides != null) {
             repository.upsertAppSetting(PROVIDER_OVERRIDES_KEY, writeJson(providerOverrides));
         }
@@ -265,8 +273,43 @@ public class SettingsService {
                 throw new IllegalStateException("AudD 密钥配置解析失败", e);
             }
         });
+        repository.findAppSetting(ACRCLOUD_ACCESS_KEY_APP_SETTING).ifPresent(json -> {
+            try {
+                String key = objectMapper.readValue(json, String.class);
+                if (key != null && !key.isBlank()) {
+                    acrCloudSetting().setApiKey(key);
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("ACRCloud Access Key 配置解析失败", e);
+            }
+        });
+        repository.findAppSetting(ACRCLOUD_ACCESS_SECRET_APP_SETTING).ifPresent(json -> {
+            try {
+                String secret = objectMapper.readValue(json, String.class);
+                if (secret != null && !secret.isBlank()) {
+                    acrCloudSetting().setAccessSecret(secret);
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("ACRCloud Access Secret 配置解析失败", e);
+            }
+        });
+        repository.findAppSetting(ACRCLOUD_HOST_APP_SETTING).ifPresent(json -> {
+            try {
+                String host = objectMapper.readValue(json, String.class);
+                if (host != null && !host.isBlank()) {
+                    acrCloudSetting().setBaseUrl(host);
+                }
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("ACRCloud Host 配置解析失败", e);
+            }
+        });
         if (overrides != null) {
             applyOverrides(overrides);
+        }
+        // 配置不完整时不得伪装成已启用（与 ProviderRegistry 启动期守卫口径一致）
+        ProviderProperties.ProviderSetting acrSetting = acrCloudSetting();
+        if (acrSetting.isEnabled() && !acrCloudStatus().ready()) {
+            acrSetting.setEnabled(false);
         }
     }
 
@@ -351,6 +394,62 @@ public class SettingsService {
         runtimeState.enableProvider(AUDD_PROVIDER_ID);
     }
 
+    private ProviderProperties.ProviderSetting acrCloudSetting() {
+        return providerProperties.getEntries().computeIfAbsent(ACRCLOUD_PROVIDER_ID,
+                key -> new ProviderProperties.ProviderSetting());
+    }
+
+    private ProviderConfigStatus acrCloudStatus() {
+        return registry.find(ACRCLOUD_PROVIDER_ID)
+                .map(MusicProvider::checkConfig)
+                .orElse(ProviderConfigStatus.missing("provider"));
+    }
+
+    private AcrCloudSettings buildAcrCloudSettings() {
+        ProviderProperties.ProviderSetting setting = acrCloudSetting();
+        ProviderConfigStatus status = acrCloudStatus();
+        String key = setting.getApiKey();
+        String secret = setting.getAccessSecret();
+        String host = setting.getBaseUrl();
+        return new AcrCloudSettings(setting.isEnabled() && status.ready(), status.ready(),
+                key != null && !key.isBlank(), secret != null && !secret.isBlank(),
+                host == null || host.isBlank() ? DEFAULT_ACRCLOUD_HOST : host.trim(),
+                status.missingItems());
+    }
+
+    /** 保存桌面端 ACRCloud 配置；空白密钥不覆盖已保存值，配置不完整时不得启用 */
+    private void applyAcrCloudConfig(AcrCloudUpdate update, Map<String, ProviderOverride> overrides) {
+        if (update.accessKey() != null) {
+            String key = update.accessKey().trim();
+            if (!key.isEmpty()) {
+                repository.upsertAppSetting(ACRCLOUD_ACCESS_KEY_APP_SETTING, writeJson(key));
+                acrCloudSetting().setApiKey(key);
+            }
+        }
+        if (update.accessSecret() != null) {
+            String secret = update.accessSecret().trim();
+            if (!secret.isEmpty()) {
+                repository.upsertAppSetting(ACRCLOUD_ACCESS_SECRET_APP_SETTING, writeJson(secret));
+                acrCloudSetting().setAccessSecret(secret);
+            }
+        }
+        String host = update.host() == null ? null : update.host().trim();
+        if (host != null && !host.isEmpty()) {
+            repository.upsertAppSetting(ACRCLOUD_HOST_APP_SETTING, writeJson(host));
+            acrCloudSetting().setBaseUrl(host);
+        } else if (acrCloudSetting().getBaseUrl() == null || acrCloudSetting().getBaseUrl().isBlank()) {
+            repository.upsertAppSetting(ACRCLOUD_HOST_APP_SETTING, writeJson(DEFAULT_ACRCLOUD_HOST));
+            acrCloudSetting().setBaseUrl(DEFAULT_ACRCLOUD_HOST);
+        }
+        ProviderProperties.ProviderSetting setting = acrCloudSetting();
+        if (!acrCloudStatus().ready() && setting.isEnabled()) {
+            setting.setEnabled(false);
+            markProviderDisabled(overrides, ACRCLOUD_PROVIDER_ID);
+        } else if (acrCloudStatus().ready() && setting.isEnabled()) {
+            runtimeState.enableProvider(ACRCLOUD_PROVIDER_ID);
+        }
+    }
+
     /** 显式配置自动启用 Provider 后，同步覆盖本次请求里同 Provider 的旧“未启用”快照，保证重启后仍启用 */
     private static void markProviderEnabled(Map<String, ProviderOverride> overrides, String providerId) {
         if (overrides == null) {
@@ -360,6 +459,15 @@ public class SettingsService {
         if (existing != null && Boolean.FALSE.equals(existing.enabled())) {
             overrides.put(providerId, new ProviderOverride(true, existing.priority()));
         }
+    }
+
+    private static void markProviderDisabled(Map<String, ProviderOverride> overrides, String providerId) {
+        if (overrides == null) {
+            return;
+        }
+        ProviderOverride existing = overrides.get(providerId);
+        overrides.put(providerId, new ProviderOverride(false,
+                existing == null || existing.priority() == null ? 110 : existing.priority()));
     }
 
     private boolean isDeeplKeyConfigured() {
@@ -457,6 +565,27 @@ public class SettingsService {
                 validateAiModel(ai.model());
             }
         }
+        if (request.recognition() != null && request.recognition().acrCloud() != null) {
+            AcrCloudUpdate acr = request.recognition().acrCloud();
+            validateCredentialField(acr.accessKey(), "recognition.acrCloud.accessKey");
+            validateCredentialField(acr.accessSecret(), "recognition.acrCloud.accessSecret");
+            if (acr.host() != null && !acr.host().trim().isEmpty()) {
+                String host = acr.host().trim();
+                if (host.length() > 255 || host.chars().anyMatch(Character::isWhitespace)
+                        || host.contains("\r") || host.contains("\n")) {
+                    throw new InvalidRequestException("recognition.acrCloud.host 格式非法");
+                }
+            }
+        }
+    }
+
+    private static void validateCredentialField(String raw, String field) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+        if (raw.length() > MAX_API_KEY_LENGTH || raw.contains("\n") || raw.contains("\r")) {
+            throw new InvalidRequestException(field + " 格式非法");
+        }
     }
 
     private static String validateLanguage(String raw, String field) {
@@ -545,6 +674,11 @@ public class SettingsService {
         return new RecognitionSettings(false, false, false, List.of("provider"));
     }
 
+    private static AcrCloudSettings defaultAcrCloudSettings() {
+        return new AcrCloudSettings(false, false, false, false,
+                DEFAULT_ACRCLOUD_HOST, List.of("provider"));
+    }
+
     public record LyricsPreference(String language, boolean preferSynced) {
     }
 
@@ -554,6 +688,15 @@ public class SettingsService {
     public record RecognitionSettings(boolean apiKeyConfigured, boolean providerReady,
                                       boolean providerEnabled, List<String> missingConfigItems) {
         public RecognitionSettings {
+            missingConfigItems = missingConfigItems == null ? List.of() : List.copyOf(missingConfigItems);
+        }
+    }
+
+    /** ACRCloud 配置视图：只含布尔状态与非机密 Host，绝不回传 Access Key / Secret */
+    public record AcrCloudSettings(boolean enabled, boolean configReady,
+                                   boolean accessKeyConfigured, boolean accessSecretConfigured,
+                                   String host, List<String> missingConfigItems) {
+        public AcrCloudSettings {
             missingConfigItems = missingConfigItems == null ? List.of() : List.copyOf(missingConfigItems);
         }
     }
@@ -578,7 +721,13 @@ public class SettingsService {
 
     public record SettingsView(LyricsPreference lyrics, TranslationSettings translation,
                                AiLyricsSettings aiLyrics, RecognitionSettings recognition,
-                               List<ProviderConfigView> providers) {
+                               AcrCloudSettings acrCloud, List<ProviderConfigView> providers) {
+
+        public SettingsView(LyricsPreference lyrics, TranslationSettings translation,
+                            AiLyricsSettings aiLyrics, RecognitionSettings recognition,
+                            List<ProviderConfigView> providers) {
+            this(lyrics, translation, aiLyrics, recognition, defaultAcrCloudSettings(), providers);
+        }
 
         public SettingsView(LyricsPreference lyrics, TranslationSettings translation,
                             AiLyricsSettings aiLyrics, List<ProviderConfigView> providers) {
@@ -606,7 +755,15 @@ public class SettingsService {
     public record AiLyricsUpdate(Boolean enabled, String baseUrl, String model, String apiKey) {
     }
 
-    public record RecognitionUpdate(String apiKey) {
+    public record RecognitionUpdate(String apiKey, AcrCloudUpdate acrCloud) {
+
+        public RecognitionUpdate(String apiKey) {
+            this(apiKey, null);
+        }
+    }
+
+    /** 启用状态由通用 providers 覆盖项控制，本对象只承载凭据与 Host */
+    public record AcrCloudUpdate(String accessKey, String accessSecret, String host) {
     }
 
     public record ProviderUpdate(String providerId, Boolean enabled, Integer priority) {

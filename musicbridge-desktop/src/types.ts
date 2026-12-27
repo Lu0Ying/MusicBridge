@@ -443,6 +443,22 @@ export interface RecognitionSettingsView {
 
 export interface RecognitionSettingsUpdate {
   apiKey?: string;
+  acrCloud?: AcrCloudSettingsUpdate;
+}
+
+export interface AcrCloudSettingsView {
+  enabled: boolean;
+  configReady: boolean;
+  accessKeyConfigured: boolean;
+  accessSecretConfigured: boolean;
+  host: string | null;
+  missingConfigItems: string[];
+}
+
+export interface AcrCloudSettingsUpdate {
+  accessKey?: string;
+  accessSecret?: string;
+  host?: string;
 }
 
 export interface SettingsView {
@@ -450,6 +466,7 @@ export interface SettingsView {
   translation: TranslationSettingsView;
   aiLyrics: AiLyricsSettingsView;
   recognition: RecognitionSettingsView;
+  acrCloud: AcrCloudSettingsView;
   providers: ProviderConfigView[];
 }
 

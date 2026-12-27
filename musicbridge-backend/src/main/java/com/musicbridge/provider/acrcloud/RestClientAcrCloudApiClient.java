@@ -29,20 +29,27 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
 
     private final RestClient restClient;
-    private final String endpoint;
+    private final ProviderProperties properties;
+    /** 仅测试构造使用固定端点；生产从 ProviderProperties 动态读取，使设置页保存的 Host 立即生效 */
+    private final String fixedEndpoint;
     private final Clock clock;
 
     @Autowired
     public RestClientAcrCloudApiClient(ProviderProperties properties, Clock clock) {
         this(defaultBuilder(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getTimeoutMs()),
-                endpointOf(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getBaseUrl()),
-                clock);
+                properties, null, clock);
     }
 
     /** 供测试绑定本地假 HTTP 服务，不访问真实 ACRCloud */
     RestClientAcrCloudApiClient(RestClient.Builder builder, String endpoint, Clock clock) {
+        this(builder, null, endpoint, clock);
+    }
+
+    private RestClientAcrCloudApiClient(RestClient.Builder builder, ProviderProperties properties,
+                                        String fixedEndpoint, Clock clock) {
         this.restClient = builder.build();
-        this.endpoint = endpoint;
+        this.properties = properties;
+        this.fixedEndpoint = fixedEndpoint;
         this.clock = clock;
     }
 
@@ -72,6 +79,7 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
     @Override
     public AcrCloudApiResponse upload(String accessKey, String accessSecret,
                                       String fileName, String contentType, byte[] audio) {
+        String endpoint = currentEndpoint();
         if (endpoint == null || endpoint.isBlank()) {
             throw ProviderException.of(AcrCloudRecognitionProvider.PROVIDER_ID,
                     ProviderErrorCode.CONFIG_ERROR, "缺少 ACRCloud Host");
@@ -104,6 +112,13 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
                         response.getStatusCode().value(),
                         new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8),
                         retryAfter(response.getHeaders().getFirst("Retry-After"))));
+    }
+
+    private String currentEndpoint() {
+        if (fixedEndpoint != null) {
+            return fixedEndpoint;
+        }
+        return endpointOf(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getBaseUrl());
     }
 
     private static MediaType mediaType(String contentType) {

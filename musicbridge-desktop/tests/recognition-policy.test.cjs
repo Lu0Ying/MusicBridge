@@ -142,3 +142,45 @@ test('8. 采集进度按 10 秒时长计算，与音频电平无关', () => {
   assert.equal(policy.captureProgressPercent(null), 0);
   assert.equal(policy.captureProgressPercent(Number.NaN), 0);
 });
+
+test('9. ACRCloud 配置状态单一口径，不出现已勾选与未启用矛盾', () => {
+  const base = {
+    configReady: false,
+    enabled: false,
+    missingConfigItems: [],
+    accessKeyConfigured: false,
+    accessSecretConfigured: false,
+    hostTyped: 'identify-cn-north-1.acrcloud.cn'
+  };
+  const incomplete = policy.describeAcrCloudStatus(base);
+  assert.equal(incomplete.badge, '配置不完整 · 未启用');
+  assert.equal(incomplete.enableAllowed, false);
+  assert.deepEqual(incomplete.missingItems, ['access-key', 'access-secret']);
+  assert.match(incomplete.hint, /缺少：access-key、access-secret/);
+  assert.doesNotMatch(incomplete.hint, /尚未配置完整：$/);
+
+  const typedUnsaved = policy.describeAcrCloudStatus({
+    ...base,
+    accessKeyTyped: 'typed-key',
+    accessSecretTyped: 'typed-secret'
+  });
+  assert.equal(typedUnsaved.enableAllowed, false);
+  assert.deepEqual(typedUnsaved.missingItems, []);
+  assert.match(typedUnsaved.hint, /保存设置/);
+
+  const readyInput = {
+    ...base,
+    configReady: true,
+    enabled: false,
+    missingConfigItems: [],
+    accessKeyConfigured: true,
+    accessSecretConfigured: true
+  };
+  const readyOff = policy.describeAcrCloudStatus(readyInput);
+  assert.equal(readyOff.badge, '配置就绪 · 未启用');
+  assert.equal(readyOff.enableAllowed, true);
+
+  const readyOn = policy.describeAcrCloudStatus({ ...readyInput, enabled: true });
+  assert.equal(readyOn.badge, '配置就绪 · 已启用');
+  assert.equal(readyOn.enableAllowed, true);
+});

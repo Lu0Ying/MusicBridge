@@ -194,6 +194,54 @@ test('M3 设置：读取 Provider 不含密钥字段，保存请求只含 lyrics
   assert.equal(JSON.stringify(put.body).includes('apiKey'), false);
 });
 
+test('M3 设置：解析后端 acrCloud 视图并透传 ACRCloud 配置更新', async () => {
+  const { client } = makeClient();
+  let putBody = null;
+  global.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v1/settings' && options.method === 'GET') {
+      return new Response(JSON.stringify({
+        lyrics: { language: 'zh-CN', preferSynced: true },
+        providers: [{ providerId: 'acrcloud', capability: 'RECOGNITION', enabled: true, priority: 110,
+          configReady: true, missingConfigItems: [], runtimeDisabled: false, runtimeDisableReason: null }],
+        acrCloud: { enabled: true, configReady: true, accessKeyConfigured: true,
+          accessSecretConfigured: true, host: 'identify-cn-north-1.acrcloud.cn', missingConfigItems: [] }
+      }), { status: 200 });
+    }
+    if (path === '/api/v1/settings' && options.method === 'PUT') {
+      putBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        lyrics: putBody.lyrics,
+        providers: putBody.providers,
+        acrCloud: {
+          enabled: true, configReady: true, accessKeyConfigured: true,
+          accessSecretConfigured: true, host: putBody.recognition.acrCloud.host, missingConfigItems: []
+        }
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 });
+  };
+  const got = await client.getSettings();
+  assert.equal(got.ok, true);
+  assert.deepEqual(got.settings.acrCloud, {
+    enabled: true, configReady: true, accessKeyConfigured: true,
+    accessSecretConfigured: true, host: 'identify-cn-north-1.acrcloud.cn', missingConfigItems: []
+  });
+  const saved = await client.updateSettings(
+    { language: 'zh-CN', preferSynced: true },
+    [{ providerId: 'acrcloud', enabled: true, priority: 110 }],
+    undefined,
+    undefined,
+    { acrCloud: { accessKey: 'fake-key', accessSecret: 'fake-secret', host: 'identify-cn-north-1.acrcloud.cn' } }
+  );
+  assert.equal(saved.ok, true);
+  assert.deepEqual(putBody.recognition.acrCloud, {
+    accessKey: 'fake-key', accessSecret: 'fake-secret', host: 'identify-cn-north-1.acrcloud.cn'
+  });
+  assert.equal(saved.settings.acrCloud.accessKeyConfigured, true);
+  assert.equal(saved.settings.acrCloud.configReady, true);
+});
+
 test('M3 401 使本地会话失效', async () => {
   const { client, auth } = makeClient();
   global.fetch = async () => new Response(JSON.stringify({ code: 'UNAUTHENTICATED' }), { status: 401 });

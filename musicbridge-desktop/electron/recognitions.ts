@@ -986,11 +986,21 @@ function parseSettings(value: unknown): SettingsView | null {
     providerEnabled: bool(rawRecognition?.providerEnabled),
     missingConfigItems: strArray(rawRecognition?.missingConfigItems)
   };
+  const rawAcrCloud = asRecord(record.acrCloud);
+  const acrCloud: AcrCloudSettingsView = {
+    enabled: bool(rawAcrCloud?.enabled),
+    configReady: bool(rawAcrCloud?.configReady),
+    accessKeyConfigured: bool(rawAcrCloud?.accessKeyConfigured),
+    accessSecretConfigured: bool(rawAcrCloud?.accessSecretConfigured),
+    host: optStr(rawAcrCloud?.host),
+    missingConfigItems: strArray(rawAcrCloud?.missingConfigItems)
+  };
   return {
     lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
     translation,
     aiLyrics,
     recognition,
+    acrCloud,
     providers
   };
 }
@@ -1279,8 +1289,24 @@ export interface RecognitionSettingsView {
   missingConfigItems: string[];
 }
 
+export interface AcrCloudSettingsView {
+  enabled: boolean;
+  configReady: boolean;
+  accessKeyConfigured: boolean;
+  accessSecretConfigured: boolean;
+  host: string | null;
+  missingConfigItems: string[];
+}
+
+export interface AcrCloudSettingsUpdate {
+  accessKey?: string;
+  accessSecret?: string;
+  host?: string;
+}
+
 export interface RecognitionSettingsUpdate {
   apiKey?: string;
+  acrCloud?: AcrCloudSettingsUpdate;
 }
 
 export interface SettingsView {
@@ -1288,6 +1314,7 @@ export interface SettingsView {
   translation: TranslationSettingsView;
   aiLyrics: AiLyricsSettingsView;
   recognition: RecognitionSettingsView;
+  acrCloud?: AcrCloudSettingsView;
   providers: ProviderConfigView[];
 }
 

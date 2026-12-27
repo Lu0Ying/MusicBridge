@@ -14,6 +14,61 @@ export function captureProgressPercent(elapsedMs: number | null | undefined): nu
   return Math.min(100, Math.round((elapsedMs / CAPTURE_DURATION_MS) * 100));
 }
 
+export interface AcrCloudStatusInput {
+  /** 后端确认的持久化配置是否就绪 */
+  configReady: boolean;
+  /** 当前启用状态（已保存的视图或用户勾选意图） */
+  enabled: boolean;
+  /** 后端报告的缺失项 */
+  missingConfigItems: string[];
+  accessKeyConfigured: boolean;
+  accessSecretConfigured: boolean;
+  /** 表单中尚未保存的输入，用于避免把已填但未保存的凭据误报为缺失 */
+  accessKeyTyped?: string;
+  accessSecretTyped?: string;
+  hostTyped?: string;
+}
+
+/**
+ * ACRCloud 配置状态单一口径：未就绪时禁止启用，并给出明确的缺失项或保存提示，
+ * 避免出现「勾选已启用」与「配置不完整 · 未启用」同时出现的矛盾文案。
+ */
+export function describeAcrCloudStatus(input: AcrCloudStatusInput): {
+  badge: string;
+  missingItems: string[];
+  enableAllowed: boolean;
+  hint: string;
+} {
+  const missing = new Set<string>(input.missingConfigItems ?? []);
+  if (!input.accessKeyConfigured && !input.accessKeyTyped?.trim()) {
+    missing.add('access-key');
+  }
+  if (!input.accessSecretConfigured && !input.accessSecretTyped?.trim()) {
+    missing.add('access-secret');
+  }
+  if (!input.hostTyped?.trim()) {
+    missing.add('host');
+  }
+  const missingItems = [...missing];
+  const enableAllowed = input.configReady && missingItems.length === 0;
+  if (!enableAllowed) {
+    return {
+      badge: '配置不完整 · 未启用',
+      missingItems,
+      enableAllowed: false,
+      hint: missingItems.length > 0
+        ? `尚未配置完整，缺少：${missingItems.join('、')}。填写并保存后再勾选启用。`
+        : '凭据已填写但尚未保存，请先点击「保存设置」，再勾选启用。'
+    };
+  }
+  return {
+    badge: input.enabled ? '配置就绪 · 已启用' : '配置就绪 · 未启用',
+    missingItems: [],
+    enableAllowed: true,
+    hint: '凭据与 Host 已配置完成，保存后重启仍会保留。'
+  };
+}
+
 export interface ReadinessGate {
   backendReady: boolean;
   authenticated: boolean;

@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { STATE_LABEL } from '../lib/format';
 import { formatErrorText } from '../lib/errors';
+import { describeAcrCloudStatus } from '../../electron/recognition-policy';
 
 export interface SettingsSectionProps {
   authenticated: boolean;
@@ -327,6 +328,16 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
 
   const auddProvider = providers.find((provider) => provider.providerId === 'audd');
   const acrCloudProvider = providers.find((provider) => provider.providerId === 'acrcloud');
+  const acrCloudStatus = describeAcrCloudStatus({
+    configReady: acrCloudView?.configReady ?? false,
+    enabled: acrCloudProvider?.enabled ?? false,
+    missingConfigItems: acrCloudView?.missingConfigItems ?? [],
+    accessKeyConfigured: acrCloudView?.accessKeyConfigured ?? false,
+    accessSecretConfigured: acrCloudView?.accessSecretConfigured ?? false,
+    accessKeyTyped: acrCloudAccessKey,
+    accessSecretTyped: acrCloudAccessSecret,
+    hostTyped: acrCloudHost
+  });
   const auddStatusText = auddProvider
     ? auddProvider.configReady
       ? auddProvider.enabled ? '已配置并启用' : '已配置，未启用'
@@ -486,9 +497,8 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
           <section className="settings-section">
             <div className="section-head">
               <h3>识曲备用服务（ACRCloud）</h3>
-              <span className={`mini-status ${acrCloudView?.configReady ? 'ok' : ''}`}>
-                {acrCloudView?.configReady ? '配置就绪' : '配置不完整'}
-                {acrCloudView?.enabled ? ' · 已启用' : ' · 未启用'}
+              <span className={`mini-status ${acrCloudStatus.enableAllowed ? 'ok' : ''}`}>
+                {acrCloudStatus.badge}
               </span>
             </div>
             <p className="hint">
@@ -500,8 +510,8 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                 <input
                   id="settings-acrcloud-enabled"
                   type="checkbox"
-                  checked={acrCloudProvider?.enabled ?? false}
-                  disabled={!ready || loading || saving || !acrCloudProvider}
+                  checked={acrCloudStatus.enableAllowed && (acrCloudProvider?.enabled ?? false)}
+                  disabled={!ready || loading || saving || !acrCloudProvider || !acrCloudStatus.enableAllowed}
                   onChange={(event) => updateProvider('acrcloud', { enabled: event.target.checked })}
                 />
                 启用 ACRCloud 备用识别
@@ -548,14 +558,7 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                   disabled={!ready || loading || saving}
                   onChange={(event) => setAcrCloudAccessSecret(event.target.value)}
                 />
-                <p className="field-hint">
-                  {acrCloudView?.configReady
-                    ? '凭据与 Host 已配置完成，保存后重启仍会保留。'
-                    : '尚未配置完整：'}
-                  {acrCloudView && acrCloudView.missingConfigItems.length > 0
-                    ? ` 缺少：${acrCloudView.missingConfigItems.join('、')}`
-                    : ''}
-                </p>
+                <p className="field-hint">{acrCloudStatus.hint}</p>
               </div>
             </div>
           </section>

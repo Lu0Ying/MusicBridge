@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,6 +62,8 @@ class AcrCloudLocalFakeApiTest {
             byte[] body = exchange.getRequestBody().readAllBytes();
             captured.add(new Captured(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Content-Type"),
+                    exchange.getRequestHeaders().getFirst("Content-Length"),
+                    exchange.getRequestHeaders().getFirst("Transfer-Encoding"),
                     new String(body, StandardCharsets.ISO_8859_1)));
             FakeResponse response = responseFor(scenario);
             byte[] out = response.body().getBytes(StandardCharsets.UTF_8);
@@ -133,6 +136,10 @@ class AcrCloudLocalFakeApiTest {
         Captured req = captured.get(0);
         assertTrue(req.contentType().toLowerCase().startsWith("multipart/form-data;"),
                 "整体 Content-Type 必须是 multipart/form-data，且由 Spring 自动生成 boundary");
+        assertNotNull(req.contentLength(), "整包必须发送固定 Content-Length，而不是 chunked 传输");
+        assertEquals(Integer.toString(req.body().getBytes(StandardCharsets.ISO_8859_1).length),
+                req.contentLength(), "Content-Length 必须等于 multipart 实际字节数");
+        assertNull(req.transferEncoding(), "不得使用 Transfer-Encoding: chunked");
         Map<String, Part> parts = parseMultipart(req.contentType(), req.body());
         assertEquals(List.of("sample", "sample_bytes", "access_key", "data_type",
                 "signature_version", "timestamp", "signature"), new ArrayList<>(parts.keySet()));
@@ -143,7 +150,16 @@ class AcrCloudLocalFakeApiTest {
         assertTrue(sample.headers().contains("Content-Type: application/octet-stream"),
                 "sample 必须遵循官方 Java 示例使用 application/octet-stream：" + sample.headers());
         assertFalse(sample.headers().contains("audio/wav"), "不得透传 audio/wav 作为 sample 媒体类型");
+        assertFalse(sample.headers().contains("Content-Length"), "part 级 Content-Length 不符合 RFC 7578");
         assertArrayEquals(AUDIO, sample.content(), "sample 二进制内容必须与片段字节完全一致");
+        for (Map.Entry<String, Part> entry : parts.entrySet()) {
+            if (!"sample".equals(entry.getKey())) {
+                assertFalse(entry.getValue().headers().contains("Content-Type"),
+                        "文本 part 不应带默认 text/plain 头：" + entry.getKey());
+                assertFalse(entry.getValue().headers().contains("Content-Length"),
+                        "文本 part 不应带 part 级 Content-Length：" + entry.getKey());
+            }
+        }
 
         String sampleBytes = new String(parts.get("sample_bytes").content(), StandardCharsets.UTF_8);
         assertEquals(Integer.toString(AUDIO.length), sampleBytes);
@@ -311,7 +327,8 @@ class AcrCloudLocalFakeApiTest {
     private record FakeResponse(int status, String body) {
     }
 
-    private record Captured(String method, String path, String contentType, String body) {
+    private record Captured(String method, String path, String contentType, String contentLength,
+                            String transferEncoding, String body) {
     }
 
     private record Part(String headers, byte[] content) {

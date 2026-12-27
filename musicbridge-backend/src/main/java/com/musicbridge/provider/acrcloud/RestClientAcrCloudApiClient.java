@@ -7,24 +7,33 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * ACRCloud 识别接口的 HTTP 实现：HMAC-SHA1 签名 + multipart/form-data 上传音频。
  * <p>Host 由 {@code ACRCLOUD_HOST} 提供（可为纯域名或含协议的本地测试地址）；
  * Access Secret 只用于计算签名，绝不放入表单参数、日志或异常。本类不做重试。</p>
- * <p>multipart 由 Spring {@code FormHttpMessageConverter} 编码并自动生成 boundary；
- * {@code sample} 文件部分固定使用 {@code application/octet-stream}，与 ACRCloud 官方 Java 示例一致。
- * 此前直接透传片段的 {@code audio/wav} 会触发 ACRCloud {@code 3002 Invalid http content type}。</p>
+ * <p>multipart 由 Spring {@code FormHttpMessageConverter} 编码并自动生成 boundary，
+ * 再按 RFC 7578 与 ACRCloud 官方 Java / Python 示例对齐：整包固定长度（非 chunked）、
+ * 仅保留 sample 文件部分的 {@code application/octet-stream}，去除各 part 的
+ * {@code Content-Length} 与文本 part 的 {@code text/plain;charset=UTF-8} 头。</p>
  */
 @Component
 public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
@@ -109,14 +118,61 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
         body.add("timestamp", Long.toString(timestamp));
         body.add("signature", signature);
 
+        String boundary = "----MusicBridge" + UUID.randomUUID().toString().replace("-", "");
+        MediaType multipartType = MediaType.parseMediaType("multipart/form-data; boundary=" + boundary);
+        byte[] payload;
+        try {
+            payload = encodeMultipart(body, multipartType, boundary);
+        } catch (IOException e) {
+            throw ProviderException.of(AcrCloudRecognitionProvider.PROVIDER_ID,
+                    ProviderErrorCode.CONFIG_ERROR, "ACRCloud multipart 编码失败", e);
+        }
+
         return restClient.post()
                 .uri(endpoint)
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(body)
+                .contentType(multipartType)
+                .body(payload)
                 .exchange((request, response) -> new AcrCloudApiResponse(
                         response.getStatusCode().value(),
                         new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8),
                         retryAfter(response.getHeaders().getFirst("Retry-After"))));
+    }
+
+    /**
+     * 用 Spring FormHttpMessageConverter 编码 multipart，只规范化 part 头：
+     * 去除 RFC 7578 不建议使用的 part 级 Content-Length 及文本 part 的默认 text/plain 头，
+     * 使请求与 ACRCloud 官方 Java / Python 示例一致；不手动拼接 multipart 主体或 boundary。
+     */
+    static byte[] encodeMultipart(MultiValueMap<String, Object> body, MediaType multipartType,
+                                  String boundary) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(multipartType);
+        HttpOutputMessage output = new HttpOutputMessage() {
+            @Override
+            public HttpHeaders getHeaders() {
+                return headers;
+            }
+
+            @Override
+            public OutputStream getBody() {
+                return buffer;
+            }
+        };
+        new BoundaryFixedFormConverter(boundary).write(body, multipartType, output);
+        String encoded = buffer.toString(StandardCharsets.ISO_8859_1);
+        Matcher partHeaders = Pattern.compile("(--" + Pattern.quote(boundary) + "\\r\\n)([\\s\\S]*?\\r\\n\\r\\n)")
+                .matcher(encoded);
+        StringBuffer normalized = new StringBuffer();
+        while (partHeaders.find()) {
+            String clean = partHeaders.group(2)
+                    .replaceAll("(?im)^Content-Length:[^\\r\\n]*\\r\\n", "")
+                    .replaceAll("(?im)^Content-Type: text/plain;charset=UTF-8\\r\\n", "");
+            partHeaders.appendReplacement(normalized,
+                    Matcher.quoteReplacement(partHeaders.group(1) + clean));
+        }
+        partHeaders.appendTail(normalized);
+        return normalized.toString().getBytes(StandardCharsets.ISO_8859_1);
     }
 
     private String currentEndpoint() {
@@ -124,6 +180,20 @@ public class RestClientAcrCloudApiClient implements AcrCloudApiClient {
             return fixedEndpoint;
         }
         return endpointOf(properties.settingFor(AcrCloudRecognitionProvider.PROVIDER_ID).getBaseUrl());
+    }
+
+    /** Spring FormHttpMessageConverter 默认每次随机生成 boundary；此处固定为本次请求选定的边界 */
+    private static final class BoundaryFixedFormConverter extends FormHttpMessageConverter {
+        private final byte[] boundary;
+
+        private BoundaryFixedFormConverter(String boundary) {
+            this.boundary = boundary.getBytes(StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        protected byte[] generateMultipartBoundary() {
+            return boundary.clone();
+        }
     }
 
     private static Duration retryAfter(String header) {

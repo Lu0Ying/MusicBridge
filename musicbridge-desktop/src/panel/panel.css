@@ -247,16 +247,16 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.level {
+.capture-progress {
   height: 7px;
-  margin: 5px 0;
+  margin: 5px 0 2px;
   overflow: hidden;
   border: 1px solid var(--ink);
   border-radius: 999px;
   background: var(--paper);
 }
 
-.level-fill {
+.capture-progress-fill {
   height: 100%;
   background: repeating-linear-gradient(
     135deg,
@@ -264,6 +264,14 @@ input:focus-visible {
     #4c78e3 6px 12px
   );
   transition: width 0.2s linear;
+}
+
+.level-line {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .panel-message {

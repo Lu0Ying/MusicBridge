@@ -3,6 +3,17 @@
  * 不引入 Node/Electron 依赖，便于用 Node 内置测试运行器直接验证。
  */
 
+/** 采集固定时长（毫秒）；渲染层不引入 wav.ts 以避免 Node 类型污染，测试断言两者一致 */
+export const CAPTURE_DURATION_MS = 10000;
+
+/** 已采集时长换算为 0–100 的采集进度百分比；音频电平不作为进度展示 */
+export function captureProgressPercent(elapsedMs: number | null | undefined): number {
+  if (typeof elapsedMs !== 'number' || !Number.isFinite(elapsedMs) || elapsedMs <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((elapsedMs / CAPTURE_DURATION_MS) * 100));
+}
+
 export interface ReadinessGate {
   backendReady: boolean;
   authenticated: boolean;

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('../dist-electron/recognition-policy.js');
+const { CAPTURE_DURATION_MS: WAV_DURATION_MS } = require('../dist-electron/capture/wav.js');
 
 const ready = { backendReady: true, authenticated: true };
 const down = { backendReady: false, authenticated: true };
@@ -129,4 +130,15 @@ test('7. 网络恢复后可以重新查询已有任务', () => {
   assert.equal(policy.shouldRestoreRecognition(ready, true), false);
   assert.equal(policy.canQueryTask(ready, 'existing-task-id', false), true);
   assert.equal(policy.canRefreshLibrary(ready, false), true);
+});
+
+test('8. 采集进度按 10 秒时长计算，与音频电平无关', () => {
+  assert.equal(policy.CAPTURE_DURATION_MS, 10000);
+  assert.equal(policy.CAPTURE_DURATION_MS, WAV_DURATION_MS);
+  assert.equal(policy.captureProgressPercent(0), 0);
+  assert.equal(policy.captureProgressPercent(5000), 50);
+  assert.equal(policy.captureProgressPercent(10002), 100);
+  assert.equal(policy.captureProgressPercent(15000), 100);
+  assert.equal(policy.captureProgressPercent(null), 0);
+  assert.equal(policy.captureProgressPercent(Number.NaN), 0);
 });

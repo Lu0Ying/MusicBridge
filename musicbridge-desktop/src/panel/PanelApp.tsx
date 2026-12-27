@@ -11,6 +11,8 @@ import type {
 import { formatElapsed } from '../lib/format';
 import { formatErrorText } from '../lib/errors';
 import {
+  CAPTURE_DURATION_MS,
+  captureProgressPercent,
   captureStartBlocker,
   describeCaptureBlocker,
   isCaptureActive
@@ -413,6 +415,8 @@ export function PanelApp(): JSX.Element {
 
   const consentGranted = capture?.consentGranted === true;
   const capturing = capture !== null && isCaptureActive(capture.state);
+  const progress = captureProgressPercent(capture?.elapsedMs);
+  const inputLevel = Math.round(Math.max(0, Math.min(1, capture?.level ?? 0)) * 100);
   const blocker = captureStartBlocker({
     consentGranted,
     backendReady,
@@ -474,11 +478,22 @@ export function PanelApp(): JSX.Element {
       <section className="card status-card">
         <div className="status-row">
           <span className={`state-text state-${state.toLowerCase()}`}>{stateText}</span>
-          <span className="timer">{formatElapsed(capture?.elapsedMs ?? 0)}</span>
+          <span className="timer">
+            {formatElapsed(capture?.elapsedMs ?? 0)}
+            {capturing ? ` / ${formatElapsed(CAPTURE_DURATION_MS)}` : ''}
+          </span>
         </div>
-        <div className="level">
-          <div className="level-fill" style={{ width: `${Math.round((capture?.level ?? 0) * 100)}%` }} />
+        <div
+          className="capture-progress"
+          role="progressbar"
+          aria-label="10 秒采集进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress}
+        >
+          <div className="capture-progress-fill" style={{ width: `${progress}%` }} />
         </div>
+        <div className="level-line">输入电平 {inputLevel}%</div>
         <p className="panel-message">{capture?.message ?? '正在读取采集状态…'}</p>
         <div className="panel-actions">
           {!consentGranted ? (

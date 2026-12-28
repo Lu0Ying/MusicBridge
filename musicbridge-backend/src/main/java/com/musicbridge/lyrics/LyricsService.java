@@ -117,6 +117,16 @@ public class LyricsService {
         }
         String resultLanguage = result.language() == null || result.language().isBlank()
                 ? language : result.language().trim();
+        if (resultLanguage.toLowerCase(Locale.ROOT).startsWith("zh")) {
+            StringBuilder text = new StringBuilder(plainText == null ? "" : plainText);
+            for (LyricLineDTO line : lines) {
+                text.append(line.text()).append('\n');
+            }
+            String detected = ChineseScriptDetector.detect(text.toString());
+            if (detected != null) {
+                resultLanguage = detected;
+            }
+        }
         String sourceRecordId = result.source() == null ? null : result.source().recordId();
         String lyricsId = result.lyricsId();
         boolean persisted = true;

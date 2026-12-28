@@ -445,7 +445,7 @@ public class LyricsVariantService {
         return provider.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** 仅比较语言主代码（zh-CN 与 zh 视为同一种语言），避免把同语言翻译送进 Provider 后报“不支持的语言对” */
+    /** 比较语言；中文按简体/繁体字形区分，其余语言按主代码比较，避免同语言翻译送进 Provider 报“不支持的语言对” */
     private static boolean sameLanguage(String left, String right) {
         String a = baseLanguage(left);
         String b = baseLanguage(right);
@@ -457,6 +457,12 @@ public class LyricsVariantService {
             return "";
         }
         String value = raw.trim().toLowerCase(Locale.ROOT);
+        if (value.startsWith("zh")) {
+            if (value.contains("tw") || value.contains("hk") || value.contains("mo") || value.contains("hant")) {
+                return "zh-hant";
+            }
+            return "zh-hans";
+        }
         int cut = value.indexOf('-');
         if (cut < 0) {
             cut = value.indexOf('_');
@@ -537,6 +543,14 @@ public class LyricsVariantService {
             return "ko-KR";
         }
         if (han > 0) {
+            StringBuilder text = new StringBuilder();
+            for (LyricLineDTO line : lines) {
+                text.append(line.text()).append('\n');
+            }
+            String detected = ChineseScriptDetector.detect(text.toString());
+            if (detected != null) {
+                return detected;
+            }
             String stored = original.language();
             if (stored != null && (stored.startsWith("zh") || stored.startsWith("ja"))) {
                 return stored;

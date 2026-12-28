@@ -3,6 +3,7 @@ import type { LyricsVariantView, LyricsView } from '../types';
 import { findActiveLyricIndex, lyricsTimelineEndMs } from '../../electron/lyrics-timeline';
 import {
   getPlayerProgress,
+  isOnlinePreviewActive,
   isPlayerLinkedToRecording,
   requestPlayerSeek,
   requestPlayerToggle,
@@ -117,6 +118,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
     getPlayerProgress
   );
   const playerLinked = isPlayerLinkedToRecording(recordingId, playerProgress);
+  const previewActive = isOnlinePreviewActive(recordingId, playerProgress);
   const playerPlaying = playerLinked && playerProgress.status === 'PLAYING';
   const effectivePositionMs = resolveTimelinePositionMs(
     playerLinked,
@@ -417,7 +419,7 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
                 <div className="lyrics-controls">
                   <button
                     type="button"
-                    disabled={playerLinked && playerProgress.status === 'LOADING'}
+                    disabled={previewActive || (playerLinked && playerProgress.status === 'LOADING')}
                     onClick={handleTimelineToggle}
                   >
                     {playerLinked
@@ -439,9 +441,11 @@ export function LyricsViewer(props: LyricsViewerProps): JSX.Element {
                   </span>
                 </div>
                 <p className="hint">
-                  {playerLinked
-                    ? '歌词时间轴已与底部播放器同步：播放/暂停、拖动进度或点击歌词行都会作用于当前播放。'
-                    : '播放该歌曲时，歌词会自动跟随底部播放器进度；也可以先用时间轴预览同步效果（可拖动或点击歌词行跳转）。'}
+                  {previewActive
+                    ? '当前播放的是 iTunes 30 秒试听片段，与完整歌曲的歌词时间轴不对应；自动同步与点击跳转仅在播放本地文件时生效。'
+                    : playerLinked
+                      ? '歌词时间轴已与底部播放器同步：播放/暂停、拖动进度或点击歌词行都会作用于当前播放。'
+                      : '播放该歌曲时，歌词会自动跟随底部播放器进度；也可以先用时间轴预览同步效果（可拖动或点击歌词行跳转）。'}
                 </p>
               </>
             ) : null}

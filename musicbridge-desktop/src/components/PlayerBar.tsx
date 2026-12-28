@@ -286,6 +286,7 @@ export const PlayerBar = forwardRef<PlayerBarHandle, PlayerBarProps>(function Pl
   useEffect(() => {
     publishPlayerProgress({
       recordingId: current?.recordingId ?? null,
+      kind: current?.kind ?? null,
       status,
       currentTime: current ? currentTime : 0,
       duration: current ? duration : 0,
@@ -304,6 +305,7 @@ export const PlayerBar = forwardRef<PlayerBarHandle, PlayerBarProps>(function Pl
       }
       publishPlayerProgress({
         recordingId: null,
+        kind: null,
         status: 'IDLE',
         currentTime: 0,
         duration: 0,

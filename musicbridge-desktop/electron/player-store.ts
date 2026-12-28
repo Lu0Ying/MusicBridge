@@ -7,6 +7,8 @@ export type PlayerProgressStatus = 'IDLE' | 'LOADING' | 'PLAYING' | 'PAUSED' | '
 
 export interface PlayerProgressSnapshot {
   recordingId: string | null;
+  /** LOCAL 为完整本地文件；ONLINE 为 30 秒在线试听片段，时间轴与原曲不对应 */
+  kind: 'LOCAL' | 'ONLINE' | null;
   status: PlayerProgressStatus;
   currentTime: number;
   duration: number;
@@ -20,6 +22,7 @@ export interface PlayerControlHandlers {
 
 const IDLE_SNAPSHOT: PlayerProgressSnapshot = {
   recordingId: null,
+  kind: null,
   status: 'IDLE',
   currentTime: 0,
   duration: 0,
@@ -45,6 +48,7 @@ export function publishPlayerProgress(partial: Partial<PlayerProgressSnapshot>):
   const next: PlayerProgressSnapshot = { ...snapshot, ...partial };
   if (
     next.recordingId === snapshot.recordingId
+    && next.kind === snapshot.kind
     && next.status === snapshot.status
     && next.currentTime === snapshot.currentTime
     && next.duration === snapshot.duration
@@ -81,12 +85,23 @@ export function requestPlayerSeek(seconds: number): boolean {
   return true;
 }
 
-/** 仅当底部播放器当前加载的是同一首歌且处于可交互状态时，歌词时间轴才跟随真实播放 */
+/** 仅当底部播放器播放同一首歌的本地完整文件且可交互时，歌词时间轴才跟随真实播放 */
 export function isPlayerLinkedToRecording(
   recordingId: string,
   progress: PlayerProgressSnapshot
 ): boolean {
-  return progress.recordingId === recordingId
+  return progress.kind === 'LOCAL'
+    && progress.recordingId === recordingId
+    && (progress.status === 'PLAYING' || progress.status === 'PAUSED' || progress.status === 'LOADING');
+}
+
+/** 底部播放器正在播放同一首歌的 30 秒在线试听片段（其进度与原曲歌词时间轴不对应） */
+export function isOnlinePreviewActive(
+  recordingId: string,
+  progress: PlayerProgressSnapshot
+): boolean {
+  return progress.kind === 'ONLINE'
+    && progress.recordingId === recordingId
     && (progress.status === 'PLAYING' || progress.status === 'PAUSED' || progress.status === 'LOADING');
 }
 

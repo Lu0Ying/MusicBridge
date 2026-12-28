@@ -7,17 +7,17 @@ const store = require('../dist-electron/player-store.js');
 
 test('播放器进度存储：订阅通知、去重、外部控制注册与歌词时间轴联动判断', () => {
   store.publishPlayerProgress({
-    recordingId: null, status: 'IDLE', currentTime: 0, duration: 0, message: ''
+    recordingId: null, kind: null, status: 'IDLE', currentTime: 0, duration: 0, message: ''
   });
   let calls = 0;
   const off = store.subscribePlayerProgress(() => { calls += 1; });
 
-  store.publishPlayerProgress({ recordingId: 'rec-1', status: 'PLAYING', currentTime: 1.25, duration: 3 });
+  store.publishPlayerProgress({ recordingId: 'rec-1', kind: 'LOCAL', status: 'PLAYING', currentTime: 1.25, duration: 3 });
   assert.equal(calls, 1);
   assert.equal(store.getPlayerProgress().currentTime, 1.25);
 
   // 相同快照不重复通知
-  store.publishPlayerProgress({ recordingId: 'rec-1', status: 'PLAYING', currentTime: 1.25, duration: 3 });
+  store.publishPlayerProgress({ recordingId: 'rec-1', kind: 'LOCAL', status: 'PLAYING', currentTime: 1.25, duration: 3 });
   assert.equal(calls, 1);
 
   const progress = store.getPlayerProgress();
@@ -50,8 +50,20 @@ test('播放器进度存储：订阅通知、去重、外部控制注册与歌�
   assert.equal(store.requestPlayerSeek(1), false);
 
   off();
-  store.publishPlayerProgress({ status: 'IDLE', recordingId: null, currentTime: 0, duration: 0, message: '' });
+  store.publishPlayerProgress({ status: 'IDLE', recordingId: null, kind: null, currentTime: 0, duration: 0, message: '' });
   assert.equal(calls, 1);
+});
+
+test('30 秒在线试听片段不与完整歌曲歌词时间轴联动', () => {
+  const progress = {
+    recordingId: 'rec-1', kind: 'ONLINE', status: 'PLAYING',
+    currentTime: 3, duration: 30, message: ''
+  };
+  assert.equal(store.isPlayerLinkedToRecording('rec-1', progress), false);
+  assert.equal(store.isOnlinePreviewActive('rec-1', progress), true);
+  assert.equal(store.isOnlinePreviewActive('rec-2', progress), false);
+  assert.equal(store.isOnlinePreviewActive('rec-1', { ...progress, status: 'ENDED' }), false);
+  assert.equal(store.isPlayerLinkedToRecording('rec-1', { ...progress, kind: 'LOCAL' }), true);
 });
 
 test('歌词页面与播放器联动接线：跟随真实进度、支持拖动与播放暂停控制', () => {
@@ -62,6 +74,8 @@ test('歌词页面与播放器联动接线：跟随真实进度、支持拖动�
   assert.match(viewer, /requestPlayerSeek\(valueMs \/ 1000\)/);
   assert.match(viewer, /requestPlayerToggle\(\)/);
   assert.match(viewer, /歌词时间轴已与底部播放器同步/);
+  assert.match(viewer, /isOnlinePreviewActive\(recordingId, playerProgress\)/);
+  assert.match(viewer, /当前播放的是 iTunes 30 秒试听片段/);
   assert.doesNotMatch(viewer, /当前无音频播放引擎/);
   const player = fs.readFileSync(path.join(root, 'src', 'components', 'PlayerBar.tsx'), 'utf-8');
   assert.match(player, /publishPlayerProgress\(/);

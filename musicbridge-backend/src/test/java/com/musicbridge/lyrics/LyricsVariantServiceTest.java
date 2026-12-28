@@ -183,7 +183,7 @@ class LyricsVariantServiceTest {
     }
 
     @Test
-    void traditionalOriginalWithSimplifiedTargetIsNotShortCircuitedAsSameLanguage() {
+    void traditionalOriginalWithSimplifiedTargetUsesLocalScriptConversionWithoutProviderCall() {
         when(settingsRepository.findUserSetting(USER)).thenReturn(Optional.of(
                 new UserSettingRecord(USER, "zh-CN", true, "deepl", "zh-CN")));
         enable("deepl", true, "fake-key");
@@ -191,15 +191,16 @@ class LyricsVariantServiceTest {
                 "orig-1", RECORDING_ID, null, "zh-CN", "lrclib", null,
                 List.of(new LyricLineDTO(1, 0, null, "唱歌 我閉著眼睛唱歌"),
                         new LyricLineDTO(2, 3000, null, "卻聽見有人唱和 怎麼會這樣呢")), NOW)));
-        when(providerManager.translateFrom(eq("deepl"), any(), any()))
-                .thenReturn(new TranslationResult(List.of("唱歌 我闭着眼睛唱歌", "却听见有人唱和 怎么会这样呢"),
-                        "zh-TW", "zh-CN", "deepl", new SourceRef("deepl", null, "DEEPL", NOW)));
 
         LyricsVariantView result = service.translate(USER, RECORDING_ID, null);
 
         assertTrue(result.available());
         assertEquals("zh-CN", result.language());
-        verify(providerManager).translateFrom(eq("deepl"), any(), any());
+        assertEquals("local-script", result.provider());
+        assertEquals("唱歌 我闭着眼睛唱歌\n却听见有人唱和 怎么会这样呢", result.plainText());
+        verify(providerManager, never()).translateFrom(anyString(), any(), any());
+        verify(lyricsStore).saveVariant(eq(RECORDING_ID), eq("orig-1"), eq("TRANSLATION"),
+                eq("zh-CN"), eq("local-script"), eq("唱歌 我闭着眼睛唱歌\n却听见有人唱和 怎么会这样呢"), any());
     }
 
     @Test

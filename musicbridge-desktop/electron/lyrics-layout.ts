@@ -139,7 +139,8 @@ export function lyricVariantSummary(variant: VariantSummaryInput): string {
     parts.push(`音译（${variant.scheme ?? '未知方案'}）`);
   }
   if (variant.provider) {
-    parts.push(`来源 ${variant.provider}`);
+    const providerLabel = variant.provider === 'local-script' ? '本地繁简转换' : variant.provider;
+    parts.push(`来源 ${providerLabel}`);
   }
   parts.push(variant.cached ? '已缓存' : '已生成');
   if (variant.partial) {

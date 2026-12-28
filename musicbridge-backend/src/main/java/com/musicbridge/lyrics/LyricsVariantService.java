@@ -4,6 +4,7 @@ import com.musicbridge.common.RequestContext;
 import com.musicbridge.config.ProviderProperties;
 import com.musicbridge.library.LibraryRepository;
 import com.musicbridge.error.UserError;
+import com.musicbridge.provider.dto.SourceRef;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.lyrics.LyricLineDTO;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
@@ -48,6 +49,7 @@ public class LyricsVariantService {
     private static final String PROVIDER_ARGOS = "argos";
     private static final String PROVIDER_DEEPL = "deepl";
     private static final String PROVIDER_TRANSLITERATION = "icu4j";
+    private static final String PROVIDER_LOCAL_SCRIPT = "local-script";
     private static final String DEFAULT_TRANSLATION_PROVIDER = PROVIDER_ARGOS;
     private static final String DEFAULT_TRANSLATION_LANGUAGE = "zh-CN";
     private static final String MODEL_VERSION = "m5-v1";
@@ -90,49 +92,59 @@ public class LyricsVariantService {
             return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
                     "LYRICS_NOT_AVAILABLE", "原歌词为空，无法翻译", null);
         }
-        OptionalVariant cached = cachedVariant(original, KIND_TRANSLATION, targetLanguage, provider,
-                null, sourceLines);
+        String sourceLanguage = resolveSourceLanguage(original, sourceLines);
+        String effectiveProvider = effectiveTranslationProvider(sourceLanguage, targetLanguage, provider);
+        OptionalVariant cached = cachedVariant(original, KIND_TRANSLATION, targetLanguage,
+                effectiveProvider, null, sourceLines);
         if (cached.view() != null) {
             return cached.view();
         }
-        String providerProblem = translationProviderProblem(provider);
+        String providerProblem = translationProviderProblem(effectiveProvider);
         if (providerProblem != null) {
-            String reason = PROVIDER_DEEPL.equals(provider) && "API_KEY_MISSING".equals(providerProblem)
+            String reason = PROVIDER_DEEPL.equals(effectiveProvider) && "API_KEY_MISSING".equals(providerProblem)
                     ? "API_KEY_MISSING" : "PROVIDER_DISABLED";
-            String detail = PROVIDER_DEEPL.equals(provider) && "API_KEY_MISSING".equals(providerProblem)
-                    ? "DeepL 未配置 API Key，请在设置中填写" : "翻译 Provider 未启用: " + provider;
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+            String detail = PROVIDER_DEEPL.equals(effectiveProvider) && "API_KEY_MISSING".equals(providerProblem)
+                    ? "DeepL 未配置 API Key，请在设置中填写" : "翻译 Provider 未启用: " + effectiveProvider;
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
                     reason, detail, null);
         }
-        String sourceLanguage = resolveSourceLanguage(original, sourceLines);
         if (sameLanguage(sourceLanguage, targetLanguage)) {
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
                     "SAME_LANGUAGE", "歌词已是目标语言，无需翻译", null);
         }
-        List<String> texts = sourceLines.stream().map(LyricLineDTO::text).toList();
         TranslationResult result;
-        try {
-            result = providerManager.translateFrom(provider,
-                    new TranslationRequest(texts, sourceLanguage, targetLanguage, MODEL_VERSION),
-                    RequestContext.withBudget(userId, MAX_EXTERNAL_CALLS, MAX_SWITCHES));
-        } catch (ProviderException e) {
-            return mapTranslationFailure(id, targetLanguage, provider, e);
-        } catch (ProviderBudgetExhaustedException e) {
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
-                    "UPSTREAM_LIMITED", "外部调用预算耗尽", DEFAULT_RETRY_AFTER_SECONDS);
+        if (PROVIDER_LOCAL_SCRIPT.equals(effectiveProvider)) {
+            // DeepL 的 ZH → ZH-HANS 会原样返回繁体，繁简转换在本地确定性完成，不发起外部调用
+            List<String> simplified = sourceLines.stream()
+                    .map((LyricLineDTO line) -> ChineseScriptConverter.toSimplified(line.text())).toList();
+            result = new TranslationResult(simplified, sourceLanguage, targetLanguage,
+                    PROVIDER_LOCAL_SCRIPT,
+                    new SourceRef(PROVIDER_LOCAL_SCRIPT, null, "LOCAL_SCRIPT", java.time.Instant.now()));
+        } else {
+            List<String> texts = sourceLines.stream().map(LyricLineDTO::text).toList();
+            try {
+                result = providerManager.translateFrom(effectiveProvider,
+                        new TranslationRequest(texts, sourceLanguage, targetLanguage, MODEL_VERSION),
+                        RequestContext.withBudget(userId, MAX_EXTERNAL_CALLS, MAX_SWITCHES));
+            } catch (ProviderException e) {
+                return mapTranslationFailure(id, targetLanguage, effectiveProvider, e);
+            } catch (ProviderBudgetExhaustedException e) {
+                return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
+                        "UPSTREAM_LIMITED", "外部调用预算耗尽", DEFAULT_RETRY_AFTER_SECONDS);
+            }
         }
         if (result == null || result.lines().size() != sourceLines.size()) {
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
                     "PROVIDER_UNAVAILABLE", "翻译结果行数不一致", null);
         }
         String resultProvider = sourceProvider(result.providerId(), result.source());
         if (isMockProvider(resultProvider)) {
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
                     "MOCK_RESULT_NOT_USABLE", "示例翻译不可用，不作为正式结果保存", null);
         }
         VariantLines built = buildLines(sourceLines, result.lines());
         if (built.lines().isEmpty()) {
-            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, provider, null,
+            return LyricsVariantView.unavailable(id, KIND_TRANSLATION, targetLanguage, effectiveProvider, null,
                     "TRANSLATION_FAILED", "所有歌词行翻译失败", null);
         }
         String plainText = joinTexts(built.lines());
@@ -140,7 +152,7 @@ public class LyricsVariantService {
         UserError persistenceError = null;
         try {
             var saved = lyricsStore.saveVariant(id, original.lyricsId(), KIND_TRANSLATION,
-                    targetLanguage, provider, plainText, built.lines());
+                    targetLanguage, effectiveProvider, plainText, built.lines());
             if (saved.isEmpty()) {
                 persisted = false;
                 persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
@@ -150,12 +162,12 @@ public class LyricsVariantService {
             persisted = false;
             persistenceError = UserError.fromCode("VARIANT_PERSIST_FAILED",
                     "翻译结果已生成，但保存到本地失败，本次仍可查看", "lyrics", null);
-            log.warn("翻译结果持久化失败 recordingId={} provider={} errorType={}", id, provider,
+            log.warn("翻译结果持久化失败 recordingId={} provider={} errorType={}", id, effectiveProvider,
                     e.getClass().getSimpleName());
         }
-        return LyricsVariantView.availableWithPersistence(id, KIND_TRANSLATION, targetLanguage, provider, null,
-                original.lyricsId(), plainText, built.synced(), built.lines(), built.partial(),
-                built.failedLineNos(), false, persisted, persistenceError);
+        return LyricsVariantView.availableWithPersistence(id, KIND_TRANSLATION, targetLanguage,
+                effectiveProvider, null, original.lyricsId(), plainText, built.synced(), built.lines(),
+                built.partial(), built.failedLineNos(), false, persisted, persistenceError);
     }
 
     public LyricsVariantView transliterate(String userId, String recordingId) {
@@ -250,12 +262,13 @@ public class LyricsVariantService {
         String provider = resolveTranslationProvider(setting);
         String targetLanguage = resolveTargetLanguage(targetLanguageParam, setting.translationLanguage());
         List<LyricLineDTO> sourceLines = logicalLines(original);
+        String sourceLanguage = resolveSourceLanguage(original, sourceLines);
+        String effectiveProvider = effectiveTranslationProvider(sourceLanguage, targetLanguage, provider);
         LyricsVariantView translation = cachedVariant(original, KIND_TRANSLATION, targetLanguage,
-                provider, null, sourceLines).view();
+                effectiveProvider, null, sourceLines).view();
         TransliterationScheme scheme = resolveScheme(sourceLines);
         LyricsVariantView transliteration = null;
         if (scheme != null) {
-            String sourceLanguage = resolveSourceLanguage(original, sourceLines);
             transliteration = cachedVariant(original, KIND_TRANSLITERATION, sourceLanguage,
                     PROVIDER_TRANSLITERATION, scheme.name(), sourceLines).view();
         }
@@ -424,6 +437,9 @@ public class LyricsVariantService {
     }
 
     private String translationProviderProblem(String provider) {
+        if (PROVIDER_LOCAL_SCRIPT.equals(provider)) {
+            return null;
+        }
         if (!PROVIDER_ARGOS.equals(provider) && !PROVIDER_DEEPL.equals(provider)) {
             return "PROVIDER_DISABLED";
         }
@@ -468,6 +484,14 @@ public class LyricsVariantService {
             cut = value.indexOf('_');
         }
         return cut > 0 ? value.substring(0, cut) : value;
+    }
+
+    /** 繁体原文转简体目标属于本地文字形式转换，不调用 DeepL 等在线翻译 Provider */
+    private static String effectiveTranslationProvider(String sourceLanguage, String targetLanguage,
+                                                       String configuredProvider) {
+        return "zh-hant".equals(baseLanguage(sourceLanguage))
+                && "zh-hans".equals(baseLanguage(targetLanguage))
+                ? PROVIDER_LOCAL_SCRIPT : configuredProvider;
     }
 
     private static String resolveTargetLanguage(String param, String setting) {

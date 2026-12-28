@@ -10,7 +10,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -114,6 +116,36 @@ class LrclibLyricsProviderTest {
         assertFalse(provider.fetch(new LyricsQuery(null, " ", "某人", null, null, "zh-CN", true), CTX).hasMatch());
     }
 
+    @Test
+    void retriesWithoutAlbumWhenAlbumFilterExcludesMatch() {
+        LrclibLyrics valid = new LrclibLyrics("200", "晴天", "周杰伦", "叶惠美", 269, "正确歌词", null, false);
+        RecordingStubClient client = new RecordingStubClient(albumName -> albumName == null ? List.of(valid) : List.of());
+
+        LyricsDTO result = providerWith(client).fetch(query("晴天", "周杰伦", "错误专辑标签", 269_000), CTX);
+
+        assertTrue(result.hasMatch());
+        assertEquals("正确歌词", result.plainText());
+        assertEquals("200", result.source().recordId());
+        assertEquals(2, client.calls.size());
+        assertEquals("错误专辑标签", client.calls.get(0));
+        assertNull(client.calls.get(1));
+    }
+
+    @Test
+    void albumRetryDoesNotRelaxTitleArtistOrDurationValidation() {
+        LrclibLyrics wrongDuration = new LrclibLyrics("201", "晴天", "周杰伦", "叶惠美", 400, "错误版本", null, false);
+        RecordingStubClient client = new RecordingStubClient(albumName -> albumName == null ? List.of(wrongDuration) : List.of());
+
+        LyricsDTO result = providerWith(client).fetch(query("晴天", "周杰伦", "错误专辑标签", 269_000), CTX);
+
+        assertFalse(result.hasMatch());
+        assertEquals(2, client.calls.size());
+    }
+
+    private static LrclibLyricsProvider providerWith(LrclibApiClient client) {
+        return new LrclibLyricsProvider(client, CLOCK);
+    }
+
     private static LyricsQuery query(String title, String artist, String album, Integer durationMs) {
         return new LyricsQuery(null, title, artist, album,
                 durationMs == null ? null : Duration.ofMillis(durationMs), "zh-CN", true);
@@ -129,6 +161,21 @@ class LrclibLyricsProviderTest {
         @Override
         public List<LrclibLyrics> search(String trackName, String artistName, String albumName) {
             return items;
+        }
+    }
+
+    private static final class RecordingStubClient implements LrclibApiClient {
+        private final Function<String, List<LrclibLyrics>> byAlbum;
+        private final List<String> calls = new ArrayList<>();
+
+        private RecordingStubClient(Function<String, List<LrclibLyrics>> byAlbum) {
+            this.byAlbum = byAlbum;
+        }
+
+        @Override
+        public List<LrclibLyrics> search(String trackName, String artistName, String albumName) {
+            calls.add(albumName);
+            return byAlbum.apply(albumName);
         }
     }
 }

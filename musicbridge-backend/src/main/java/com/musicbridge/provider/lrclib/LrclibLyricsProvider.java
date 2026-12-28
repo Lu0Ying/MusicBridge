@@ -54,7 +54,22 @@ public class LrclibLyricsProvider implements LyricsProvider {
         if (query == null || query.title() == null || query.title().isBlank()) {
             return empty(query);
         }
-        List<LrclibLyrics> candidates = apiClient.search(query.title(), query.artist(), query.album());
+        LyricsDTO matched = selectBest(query, apiClient.search(query.title(), query.artist(), query.album()));
+        if (matched.hasMatch()) {
+            return matched;
+        }
+        // 本地导入曲目的专辑标签常与 LRCLIB 不一致；仅当带专辑检索无匹配时去掉 album_name 再查一次，
+        // 仍由 matches() 严格校验标题/艺人/时长，不降低匹配标准
+        if (query.album() != null && !query.album().isBlank()) {
+            LyricsDTO retry = selectBest(query, apiClient.search(query.title(), query.artist(), null));
+            if (retry.hasMatch()) {
+                return retry;
+            }
+        }
+        return empty(query);
+    }
+
+    private LyricsDTO selectBest(LyricsQuery query, List<LrclibLyrics> candidates) {
         if (candidates == null || candidates.isEmpty()) {
             return empty(query);
         }

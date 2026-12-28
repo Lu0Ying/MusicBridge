@@ -231,7 +231,6 @@ test('M3 设置：解析后端 acrCloud 视图并透传 ACRCloud 配置更新', 
     { language: 'zh-CN', preferSynced: true },
     [{ providerId: 'acrcloud', enabled: true, priority: 110 }],
     undefined,
-    undefined,
     { acrCloud: { accessKey: 'fake-key', accessSecret: 'fake-secret', host: 'identify-cn-north-1.acrcloud.cn' } }
   );
   assert.equal(saved.ok, true);

@@ -1,6 +1,6 @@
 # MusicBridge
 
-本机 Windows 桌面音乐工具：在观看视频时呼出桌面悬浮面板，采集系统音频并识别背景音乐，支持曲库、收藏与歌单、歌词同步/翻译/音译、AI 原创歌词草稿、本机音乐保存，以及浏览器扩展网页上下文配对。
+本机 Windows 桌面音乐工具：在观看视频时呼出桌面悬浮面板，采集系统音频并识别背景音乐，支持曲库、收藏与歌单、歌词同步/翻译/音译、本机音乐保存，以及浏览器扩展网页上下文配对。
 
 - 桌面端：Electron + React + TypeScript（`musicbridge-desktop`）
 - 后端：Java 21 + Spring Boot 3.5（`musicbridge-backend`，仅监听 `127.0.0.1:18080`）
@@ -32,7 +32,7 @@ npm run dev
 
 所有第三方服务均不是启动前置条件，未配置时应用仍可启动，对应功能会给出提示：
 
-- 识曲（AudD Token）、DeepL、AI 歌词模型：可在桌面端「设置」中填写 API Key（只写入后端，不会回显）；
+- 识曲（AudD Token / ACRCloud）、DeepL：可在桌面端「设置」中填写 API Key / 凭据（只写入后端，不会回显）；
 - Argos 本地翻译、LRCLIB 歌词、Internet Archive 下载、ICU4J 音译默认启用；
 - 也可通过 `musicbridge-backend/.env` 环境变量配置（见 `.env.example`）。
 

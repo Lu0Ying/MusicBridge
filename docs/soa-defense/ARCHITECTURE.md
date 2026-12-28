@@ -82,7 +82,7 @@ flowchart TB
   A2 --> A3["ClipController → RecognitionTaskService<br/>RecognitionQueue / RecognitionWorker"]
   A3 --> PM
 
-  ROUTE -->|"资料补全 B / 歌词 C / 下载 D / AI 草稿 E"| SVC["业务服务层<br/>CandidateEnrichService / LyricsService<br/>LyricsVariantService / RecordingSourceService<br/>DownloadTaskService / LyricsDraftService"]
+  ROUTE -->|"资料补全 B / 歌词 C / 下载 D"| SVC["业务服务层<br/>CandidateEnrichService / LyricsService<br/>LyricsVariantService / RecordingSourceService<br/>DownloadTaskService"]
   SVC --> PM
 
   PM["ProviderManager.execute(ProviderTask, RequestContext)"]
@@ -103,7 +103,6 @@ flowchart TB
   BUS --> B1["B: MetadataFusionService.fuse()<br/>S1/S2/S3 + 字段级仲裁"]
   BUS --> C1["C: LrcParser.parse() + LyricsConsistencyService<br/>变体按 lineNo/startMs 关联"]
   BUS --> D1["D: licenseLabel 许可校验 → DownloadTaskService<br/>→ 桌面端文件校验与本机索引"]
-  BUS --> E1["E: AI_DRAFT 独立草稿<br/>不写 lyrics/lyric_line"]
   BUS --> A4["A: CandidateEnrichService → RecognitionConfirmService<br/>拒绝 Mock 候选 → user_library / external_ref"]
   BUS --> DB[("MySQL 曲库/歌词/历史/设置")]
   BUS --> PLAY["播放器真实进度（player-store）<br/>歌词时间轴 / 翻译 / 音译同步"]
@@ -117,7 +116,6 @@ flowchart TB
 | B 资料补全 | Manager 两路 `lookupMetadataFrom` → 融合仲裁 | 规则纯函数测试 + 真实 iTunes / MusicBrainz 接口样本；真实 AudD 候选触发的融合未验证 |
 | C 歌词 | LRCLIB → 候选评分 → LRC → 变体 → 播放器同步 | **端到端真机已验证**（20 行英文歌词 + 39 行中文拼音 + seek/拖动/暂停继续）；跨语言翻译待模型/凭据 |
 | D 下载 | 来源查询 → 许可/格式 → 任务 → 本机文件 | 桌面下载/文件校验与任务状态在桩来源下真实验证；真实 archive.org 查询超时 |
-| E AI 草稿 | 本地兼容服务 → AI_DRAFT → 编辑/删除 | 桩模型服务 + 配置持久化验证；真实云端模型待凭据 |
 
 ## 3. 组件关系一句话总结
 

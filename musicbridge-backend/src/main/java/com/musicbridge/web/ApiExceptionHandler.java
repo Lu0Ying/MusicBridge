@@ -3,7 +3,6 @@ package com.musicbridge.web;
 import com.musicbridge.download.DownloadApiException;
 import com.musicbridge.error.ErrorCatalog;
 import com.musicbridge.error.UserError;
-import com.musicbridge.lyricsdraft.LyricsDraftApiException;
 import com.musicbridge.provider.error.ProviderException;
 import com.musicbridge.provider.manager.ProviderBudgetExhaustedException;
 import com.musicbridge.recognition.RecognitionApiException;
@@ -52,18 +51,6 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(status)
                 .body(ApiError.from(UserError.fromCode(exception.errorCode().name(), exception.getMessage(),
                         exception.providerId(), errorDetails(exception)), exception.providerId()));
-    }
-
-    /** M7 AI 歌词草稿异常：保留业务状态码与错误码，并补齐统一错误元数据 */
-    @ExceptionHandler(LyricsDraftApiException.class)
-    public ResponseEntity<ApiError> handleLyricsDraftApi(LyricsDraftApiException exception) {
-        com.musicbridge.error.ErrorCatalog.Definition definition =
-                com.musicbridge.error.ErrorCatalog.lookup(exception.code());
-        UserError error = new UserError(exception.code(), exception.getMessage(),
-                definition.known() ? definition.retryable() : false,
-                exception.details(), definition.known() ? definition.source() : "ai-lyrics",
-                java.time.Instant.now().toString());
-        return ResponseEntity.status(exception.status()).body(ApiError.from(error, null));
     }
 
     /** M6 下载任务业务异常：保留任务冲突/禁止状态码与业务错误码 */

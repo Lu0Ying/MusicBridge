@@ -1,6 +1,6 @@
 # MusicBridge SOA 技术成果分析
 
-> 本文以 2026-12-26 实际 HEAD `282fa69`（`fix(settings): 修复未配置 AI 时设置保存始终失败`）的代码为准撰写，不复用旧报告的架构描述。所有类名、方法名、路径均可在当前仓库中核对。
+> 本文按当前仓库代码结构撰写；历史验收证据仍标注其产生时的 HEAD。所有类名、方法名、路径均可在当前仓库中核对。
 > 定位：**MusicBridge 是「一个 Spring Boot 本地后端 + 一个 Electron 桌面端 + 一个浏览器扩展 + 一个 MySQL 库」构成的模块化单体 + 服务抽象架构，不是已部署的微服务集群**。其 SOA 特征体现在能力接口、统一服务编排与治理、跨进程服务组合，而不是进程拆分或注册中心。
 
 ## 0. 现状核实
@@ -32,7 +32,6 @@
 | `deepl` | TRANSLATION | `provider/deepl/DeeplTranslationProvider.java` | 否 | **待真实凭据**（`DEEPL_API_KEY`）；`evidence/m8/*` 明确标注「DeepL 桩」 |
 | `icu4j` | TRANSLITERATION | `provider/transliteration/Icu4jTransliterationProvider.java` | 是 | **本地真实能力**：中文拼音 39 行已真机验证（`D:/mb-accept-verify/result-transliteration.json`）；日文 Kuromoji + ICU4J 罗马音在配置注释与代码中有实现，本轮未单独真机验证；`evidence/m8/*` 标注 `icu4j transliteration real local` |
 | `archiveorg` | DOWNLOAD | `provider/archive/ArchiveOrgDownloadProvider.java` | 是 | 代码已实现且默认启用，但**真实服务验证未完成**：隔离验收中查询超时，`evidence/m8/*` 的下载来源是「Internet Archive 桩」，桌面端下载与文件校验为真实本机实现 |
-| `openai-compatible` | LYRICS_GENERATION | `provider/openai/OpenAiCompatibleLyricsProvider.java` | 否（AI 草稿默认关闭） | **待真实凭据**：只验证过本地假 OpenAI 兼容服务（`evidence/m8/*` 标注「桩」）与后端拒绝逻辑 |
 | `mock-recognition` / `mock-metadata` / `mock-lyrics` / `mock-translation` / `mock-transliteration`（5 个） | 对应能力 | `provider/mock/*` | 否 | **仅 Mock**：`ProviderRegistry.guardMockProviders()` 禁止非 `local/test` profile 启用；`RecognitionConfirmService.confirm()` 拒绝把 Mock 候选写入曲库 |
 
 配置占位但**无实现**（不得计入服务清单）：`application.yml` 中的 `acoustid`、`acrcloud` 仅有 `entries` 配置项，没有对应 Provider 类。
@@ -47,14 +46,13 @@
 | 曲库/收藏/歌单/识别历史/删除 | `web/library/LibraryController.java`、`library/*`、`playlist/*`、`web/history/*` | **本地真实能力**：隔离真机验收通过 |
 | 试听合规门禁 | `preview/PreviewCompliance.java`、`preview/PreviewService.java`、`web/library/LibraryPreviewController.java` | 默认关闭且逐条列阻塞条件；开启后曾实测 iTunes 30s 流式试听 |
 | 设置/Provider 启停与持久化 | `settings/SettingsService.java`、`provider/admin/*`、`web/settings/SettingsController.java` | **本地真实能力**：`D:/mb-accept-verify/result-settings.json` 7/7，含 `282fa69` 修复后的复测 |
-| AI 原创歌词草稿 | `lyricsdraft/LyricsDraftService.java`、`web/lyricsdraft/LyricsDraftController.java` | 生成/编辑/删除链路完整，但只有桩服务验证；输出独立 `AI_DRAFT`，不写 `lyrics`/`lyric_line` |
 
 ## 2. 服务抽象与解耦（以代码为准）
 
 ### 2.1 三层契约
 
-- 公共契约 `provider/MusicProvider.java`：`id()`、`capability()`、`checkConfig()`（**静态检查，不发外部请求**）、`probeHealth()`（默认不参与主链路）。能力枚举 `ProviderCapability` 含 8 类：RECOGNITION / METADATA / LYRICS / TRANSLATION / TRANSLITERATION / PREVIEW / DOWNLOAD / LYRICS_GENERATION。
-- 能力接口（均在 `provider/<capability>/`）：`RecognitionProvider.recognize`、`MetadataProvider.lookup`、`LyricsProvider.fetch`、`TranslationProvider.translate`、`TransliterationProvider.transliterate`、`PreviewProvider.describe`、`DownloadProvider.search`、`LyricsDraftProvider.generate`。接口注释明确「选择、降级、熔断与计量由 ProviderManager 负责」。
+- 公共契约 `provider/MusicProvider.java`：`id()`、`capability()`、`checkConfig()`（**静态检查，不发外部请求**）、`probeHealth()`（默认不参与主链路）。能力枚举 `ProviderCapability` 含 7 类：RECOGNITION / METADATA / LYRICS / TRANSLATION / TRANSLITERATION / PREVIEW / DOWNLOAD。
+- 能力接口（均在 `provider/<capability>/`）：`RecognitionProvider.recognize`、`MetadataProvider.lookup`、`LyricsProvider.fetch`、`TranslationProvider.translate`、`TransliterationProvider.transliterate`、`PreviewProvider.describe`、`DownloadProvider.search`。接口注释明确「选择、降级、熔断与计量由 ProviderManager 负责」。
 - 统一 DTO：`provider/dto/`（`MetadataRecord`、`RecordingDTO`、`RecordingRelationDTO`、`ReleaseDTO`、`SourceRef` 等）与 `provider/{lyrics,recognition,translation,transliteration,preview,download,lyricsdraft}/` 下的 `*DTO`/`*Query`/`*Result`。业务层拿到的是统一 DTO，不是 iTunes/AudD 原始 JSON。
 
 ### 2.2 注册与选路：`provider/registry/ProviderRegistry.java`
@@ -67,7 +65,7 @@
 
 ### 2.3 统一编排与治理：`provider/manager/ProviderManager.java`（715 行）
 
-按能力暴露统一入口：`recognize()`、`lookupMetadata()`、`lookupMetadataFrom()`、`describePreview()`、`searchDownloadSources()`、`fetchLyrics()`、`translate()`、`translateFrom()`、`transliterate()`、`transliterateFrom()`、`generateLyricsDraftFrom()`，最终都汇入泛型 `execute(ProviderTask<T>, RequestContext)` / `executeSingle()`。
+按能力暴露统一入口：`recognize()`、`lookupMetadata()`、`lookupMetadataFrom()`、`describePreview()`、`searchDownloadSources()`、`fetchLyrics()`、`translate()`、`translateFrom()`、`transliterate()`、`transliterateFrom()`，最终都汇入泛型 `execute(ProviderTask<T>, RequestContext)` / `executeSingle()`。
 
 `executeSingle()` 与 `selectCandidates()` 的实际顺序：
 
@@ -83,9 +81,9 @@
 
 - `config/ProviderProperties.java`：`entries` 表按 providerId 配 `enabled/priority/timeout-ms/requests-per-second/burst-capacity/cost-per-unit/base-url/api-key`；`policy` 为全局治理阈值。
 - `provider/admin/ProviderAdminService.listProviders()` 汇总启用、优先级、配置就绪、熔断状态、运行时停用原因与冷却时间；`probe()` 受白名单 + 10 分钟缓存约束（避免健康检查产生计费）。
-- `settings/SettingsService.java` 在运行时应用 `provider_overrides`（`app_setting` 表），并持久化 DeepL Key、AI 配置与 AudD Token；`update()`（含 `282fa69` 新增的 `validateUpdateInputs()`）在任何变更应用前先做纯校验。`SettingsServiceTest` 有回归用例。
+- `settings/SettingsService.java` 在运行时应用 `provider_overrides`（`app_setting` 表），并持久化 DeepL Key、AudD Token 与 ACRCloud 凭据；`update()`（含 `282fa69` 新增的 `validateUpdateInputs()`）在任何变更应用前先做纯校验。`SettingsServiceTest` 有回归用例。
 - **替换 Provider 是否需要改业务代码**：新增同能力实现（实现能力接口 + Spring `@Component` + `entries` 配置）即可被注册与选路，**无需改业务代码**；替换配置优先级/开关/限流/熔断阈值也只改配置与 `provider_overrides`。
-- **诚实的例外**：少数业务场景需要「指定来源」而非按能力仲裁——`recognition/CandidateEnrichService.java` 用 `providerManager.lookupMetadataFrom(MUSICBRAINZ_ID/ITUNES_ID, ...)` 取两路结果做融合；`lyrics/LyricsVariantService.java` 用 `translateFrom(provider, ...)`、`transliterateFrom(...)`；`lyricsdraft/LyricsDraftService.java` 用 `generateLyricsDraftFrom(PROVIDER_ID, ...)`。这些调用仍**经过统一 Manager 治理**（限流/熔断/预算/日志/错误归一），不直接触碰 `RestClient*ApiClient`，因此解耦边界仍成立，但不应宣称「业务代码完全没有 providerId」。
+- **诚实的例外**：少数业务场景需要「指定来源」而非按能力仲裁——`recognition/CandidateEnrichService.java` 用 `providerManager.lookupMetadataFrom(MUSICBRAINZ_ID/ITUNES_ID, ...)` 取两路结果做融合；`lyrics/LyricsVariantService.java` 用 `translateFrom(provider, ...)`、`transliterateFrom(...)`。这些调用仍**经过统一 Manager 治理**（限流/熔断/预算/日志/错误归一），不直接触碰 `RestClient*ApiClient`，因此解耦边界仍成立，但不应宣称「业务代码完全没有 providerId」。
 
 ### 2.5 错误归一与 API 边界
 
@@ -131,18 +129,12 @@
 
 **证据**：`evidence/m8/m8-e2e-real-itunes-report.json` 中「桌面端创建并启动下载任务 / 下载完成并保存到本地目录 / 后端任务状态已完成」为真实桌面端 + 桩来源；`evidence/m2/preview-range-headers.txt` 为真实试听 Range 证据。**限制**：真实 archive.org 来源查询在隔离验收中网络超时；在线试听合规开关默认关闭。
 
-### E. AI 原创歌词：用户输入 → AI Provider → 原创草稿 → 编辑与保存
-
-`web/lyricsdraft/LyricsDraftController` → `lyricsdraft/LyricsDraftService.generate()` → `ProviderManager.generateLyricsDraftFrom("openai-compatible", ...)` → `provider/openai/OpenAiCompatibleLyricsProvider.generate()`。系统提示明确禁止还原/仿写已有受版权保护歌词、禁止输出 LRC 时间戳；输出以 `AI_DRAFT` 独立保存，不写 `lyrics`/`lyric_line`，不进时间轴。`list/get/update/delete` 提供草稿管理。默认关闭，必须由用户在设置中主动启用。
-
-**证据**：`evidence/m8/*` 中「AI 歌词生成默认关闭时后端拒绝 / 用户主动启用并生成 AI_DRAFT / 编辑 / 删除 / 不影响原始歌词与变体」均为**本地桩模型服务**；`D:/mb-accept-verify/result-settings.json` 证明配置持久化与密钥不回显。**限制**：真实云端模型需用户凭据，本阶段禁止调用计费服务。
-
 ## 4. 自主技术增量（逐项：问题 / 简单实现不足 / 本实现 / 代码 / 证据 / 限制）
 
 1. **多 Provider 统一管理与可替换机制**
    - 问题：多个异构服务商的鉴权、限流、错误码、返回结构都不同；逐个 `if (provider == ...)` 会让业务与厂商耦合。
    - 简单实现不足：直接 `RestClient` 调 API，失败就抛错，无法降级与计量。
-   - 实现：`MusicProvider` + 8 个能力接口 + `ProviderRegistry` 注入注册/优先级选路 + `ProviderManager.execute()` 统一封装缓存、单飞、预算、限流、熔断、重试、降级、成本估算、调用日志。
+   - 实现：`MusicProvider` + 7 个能力接口 + `ProviderRegistry` 注入注册/优先级选路 + `ProviderManager.execute()` 统一封装缓存、单飞、预算、限流、熔断、重试、降级、成本估算、调用日志。
    - 代码：`provider/MusicProvider.java`、`registry/ProviderRegistry.java`、`manager/ProviderManager.java`、`manager/ProviderTask.java`、`common/RequestContext.java`。
    - 证据：`V2__provider_call_log.sql` 表结构；`SettingsService`/`ProviderAdminService` 的 14 个 Provider 状态；`D:/mb-accept-verify/result-settings.json`（开关持久化）。
    - 限制：`acoustid`/`acrcloud` 只有配置占位；治理策略为进程内实现，不是分布式服务网格。
@@ -175,5 +167,5 @@
 ## 6. 结论与风险提示
 
 - **SOA 特征的落点**：能力接口 + 注册表 + 统一编排治理 + 跨 Electron/后端/扩展/数据库的服务组合 + 统一错误与调用日志；不是微服务部署。
-- **最大证据风险**：核心「视频背景音乐识别」链路的真实 AudD 与 Windows Loopback 未端到端验证；跨语言翻译、云端 AI、真实 Archive.org 下载来源也缺凭据或可达性。答辩必须把这些标为「待真实凭据验证」，不能把 `evidence/m8/*` 的 stub-pass 说成真实第三方服务验收。
+- **最大证据风险**：核心「视频背景音乐识别」链路的真实 AudD 与 Windows Loopback 未端到端验证；跨语言翻译、真实 Archive.org 下载来源也缺凭据或可达性。答辩必须把这些标为「待真实凭据验证」，不能把 `evidence/m8/*` 的 stub-pass 说成真实第三方服务验收。
 - **可证明的强项**：治理层代码量大且规则具体；多源融合、歌词候选评分与逐行关联、合规门禁与安全边界是明确自研逻辑；本地闭环（导入/播放/曲库/歌词/扩展/设置）有 51/53 项隔离真机检查与 654+129+5 项自动化测试支撑。

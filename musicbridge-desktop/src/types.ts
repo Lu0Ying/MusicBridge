@@ -416,24 +416,6 @@ export interface TranslationSettingsUpdate {
   deeplApiKey?: string;
 }
 
-export interface AiLyricsSettingsView {
-  enabled: boolean;
-  provider: string;
-  model: string | null;
-  baseUrl: string | null;
-  apiKeyConfigured: boolean;
-  providerReady: boolean;
-  providerEnabled: boolean;
-  missingConfigItems: string[];
-}
-
-export interface AiLyricsSettingsUpdate {
-  enabled?: boolean;
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-}
-
 export interface RecognitionSettingsView {
   apiKeyConfigured: boolean;
   providerReady: boolean;
@@ -464,7 +446,6 @@ export interface AcrCloudSettingsUpdate {
 export interface SettingsView {
   lyrics: LyricsPreference;
   translation: TranslationSettingsView;
-  aiLyrics: AiLyricsSettingsView;
   recognition: RecognitionSettingsView;
   acrCloud: AcrCloudSettingsView;
   providers: ProviderConfigView[];
@@ -948,50 +929,6 @@ export interface DownloadUpdateEvent {
   error: string | null;
 }
 
-/* ---------------- M7 AI 原创歌词草稿 ---------------- */
-
-export interface LyricsDraftView {
-  draftId: string;
-  recordingId: string | null;
-  type: string;
-  status: string;
-  content: string;
-  targetLanguage: string;
-  providerId: string;
-  model: string | null;
-  theme: string;
-  mood: string | null;
-  style: string | null;
-  structure: string | null;
-  createdAt: string | null;
-  updatedAt: string | null;
-}
-
-export interface LyricsDraftPage {
-  items: LyricsDraftView[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-}
-
-export interface LyricsDraftOutcome extends SimpleOutcome {
-  draft: LyricsDraftView | null;
-}
-
-export interface LyricsDraftListOutcome extends SimpleOutcome {
-  page: LyricsDraftPage | null;
-}
-
-export interface LyricsDraftGenerateInput {
-  recordingId?: string | null;
-  theme: string;
-  targetLanguage: string;
-  mood?: string | null;
-  style?: string | null;
-  structure?: string | null;
-}
-
 export interface WebContextOpenResult {
   ok: boolean;
   error: string | null;
@@ -1061,7 +998,6 @@ export interface MusicBridgeApi {
     lyrics: LyricsPreference,
     providers: ProviderConfigUpdate[],
     translation?: TranslationSettingsUpdate,
-    aiLyrics?: AiLyricsSettingsUpdate,
     recognition?: RecognitionSettingsUpdate
   ) => Promise<SettingsOutcome>;
   getLyrics: (
@@ -1078,12 +1014,6 @@ export interface MusicBridgeApi {
     targetLanguage?: string | null
   ) => Promise<LyricsVariantOutcome>;
   transliterateLyrics: (recordingId: string) => Promise<LyricsVariantOutcome>;
-  generateLyricsDraft: (input: LyricsDraftGenerateInput) => Promise<LyricsDraftOutcome>;
-  listLyricsDrafts: (page: number, size: number, recordingId?: string | null) =>
-    Promise<LyricsDraftListOutcome>;
-  getLyricsDraft: (draftId: string) => Promise<LyricsDraftOutcome>;
-  updateLyricsDraft: (draftId: string, content: string) => Promise<LyricsDraftOutcome>;
-  deleteLyricsDraft: (draftId: string) => Promise<SimpleOutcome>;
   listWebContexts: (page: number, size: number, recordingId?: string | null) => Promise<WebContextListOutcome>;
   getWebContext: (contextId: string) => Promise<WebContextOutcome>;
   linkWebContext: (contextId: string, recordingId: string) => Promise<WebContextOutcome>;

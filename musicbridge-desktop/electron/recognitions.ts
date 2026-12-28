@@ -906,33 +906,6 @@ function parseLyricsVariant(value: unknown): LyricsVariantView | null {
   };
 }
 
-function parseLyricsDraft(value: unknown): LyricsDraftView | null {
-  const record = asRecord(value);
-  const draftId = str(record?.draftId);
-  const type = str(record?.type);
-  const status = str(record?.status);
-  const content = typeof record?.content === 'string' ? record.content : null;
-  if (!record || !draftId || !type || !status || content === null) {
-    return null;
-  }
-  return {
-    draftId,
-    recordingId: optStr(record.recordingId),
-    type,
-    status,
-    content,
-    targetLanguage: str(record.targetLanguage),
-    providerId: str(record.providerId),
-    model: optStr(record.model),
-    theme: str(record.theme),
-    mood: optStr(record.mood),
-    style: optStr(record.style),
-    structure: optStr(record.structure),
-    createdAt: optStr(record.createdAt),
-    updatedAt: optStr(record.updatedAt)
-  };
-}
-
 function parseSettings(value: unknown): SettingsView | null {
   const record = asRecord(value);
   const lyrics = asRecord(record?.lyrics);
@@ -968,17 +941,6 @@ function parseSettings(value: unknown): SettingsView | null {
     targetLanguage: str(rawTranslation?.targetLanguage, 'zh-CN') || 'zh-CN',
     deeplKeyConfigured: bool(rawTranslation?.deeplKeyConfigured)
   };
-  const rawAi = asRecord(record.aiLyrics);
-  const aiLyrics: AiLyricsSettingsView = {
-    enabled: bool(rawAi?.enabled),
-    provider: str(rawAi?.provider, 'openai-compatible') || 'openai-compatible',
-    model: optStr(rawAi?.model),
-    baseUrl: optStr(rawAi?.baseUrl),
-    apiKeyConfigured: bool(rawAi?.apiKeyConfigured),
-    providerReady: bool(rawAi?.providerReady),
-    providerEnabled: bool(rawAi?.providerEnabled),
-    missingConfigItems: strArray(rawAi?.missingConfigItems)
-  };
   const rawRecognition = asRecord(record.recognition);
   const recognition: RecognitionSettingsView = {
     apiKeyConfigured: bool(rawRecognition?.apiKeyConfigured),
@@ -998,7 +960,6 @@ function parseSettings(value: unknown): SettingsView | null {
   return {
     lyrics: { language, preferSynced: bool(lyrics.preferSynced, true) },
     translation,
-    aiLyrics,
     recognition,
     acrCloud,
     providers
@@ -1264,24 +1225,6 @@ export interface TranslationSettingsUpdate {
   deeplApiKey?: string;
 }
 
-export interface AiLyricsSettingsView {
-  enabled: boolean;
-  provider: string;
-  model: string | null;
-  baseUrl: string | null;
-  apiKeyConfigured: boolean;
-  providerReady: boolean;
-  providerEnabled: boolean;
-  missingConfigItems: string[];
-}
-
-export interface AiLyricsSettingsUpdate {
-  enabled?: boolean;
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-}
-
 export interface RecognitionSettingsView {
   apiKeyConfigured: boolean;
   providerReady: boolean;
@@ -1312,7 +1255,6 @@ export interface RecognitionSettingsUpdate {
 export interface SettingsView {
   lyrics: LyricsPreference;
   translation: TranslationSettingsView;
-  aiLyrics: AiLyricsSettingsView;
   recognition: RecognitionSettingsView;
   acrCloud?: AcrCloudSettingsView;
   providers: ProviderConfigView[];
@@ -1397,48 +1339,6 @@ export interface LyricsVariantsView {
 
 export interface LyricsVariantsOutcome extends SimpleOutcome {
   variants: LyricsVariantsView | null;
-}
-
-export interface LyricsDraftView {
-  draftId: string;
-  recordingId: string | null;
-  type: string;
-  status: string;
-  content: string;
-  targetLanguage: string;
-  providerId: string;
-  model: string | null;
-  theme: string;
-  mood: string | null;
-  style: string | null;
-  structure: string | null;
-  createdAt: string | null;
-  updatedAt: string | null;
-}
-
-export interface LyricsDraftPage {
-  items: LyricsDraftView[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-}
-
-export interface LyricsDraftOutcome extends SimpleOutcome {
-  draft: LyricsDraftView | null;
-}
-
-export interface LyricsDraftListOutcome extends SimpleOutcome {
-  page: LyricsDraftPage | null;
-}
-
-export interface LyricsDraftGenerateInput {
-  recordingId?: string | null;
-  theme: string;
-  targetLanguage: string;
-  mood?: string | null;
-  style?: string | null;
-  structure?: string | null;
 }
 
 /**
@@ -2202,129 +2102,6 @@ export class RecognitionClient {
     return { ok: false, statusCode, durationMs, task: null, error, unauthorized };
   }
 
-  async generateLyricsDraft(input: LyricsDraftGenerateInput): Promise<LyricsDraftOutcome> {
-    const result = await this.requestJson('POST', '/api/v1/lyrics-drafts', {
-      recordingId: input.recordingId ?? null,
-      theme: input.theme,
-      targetLanguage: input.targetLanguage,
-      mood: input.mood ?? null,
-      style: input.style ?? null,
-      structure: input.structure ?? null
-    });
-    return this.lyricsDraftOutcome(result);
-  }
-
-  async listLyricsDrafts(page: number, size: number,
-                         recordingId?: string | null): Promise<LyricsDraftListOutcome> {
-    if (!Number.isInteger(page) || page < 0 || !Number.isInteger(size) || size < 1 || size > 50) {
-      return {
-        ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: '分页参数非法' }, null, 0),
-        page: null
-      };
-    }
-    const recordingQuery = recordingId ? `&recordingId=${encodeURIComponent(recordingId)}` : '';
-    const result = await this.requestJson('GET',
-      `/api/v1/lyrics-drafts?page=${page}&size=${size}${recordingQuery}`);
-    if (!result.ok) {
-      return {
-        ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
-          result.statusCode, result.durationMs, result.unauthorized),
-        page: null
-      };
-    }
-    const rawItems = Array.isArray(result.body?.items) ? result.body.items : null;
-    if (!rawItems) {
-      return {
-        ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词草稿响应缺少 items 数组' },
-          result.statusCode, result.durationMs),
-        page: null
-      };
-    }
-    const items: LyricsDraftView[] = [];
-    for (const raw of rawItems) {
-      const draft = parseLyricsDraft(raw);
-      if (!draft) {
-        return {
-          ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词草稿条目字段不完整' },
-            result.statusCode, result.durationMs),
-          page: null
-        };
-      }
-      items.push(draft);
-    }
-    const pageView: LyricsDraftPage = {
-      items,
-      page: num(result.body?.page, page),
-      size: num(result.body?.size, size),
-      totalElements: num(result.body?.totalElements, items.length),
-      totalPages: num(result.body?.totalPages, items.length > 0 ? 1 : 0)
-    };
-    return {
-      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
-      page: pageView, error: null, unauthorized: false
-    };
-  }
-
-  async getLyricsDraft(draftId: string): Promise<LyricsDraftOutcome> {
-    if (!UUID_PATTERN.test(draftId)) {
-      return {
-        ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'draftId 不是合法 UUID' }, null, 0),
-        draft: null
-      };
-    }
-    const result = await this.requestJson('GET', `/api/v1/lyrics-drafts/${draftId}`);
-    return this.lyricsDraftOutcome(result);
-  }
-
-  async updateLyricsDraft(draftId: string, content: string): Promise<LyricsDraftOutcome> {
-    if (!UUID_PATTERN.test(draftId)) {
-      return {
-        ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'draftId 不是合法 UUID' }, null, 0),
-        draft: null
-      };
-    }
-    const result = await this.requestJson('PATCH', `/api/v1/lyrics-drafts/${draftId}`, { content });
-    return this.lyricsDraftOutcome(result);
-  }
-
-  async deleteLyricsDraft(draftId: string): Promise<SimpleOutcome> {
-    if (!UUID_PATTERN.test(draftId)) {
-      return this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'draftId 不是合法 UUID' }, null, 0);
-    }
-    const result = await this.requestJson('DELETE', `/api/v1/lyrics-drafts/${draftId}`);
-    if (!result.ok) {
-      return this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
-        result.statusCode, result.durationMs, result.unauthorized);
-    }
-    return {
-      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
-      error: null, unauthorized: false
-    };
-  }
-
-  private lyricsDraftOutcome(result: JsonRequestResult): LyricsDraftOutcome {
-    if (!result.ok) {
-      return {
-        ...this.simpleFail(result.error ?? { kind: 'UNKNOWN', message: '请求失败' },
-          result.statusCode, result.durationMs, result.unauthorized),
-        draft: null
-      };
-    }
-    const draft = parseLyricsDraft(result.body);
-    if (!draft) {
-      return {
-        ...this.simpleFail({ kind: 'INVALID_RESPONSE', message: '歌词草稿响应格式非法' },
-          result.statusCode, result.durationMs),
-        draft: null
-      };
-    }
-    return {
-      ok: true, statusCode: result.statusCode, durationMs: result.durationMs,
-      draft, error: null, unauthorized: false
-    };
-  }
-
-
   async listWebContexts(page: number, size: number, recordingId?: string | null): Promise<WebContextListOutcome> {
     if (!Number.isInteger(page) || page < 0) {
       return { ...this.simpleFail({ kind: 'VALIDATION_FAILED', message: 'page 必须是非负整数' }, null, 0), page: null };
@@ -2438,14 +2215,10 @@ export class RecognitionClient {
   async updateSettings(lyrics: LyricsPreference,
                        providers: ProviderConfigUpdate[],
                        translation?: TranslationSettingsUpdate,
-                       aiLyrics?: AiLyricsSettingsUpdate,
                        recognition?: RecognitionSettingsUpdate): Promise<SettingsOutcome> {
     const payload: Record<string, unknown> = { lyrics, providers };
     if (translation) {
       payload.translation = translation;
-    }
-    if (aiLyrics) {
-      payload.aiLyrics = aiLyrics;
     }
     if (recognition) {
       payload.recognition = recognition;

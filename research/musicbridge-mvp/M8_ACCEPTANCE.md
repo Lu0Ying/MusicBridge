@@ -45,7 +45,6 @@
 | B 歌曲资料与试听 | **桩测试通过 + 真实 iTunes 部分验证** | iTunes 桩/真实接口元数据与封面、商店页、试听默认关闭 `TERMS_UNVERIFIED`；真实 iTunes 变体验证了真实元数据/封面可达性（见 `evidence/m8/m8-e2e-real-itunes-report.json`） |
 | C 歌词与多语言 | **桩测试通过 + 真实 LRCLIB 部分验证** | LRCLIB 桩与真实网络歌词（39 行同步时间轴）、DeepL 桩翻译对齐、icu4j 真实音译、翻译失败后原文与已存译文保留；真实 LRCLIB 报告 `evidence/m8/m8-e2e-real-lrclib-report.json` |
 | D 下载与本地管理 | **桩测试通过** | Internet Archive 桩（CC BY 4.0）来源查询、下载任务、真实桌面端 `DownloadManager`/`LocalMusicService` 流式落盘、文件头/大小校验、本地文件关联、缺失/变化检测、移除关联不误删曲库；本环境 archive.org 连接超时，未完成真实 Internet Archive 下载验证 |
-| E AI 歌词草稿 | **桩测试通过** | 默认关闭 403 `AI_FEATURE_DISABLED`、主动启用并配置本地 OpenAI-compatible 桩、生成 `AI_DRAFT`、编辑、列表、删除、原始歌词与翻译/音译不变；没有真实模型 Key，未验证真实模型生成 |
 
 ## 5. 测试与构建结果
 

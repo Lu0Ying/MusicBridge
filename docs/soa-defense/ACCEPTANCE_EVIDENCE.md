@@ -15,7 +15,7 @@
 | 歌词与联动 | LRCLIB 真实歌词 20 行；时间轴随真实播放推进、点击行 seek 50s、拖动到 60s、歌词页暂停/继续；中文 39 行 + ICU4J 拼音 39 行；同语言 `SAME_LANGUAGE` | `result-lyrics.json`、`result-transliteration.json`、`07/08/09-*.png` |
 | 扩展协作 | 令牌 + 扩展 Origin 校验（缺令牌 401、网页来源 403）、上下文提交 201 / 幂等 200 / 读取、关联曲目、快捷收藏与取消 | `result-extension.json` 10/10、`10-settings-extension.png` |
 | 设置与配置 | 令牌默认遮蔽按需显示、Provider 开关写入 `provider_overrides`（API + 数据库双层核对）、密钥不回显 | `result-settings.json` 7/7 |
-| 设置 Bug 修复（`282fa69`） | 修复前保存必然 400（`aiLyrics.model` 为空）；修复后 `SettingsSection.save()` 只提交非空项、`SettingsService.validateUpdateInputs()` 前置校验，复测 7/7 | `result-settings.json`、`SettingsServiceTest.invalidAiModelDoesNotApplyProviderOverrides` |
+| 设置 Bug 修复（`282fa69`） | 修复前保存必然 400（空模型字段）；修复后 `SettingsSection.save()` 只提交非空项、`SettingsService.validateUpdateInputs()` 前置校验，复测 7/7 | `result-settings.json`、`SettingsServiceTest` |
 
 ## 2. 真实第三方服务验证情况
 
@@ -26,7 +26,7 @@
 | MusicBrainz | 真实接口探测样本存在（`evidence/m2/mb-search.json`、`mb-isrc-endpoint.json`、`mb-recording.json`），但**默认关闭、未做本轮端到端真实服务验收** | `evidence/m2/*` |
 | 本地 ICU4J 音译（非外部服务） | **本机真实能力已验证**：39 行中文拼音 | `result-transliteration.json`、`09-lyrics-pinyin.png` |
 | AudD | **未验证**：需 `AUDD_API_KEY`，本阶段禁止调用计费服务；`ProviderRegistry.disableProvidersMissingApiKey()` 保证缺 Key 不发起请求 | `evidence/m8/*` 明确 `stubServices: ["AudD", ...]` |
-| DeepL / 云端 AI 模型 | **未验证**：只有桩配置/桩模型服务与明确错误码（`API_KEY_MISSING`、`AI_FEATURE_DISABLED`） | `evidence/m8/*`、`result-lyrics.json`（`ARGOS_NOT_INSTALLED`） |
+| DeepL | **未验证**：只有桩配置与明确错误码（`API_KEY_MISSING`） | `evidence/m8/*`、`result-lyrics.json`（`ARGOS_NOT_INSTALLED`） |
 | Argos 本地离线翻译 | **本机模型缺失**：返回 `ARGOS_NOT_INSTALLED`，功能按设计明确阻断而非静默失败 | `result-lyrics.json`、`acceptance-report.json` |
 | Internet Archive | 代码与许可校验已实现并默认启用，但**真实来源查询未完成验证**：隔离验收网络超时；`evidence/m8/*` 的来源是桩 | `evidence/m8/m8-e2e-real-itunes-report.json`（`查看真实来源能力（Internet Archive 桩）`） |
 | Windows Loopback + 真实识别全链路 | **未验证**：`evidence/m8/m8-e2e-report.json` 明确 "Windows loopback 实机未验证"；采集代码与状态机有自动化测试 | `electron/capture/*`、`tests/capture.test.cjs`、`evidence/m8/*` |
@@ -48,7 +48,7 @@
 
 1. 真实 AudD 识别（含 `user_library` 由识别确认写入、识别历史终态）——需 Token，且属计费服务。
 2. Windows 真实 Loopback 采集到 AudD 的端到端流程 A。
-3. 跨语言歌词翻译（Argos 模型 / DeepL Key）；云端 AI 原创歌词生成（真实模型凭据）。
+3. 跨语言歌词翻译（Argos 模型 / DeepL Key）。
 4. 真实 archive.org 来源查询与完整文件下载（许可校验代码已完成，真实网络未通）。
 5. MusicBrainz 默认关闭下的双源融合真实链路。
 6. 生产规模性能/容量数据：**不存在**，不要编造 QPS、延迟或并发数字；可参考 `application.yml` 的配置阈值与 `ConcurrencyReliabilityTest` 等单元/并发测试作为「设计口径」。

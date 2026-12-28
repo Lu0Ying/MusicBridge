@@ -180,22 +180,6 @@ public final class ErrorCatalog {
         register(map, "LOCAL_FILE_INVALID", "所选本地文件不是有效的音频文件。", false, "local-music");
         register(map, "LOCAL_FILE_DELETE_FAILED", "删除本地文件失败，请检查权限。", true, "local-music");
 
-        // M7 AI 歌词草稿
-        register(map, "AI_FEATURE_DISABLED", "AI 歌词草稿生成功能未启用，请先在设置中主动开启。", false, "ai-lyrics");
-        register(map, "AI_PROVIDER_NOT_CONFIGURED", "尚未配置可用的歌词生成模型服务，请先完成配置。", false, "ai-lyrics");
-        register(map, "AI_API_KEY_INVALID", "模型服务 API Key 无效或已过期，请检查配置。", false, "ai-lyrics");
-        register(map, "AI_QUOTA_EXCEEDED", "模型服务额度已用完，请检查服务额度。", false, "ai-lyrics");
-        register(map, "AI_RATE_LIMITED", "模型服务请求过于频繁，请稍后重试。", true, "ai-lyrics");
-        register(map, "AI_TIMEOUT", "模型服务响应超时，请检查网络后重试。", true, "ai-lyrics");
-        register(map, "AI_NETWORK_ERROR", "无法连接模型服务，请检查网络后重试。", true, "ai-lyrics");
-        register(map, "AI_PROVIDER_UNAVAILABLE", "模型服务暂不可用，请稍后重试。", true, "ai-lyrics");
-        register(map, "AI_INPUT_INVALID", "创作要求不合法，或包含还原/续写/仿写已有歌曲歌词的请求。", false, "ai-lyrics");
-        register(map, "AI_OUTPUT_EMPTY", "模型返回了空内容，未生成草稿，请重试。", true, "ai-lyrics");
-        register(map, "AI_OUTPUT_FORMAT_INVALID", "模型返回的内容格式异常，未生成草稿。", true, "ai-lyrics");
-        register(map, "AI_GENERATION_FAILED", "歌词草稿生成失败，未保存任何草稿。", true, "ai-lyrics");
-        register(map, "AI_DRAFT_SAVE_FAILED", "歌词草稿保存失败，请稍后重试。", true, "ai-lyrics");
-        register(map, "AI_DRAFT_NOT_FOUND", "歌词草稿不存在或不属于当前用户。", false, "ai-lyrics");
-        register(map, "AI_DRAFT_CONTENT_INVALID", "草稿内容不能为空或过长。", false, "ai-lyrics");
         return map;
     }
 

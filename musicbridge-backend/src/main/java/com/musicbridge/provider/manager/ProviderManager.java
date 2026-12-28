@@ -26,9 +26,6 @@ import com.musicbridge.provider.lyrics.LyricsDTO;
 import com.musicbridge.provider.lyrics.LyricsKind;
 import com.musicbridge.provider.lyrics.LyricsProvider;
 import com.musicbridge.provider.lyrics.LyricsQuery;
-import com.musicbridge.provider.lyricsdraft.LyricsDraftProvider;
-import com.musicbridge.provider.lyricsdraft.LyricsDraftRequest;
-import com.musicbridge.provider.lyricsdraft.LyricsDraftResult;
 import com.musicbridge.provider.metadata.MetadataProvider;
 import com.musicbridge.provider.metadata.MetadataQuery;
 import com.musicbridge.provider.observability.CostEstimator;
@@ -273,21 +270,6 @@ public class ProviderManager {
                 () -> null,
                 null, null, 1);
         return !selectCandidates(probe, clock.instant()).isEmpty();
-    }
-
-    /**
-     * M7 原创歌词草稿生成：只调用指定 Provider，不静默切换模型服务；不使用缓存，避免隐式复用或消耗额度。
-     */
-    public LyricsDraftResult generateLyricsDraftFrom(String providerId, LyricsDraftRequest request,
-                                                     RequestContext ctx) {
-        ProviderTask<LyricsDraftResult> task = new ProviderTask<>(
-                "lyrics-draft:" + providerId, ProviderCapability.LYRICS_GENERATION, null,
-                provider -> provider.id().equals(providerId) && provider instanceof LyricsDraftProvider,
-                (provider, context) -> ((LyricsDraftProvider) provider).generate(request, context),
-                result -> result != null,
-                () -> new LyricsDraftResult("", providerId, null, clock.instant()),
-                null, null, 1);
-        return execute(task, ctx);
     }
 
     public LyricsDTO fetchLyrics(LyricsQuery query, RequestContext ctx) {

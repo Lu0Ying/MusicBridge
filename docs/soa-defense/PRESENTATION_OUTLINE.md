@@ -43,13 +43,12 @@
 | 「多源数据冲突怎么处理？」 | S1 标识符 / S2 标题+艺人+时长 / S3 不采信；ISRC 冲突判 UNMATCHED 并记冲突；字段级优先级与 provenance；MusicBrainz score 不参与匹配。 | `MetadataFusionService.java` |
 | 「限流熔断是配置说说而已吗？」 | 有实装：令牌桶 `TokenBucketRateLimiter`、三态 `CircuitBreaker`、`RequestContext` 单任务预算（5 次调用 / 2 次切换）、`SingleFlight`、失败分类停用/冷却、调用日志落 `provider_call_log`。配置在 `application.yml` 的 `policy`。 | `provider/{ratelimit,circuit,manager,cache}/`、`V2__provider_call_log.sql` |
 | 「歌词同步是自己计时还是真跟音频？」 | 主进程 `player-store` 单一进度源，歌词页 `useSyncExternalStore` 订阅真实音频；点击行/拖时间轴反向 `requestPlayerSeek`。有 50s / 60s 的真机数值。 | `result-lyrics.json`、`electron/player-store.ts` |
-| 「有没有真实调用第三方服务？」 | 有：LRCLIB 真实歌词（20/39 行）、iTunes 真实元数据与试听（历史 54/54 报告，含封面与 Range）。**没有**：AudD、DeepL、云端 AI、真实 archive.org 下载；这些明确标注待凭据。 | `evidence/m8/m8-e2e-real-*`、`acceptance-report.json` |
+| 「有没有真实调用第三方服务？」 | 有：LRCLIB 真实歌词（20/39 行）、iTunes 真实元数据与试听（历史 54/54 报告，含封面与 Range）。**没有**：AudD、DeepL、真实 archive.org 下载；这些明确标注待凭据。 | `evidence/m8/m8-e2e-real-*`、`acceptance-report.json` |
 | 「 AudD 识别为什么没演示？」 | 需 Token 且为计费服务；`ProviderRegistry.disableProvidersMissingApiKey()` 保证缺 Key 不发起请求；Windows Loopback 真机全链路也未验证。可展示采集状态机、任务队列、确认入库的自动化测试与代码，不谎称实机。 | `evidence/m8/m8-e2e-report.json`、`RecognitionWorker.java` |
-| 「AI 功能是真模型吗？」 | 是 OpenAI-compatible 可插拔 Provider，但真实云端调用未做；只验证过本地桩兼容服务与「默认关闭时拒绝」逻辑；输出独立 `AI_DRAFT`，不写原歌词表、不带伪造时间轴。 | `provider/openai/*`、`lyricsdraft/*`、`evidence/m8/*` |
 | 「安全与合规怎么保证？」 | 试听合规门禁默认关闭并逐条列阻塞条件；下载只认 CC/CC0 许可 URL；扩展接口校验令牌与 Origin，缺令牌 401 / 网页来源 403；本地路径只存 `local-music.json`；Key 只写不回显；后端仅 127.0.0.1。 | `PreviewCompliance.java`、`ArchiveOrgDownloadProvider.java`、`AuthFilter.java`、`result-extension/settings.json` |
 | 「测试覆盖如何？有没有性能数据？」 | 后端 654（607 通过、47 MySQL IT 默认跳过）、桌面 129、扩展 5，全部 0 失败；构建与类型检查通过。**没有生产规模性能数据**，只能给配置阈值与并发测试，不编造 QPS。 | `acceptance-report.json`、`application.yml` |
 | 「为什么不拆微服务 / 上消息队列？」 | 单机本地桌面工具，跨进程组合已足够；拆分会增加部署与一致性成本，且无多用户/远程场景。SOA 价值在能力抽象、可替换与治理，不在进程数量。 | `AGENTS.md` §3；`57cc788` |
-| 「最大的遗留风险？」 | 核心识别链路（Loopback + 真实 AudD）没有端到端真机证据；跨语言翻译/云端 AI 需模型或凭据；真实下载来源网络不可达。已用「明确阻断 + 可插拔设计」降低风险，但不能算已验收。 | `ACCEPTANCE_EVIDENCE.md` §4 |
+| 「最大的遗留风险？」 | 核心识别链路（Loopback + 真实 AudD）没有端到端真机证据；跨语言翻译需模型或凭据；真实下载来源网络不可达。已用「明确阻断 + 可插拔设计」降低风险，但不能算已验收。 | `ACCEPTANCE_EVIDENCE.md` §4 |
 
 ## 四、讲解纪律
 

@@ -30,10 +30,6 @@ class ErrorCatalogTest {
                 ErrorCatalog.messageOf("NO_DOWNLOAD_SOURCE"));
         assertEquals("本地音乐文件已不存在，请重新关联文件。",
                 ErrorCatalog.messageOf("LOCAL_FILE_NOT_FOUND"));
-        assertEquals("AI 歌词草稿生成功能未启用，请先在设置中主动开启。",
-                ErrorCatalog.messageOf("AI_FEATURE_DISABLED"));
-        assertFalse(ErrorCatalog.retryable("AI_FEATURE_DISABLED"));
-        assertTrue(ErrorCatalog.retryable("AI_RATE_LIMITED"));
     }
 
     @Test

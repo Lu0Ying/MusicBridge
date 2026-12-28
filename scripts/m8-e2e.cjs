@@ -65,7 +65,7 @@ function readBody(req) {
 const AUDIO_BYTES = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(4096, 0x11)]);
 
 function startStub() {
-  const state = { deeplFail: false, auddCalls: 0, lrclibCalls: 0, archiveDownloadCalls: 0, openaiCalls: 0 };
+  const state = { deeplFail: false, auddCalls: 0, lrclibCalls: 0, archiveDownloadCalls: 0 };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const body = await readBody(req);
@@ -149,13 +149,6 @@ function startStub() {
       const payload = JSON.parse(body.toString('utf-8'));
       const lines = Array.isArray(payload.text) ? payload.text : [];
       return json(200, { translations: lines.map((line) => ({ text: `[译]${line}` })) });
-    }
-    if (url.pathname === '/openai/chat/completions' && req.method === 'POST') {
-      state.openaiCalls += 1;
-      return json(200, {
-        model: 'stub-model',
-        choices: [{ message: { content: '原创歌词草稿第一行\n原创歌词草稿第二行' } }]
-      });
     }
     return json(404, { error: 'stub route not found', path: url.pathname });
   });
@@ -526,58 +519,6 @@ async function main() {
     check('移除本地关联不误删曲库内容', libraryStill.status === 200 && favoritesStill.body.totalElements === 1);
     report.flows.D = 'stub-pass (Internet Archive stub; real desktop DownloadManager/LocalMusicService file validation; real archive.org live probe not required)';
 
-    // ---------------- Flow E ----------------
-    const aiDefault = await request('POST', '/api/v1/lyrics-drafts', {
-      body: { recordingId, theme: '雨夜归途', targetLanguage: 'zh-CN' }
-    });
-    check('AI 歌词生成默认关闭时后端拒绝', aiDefault.status === 403
-      && aiDefault.body.code === 'AI_FEATURE_DISABLED', JSON.stringify(aiDefault.body));
-    const originalLyricsBefore = await request('GET', `/api/v1/recordings/${recordingId}/lyrics`);
-    const originalVariantsBefore = await request('GET', `/api/v1/recordings/${recordingId}/lyrics/variants?targetLanguage=en`);
-    const enableAi = await request('PUT', '/api/v1/settings', {
-      body: {
-        lyrics: { language: 'zh-CN', preferSynced: true },
-        providers: [{ providerId: 'deepl', enabled: true, priority: 200 }],
-        translation: { provider: 'deepl', targetLanguage: 'zh-CN' },
-        aiLyrics: {
-          enabled: true,
-          baseUrl: `http://127.0.0.1:${stub.port}/openai`,
-          model: 'stub-model',
-          apiKey: 'stub-openai-key'
-        }
-      }
-    });
-    check('用户主动启用 AI 草稿并配置兼容模型服务（桩）', enableAi.status === 200
-      && enableAi.body.aiLyrics.enabled === true
-      && enableAi.body.aiLyrics.providerReady === true
-      && !JSON.stringify(enableAi.body).includes('stub-openai-key'), JSON.stringify(enableAi.body));
-    const draft = await request('POST', '/api/v1/lyrics-drafts', {
-      body: {
-        recordingId, theme: '雨夜归途的原创故事', targetLanguage: 'zh-CN',
-        mood: '安静', style: '民谣', structure: '主歌/副歌'
-      }
-    });
-    check('生成 AI 原创歌词草稿并带 AI_DRAFT 标识', draft.status === 201
-      && draft.body.type === 'AI_DRAFT' && draft.body.status === 'DRAFT'
-      && draft.body.content.includes('原创歌词草稿第一行'), JSON.stringify(draft.body));
-    const draftId = draft.body.draftId;
-    const edited = await request('PATCH', `/api/v1/lyrics-drafts/${draftId}`, {
-      body: { content: '编辑后的原创歌词草稿' }
-    });
-    check('编辑 AI 草稿', edited.status === 200 && edited.body.content === '编辑后的原创歌词草稿');
-    const draftList = await request('GET', `/api/v1/lyrics-drafts?page=0&size=20&recordingId=${recordingId}`);
-    check('草稿列表可查看', draftList.status === 200 && draftList.body.totalElements === 1);
-    const deleted = await request('DELETE', `/api/v1/lyrics-drafts/${draftId}`);
-    check('删除 AI 草稿 204', deleted.status === 204);
-    const draftGone = await request('GET', `/api/v1/lyrics-drafts/${draftId}`);
-    check('删除后草稿不存在', draftGone.status === 404);
-    const originalLyricsAfter = await request('GET', `/api/v1/recordings/${recordingId}/lyrics`);
-    const originalVariantsAfter = await request('GET', `/api/v1/recordings/${recordingId}/lyrics/variants?targetLanguage=en`);
-    check('AI 草稿不影响原始歌词', JSON.stringify(originalLyricsBefore.body.lines) === JSON.stringify(originalLyricsAfter.body.lines));
-    check('AI 草稿不影响翻译/音译变体',
-      JSON.stringify(originalVariantsBefore.body.translation?.lines) === JSON.stringify(originalVariantsAfter.body.translation?.lines));
-    report.flows.E = 'stub-pass (OpenAI-compatible stub; real model key not available)';
-
     // ---------------- config/status + security checks ----------------
     const serviceStatus = await request('GET', '/api/v1/settings/service-status');
     check('服务状态接口显示数据库/试听/Argos/扩展配对且不泄露密钥',
@@ -589,7 +530,6 @@ async function main() {
     const settingsJson = JSON.stringify(settingsGet.body);
     check('设置读取不回显任何密钥', settingsGet.status === 200
       && !settingsJson.includes('stub-deepl-key')
-      && !settingsJson.includes('stub-openai-key')
       && !settingsJson.includes('"apiKey"')
       && !settingsJson.includes('"deeplApiKey"'));
     const finalContexts = await request('GET', `/api/v1/web-contexts?page=0&size=20`);

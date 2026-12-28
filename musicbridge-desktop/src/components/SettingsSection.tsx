@@ -28,7 +28,7 @@ type SettingsTab = 'status' | 'recognition' | 'translation' | 'extension' | 'loc
 const SETTINGS_TABS: Array<{ key: SettingsTab; label: string }> = [
   { key: 'status', label: '服务状态' },
   { key: 'recognition', label: '识别服务' },
-  { key: 'translation', label: '翻译与 AI' },
+  { key: 'translation', label: '翻译' },
   { key: 'extension', label: '浏览器扩展' },
   { key: 'local', label: '本地与高级' }
 ];
@@ -40,7 +40,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   argos: 'Argos（本地离线翻译）',
   deepl: 'DeepL（可选在线翻译）',
   'icu4j': 'ICU4J（本地音译）',
-  'openai-compatible': 'AI 模型（原创歌词草稿）',
   musicbrainz: 'MusicBrainz（曲目资料）',
   itunes: 'iTunes（曲目资料与封面）',
   acoustid: 'AcoustID（指纹识别）',
@@ -58,7 +57,6 @@ const CAPABILITY_LABELS: Record<string, string> = {
   LYRICS: '歌词',
   TRANSLATION: '翻译',
   TRANSLITERATION: '音译',
-  AI_LYRICS: 'AI 歌词',
   DOWNLOAD: '下载'
 };
 
@@ -72,14 +70,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
   const [translationTarget, setTranslationTarget] = useState('zh-CN');
   const [deeplKeyConfigured, setDeeplKeyConfigured] = useState(false);
   const [deeplApiKey, setDeeplApiKey] = useState('');
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const [aiBaseUrl, setAiBaseUrl] = useState('');
-  const [aiModel, setAiModel] = useState('');
-  const [aiApiKey, setAiApiKey] = useState('');
-  const [aiApiKeyConfigured, setAiApiKeyConfigured] = useState(false);
-  const [aiProviderReady, setAiProviderReady] = useState(false);
-  const [aiProviderEnabled, setAiProviderEnabled] = useState(false);
-  const [aiMissingItems, setAiMissingItems] = useState<string[]>([]);
   const [auddApiKey, setAuddApiKey] = useState('');
   const [auddKeyConfigured, setAuddKeyConfigured] = useState(false);
   const [auddProviderReady, setAuddProviderReady] = useState(false);
@@ -122,14 +112,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setTranslationProvider(outcome.settings.translation.provider);
       setTranslationTarget(outcome.settings.translation.targetLanguage);
       setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
-      setAiEnabled(outcome.settings.aiLyrics.enabled);
-      setAiBaseUrl(outcome.settings.aiLyrics.baseUrl ?? '');
-      setAiModel(outcome.settings.aiLyrics.model ?? '');
-      setAiApiKeyConfigured(outcome.settings.aiLyrics.apiKeyConfigured);
-      setAiProviderReady(outcome.settings.aiLyrics.providerReady);
-      setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
-      setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
-      setAiApiKey('');
       setAuddKeyConfigured(outcome.settings.recognition.apiKeyConfigured);
       setAuddProviderReady(outcome.settings.recognition.providerReady);
       setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
@@ -248,19 +230,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       if (deeplApiKey.trim()) {
         translationUpdate.deeplApiKey = deeplApiKey.trim();
       }
-      // 后端把「提交的 model 为空字符串」视为格式非法；未配置 AI 时不提交这两项，避免一次普通设置保存被拒绝
-      const aiUpdate: { enabled: boolean; baseUrl?: string; model?: string; apiKey?: string } = {
-        enabled: aiEnabled
-      };
-      if (aiBaseUrl.trim()) {
-        aiUpdate.baseUrl = aiBaseUrl.trim();
-      }
-      if (aiModel.trim()) {
-        aiUpdate.model = aiModel.trim();
-      }
-      if (aiApiKey.trim()) {
-        aiUpdate.apiKey = aiApiKey.trim();
-      }
       const acrCloudUpdate: AcrCloudSettingsUpdate = { host: acrCloudHost.trim() };
       if (acrCloudAccessKey.trim()) {
         acrCloudUpdate.accessKey = acrCloudAccessKey.trim();
@@ -279,7 +248,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
           priority: provider.priority
         })),
         translationUpdate,
-        aiUpdate,
         recognitionUpdate
       );
       if (!outcome.ok || !outcome.settings) {
@@ -292,14 +260,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
       setTranslationTarget(outcome.settings.translation.targetLanguage);
       setDeeplKeyConfigured(outcome.settings.translation.deeplKeyConfigured);
       setDeeplApiKey('');
-      setAiEnabled(outcome.settings.aiLyrics.enabled);
-      setAiBaseUrl(outcome.settings.aiLyrics.baseUrl ?? '');
-      setAiModel(outcome.settings.aiLyrics.model ?? '');
-      setAiApiKeyConfigured(outcome.settings.aiLyrics.apiKeyConfigured);
-      setAiProviderReady(outcome.settings.aiLyrics.providerReady);
-      setAiProviderEnabled(outcome.settings.aiLyrics.providerEnabled);
-      setAiMissingItems(outcome.settings.aiLyrics.missingConfigItems);
-      setAiApiKey('');
       setAuddKeyConfigured(outcome.settings.recognition.apiKeyConfigured);
       setAuddProviderReady(outcome.settings.recognition.providerReady);
       setAuddProviderEnabled(outcome.settings.recognition.providerEnabled);
@@ -440,20 +400,12 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                 </strong>
               </div>
               <div className="info-row">
-                <span>AI 原创歌词草稿</span>
-                <strong className={aiProviderReady ? 'text-ok' : 'text-muted'}>
-                  {aiProviderReady
-                    ? `配置就绪 · ${aiEnabled ? '已启用' : '功能默认关闭'}`
-                    : `未配置完整（缺少：${aiMissingItems.join('、') || 'base-url/model'}） · 功能默认关闭`}
-                </strong>
-              </div>
-              <div className="info-row">
                 <span>试听合规开关</span>
                 <strong>{serviceStatus ? `${serviceStatus.preview.enabled ? '已启用' : '默认关闭'} · ${serviceStatus.preview.detail}` : '读取中…'}</strong>
               </div>
             </div>
             <p className="hint">
-              未配置的可选项不会阻止其他功能启动；密钥仅保存在后端，不会在此回显。试听与 AI 歌词草稿默认关闭。
+              未配置的可选项不会阻止其他功能启动；密钥仅保存在后端，不会在此回显。试听默认关闭。
             </p>
           </section>
         </div>
@@ -728,74 +680,6 @@ export function SettingsSection(props: SettingsSectionProps): JSX.Element {
                 <p className="field-hint">
                   {deeplKeyConfigured ? '后端已配置 DeepL Key（不会回显）。' : '尚未配置 DeepL Key。'}
                 </p>
-              </div>
-            </div>
-          </section>
-
-          <section className="settings-section">
-            <div className="section-head">
-              <h3>AI 原创歌词草稿</h3>
-              <label className="switch-label">
-                <input
-                  type="checkbox"
-                  checked={aiEnabled}
-                  disabled={!ready || loading || saving}
-                  onChange={(event) => setAiEnabled(event.target.checked)}
-                />
-                启用 AI 歌词生成
-              </label>
-            </div>
-            <p className="hint">
-              AI 歌词生成默认关闭，只在你主动点击生成时调用配置的模型服务；结果只作为原创歌词草稿（AI_DRAFT），
-              不会覆盖原始歌词、翻译或音译，也不支持还原或仿写已有歌曲歌词。接口兼容 OpenAI Chat Completions。
-            </p>
-            <div className="form-grid">
-              <div className="form-row">
-                <label htmlFor="settings-ai-base-url">模型服务 Base URL</label>
-                <div className="control">
-                  <input
-                    id="settings-ai-base-url"
-                    value={aiBaseUrl}
-                    maxLength={512}
-                    placeholder="例如 https://api.example.com/v1 或 http://127.0.0.1:11434/v1"
-                    disabled={!ready || loading || saving}
-                    onChange={(event) => setAiBaseUrl(event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="form-row">
-                <label htmlFor="settings-ai-model">模型名称</label>
-                <div className="control">
-                  <input
-                    id="settings-ai-model"
-                    value={aiModel}
-                    maxLength={128}
-                    placeholder="例如 gpt-4o-mini / local-model"
-                    disabled={!ready || loading || saving}
-                    onChange={(event) => setAiModel(event.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="form-row">
-                <label htmlFor="settings-ai-key">模型服务 API Key</label>
-                <div className="control">
-                  <input
-                    id="settings-ai-key"
-                    type="password"
-                    autoComplete="off"
-                    value={aiApiKey}
-                    maxLength={512}
-                    placeholder={aiApiKeyConfigured ? '已配置（留空保持不变）' : '本机回环服务可免 Key'}
-                    disabled={!ready || loading || saving}
-                    onChange={(event) => setAiApiKey(event.target.value)}
-                  />
-                  <p className="field-hint">
-                    {aiApiKeyConfigured ? '后端已配置模型 API Key（不会回显）。' : '尚未配置模型 API Key（本机回环服务可免 Key）。'}
-                    {' '}Provider 状态：{aiProviderReady ? '配置就绪' : '配置不完整'}
-                    {aiProviderEnabled ? ' · 已启用' : ' · 未启用'}
-                    {aiMissingItems.length > 0 ? ` · 缺少：${aiMissingItems.join('、')}` : ''}
-                  </p>
-                </div>
               </div>
             </div>
           </section>

@@ -169,13 +169,13 @@ class AcrCloudSettingsServiceTest {
         assertThrows(InvalidRequestException.class,
                 () -> service.update("user-1", new SettingsService.SettingsUpdateRequest(null,
                         List.of(new SettingsService.ProviderUpdate("acrcloud", true, 110)),
-                        null, null,
+                        null,
                         new SettingsService.RecognitionUpdate(null,
                                 new SettingsService.AcrCloudUpdate(FAKE_KEY, FAKE_SECRET, "bad host")))));
         assertThrows(InvalidRequestException.class,
                 () -> service.update("user-1", new SettingsService.SettingsUpdateRequest(null,
                         List.of(new SettingsService.ProviderUpdate("acrcloud", true, 110)),
-                        null, null,
+                        null,
                         new SettingsService.RecognitionUpdate(null,
                                 new SettingsService.AcrCloudUpdate("k".repeat(600), FAKE_SECRET, FAKE_HOST)))));
     }
@@ -232,7 +232,7 @@ class AcrCloudSettingsServiceTest {
                 new SettingsService.AcrCloudUpdate(key, secret, host);
         SettingsService.SettingsUpdateRequest request = new SettingsService.SettingsUpdateRequest(
                 null, List.of(new SettingsService.ProviderUpdate("acrcloud", enabled, 110)),
-                null, null, new SettingsService.RecognitionUpdate(null, acrUpdate));
+                null, new SettingsService.RecognitionUpdate(null, acrUpdate));
         return service.update("user-1", request);
     }
 

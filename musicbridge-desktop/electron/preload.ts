@@ -74,18 +74,9 @@ const api = {
     ipcRenderer.on('download:update', listener);
     return () => ipcRenderer.removeListener('download:update', listener);
   },
-  generateLyricsDraft: (input: unknown) => ipcRenderer.invoke('lyrics-draft:generate', input),
-  listLyricsDrafts: (page: number, size: number, recordingId?: string | null) =>
-    ipcRenderer.invoke('lyrics-draft:list', page, size, recordingId ?? null),
-  getLyricsDraft: (draftId: string) => ipcRenderer.invoke('lyrics-draft:get', draftId),
-  updateLyricsDraft: (draftId: string, content: string) =>
-    ipcRenderer.invoke('lyrics-draft:update', draftId, content),
-  deleteLyricsDraft: (draftId: string) => ipcRenderer.invoke('lyrics-draft:delete', draftId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, aiLyrics?: unknown,
-                   recognition?: unknown) =>
-    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, aiLyrics ?? null,
-      recognition ?? null),
+  updateSettings: (lyrics: unknown, providers: unknown, translation?: unknown, recognition?: unknown) =>
+    ipcRenderer.invoke('settings:update', lyrics, providers, translation ?? null, recognition ?? null),
   listWebContexts: (page: number, size: number, recordingId?: string | null) =>
     ipcRenderer.invoke('web-context:list', page, size, recordingId ?? null),
   getWebContext: (contextId: string) => ipcRenderer.invoke('web-context:get', contextId),

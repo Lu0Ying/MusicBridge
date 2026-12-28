@@ -187,7 +187,7 @@ class SettingsServiceTest {
         when(registry.find("audd")).thenReturn(Optional.of(mock(MusicProvider.class)));
 
         SettingsService.SettingsView view = service.update("user-1",
-                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                new SettingsService.SettingsUpdateRequest(null, null, null,
                         new SettingsService.RecognitionUpdate("audd-test-key")));
 
         verify(repository).upsertAppSetting(org.mockito.ArgumentMatchers.eq(SettingsService.AUDD_API_KEY_APP_SETTING),
@@ -198,24 +198,12 @@ class SettingsServiceTest {
     }
 
     @Test
-    void invalidAiModelDoesNotApplyProviderOverrides() {
-        assertThrows(InvalidRequestException.class, () -> service.update("user-1",
-                new SettingsService.SettingsUpdateRequest(null,
-                        List.of(new SettingsService.ProviderUpdate("audd", true, 90)),
-                        null, new SettingsService.AiLyricsUpdate(false, "", "", null), null)));
-
-        assertFalse(providerProperties.settingFor("audd").isEnabled());
-        verify(repository, never()).upsertAppSetting(
-                org.mockito.ArgumentMatchers.eq(SettingsService.PROVIDER_OVERRIDES_KEY), anyString());
-    }
-
-    @Test
     void rejectsInvalidAuddKey() {
         assertThrows(InvalidRequestException.class, () -> service.update("user-1",
-                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                new SettingsService.SettingsUpdateRequest(null, null, null,
                         new SettingsService.RecognitionUpdate("bad\nkey"))));
         assertThrows(InvalidRequestException.class, () -> service.update("user-1",
-                new SettingsService.SettingsUpdateRequest(null, null, null, null,
+                new SettingsService.SettingsUpdateRequest(null, null, null,
                         new SettingsService.RecognitionUpdate("x".repeat(513)))));
     }
 
@@ -226,7 +214,7 @@ class SettingsServiceTest {
         SettingsService.SettingsView view = service.update("user-1",
                 new SettingsService.SettingsUpdateRequest(null,
                         List.of(new SettingsService.ProviderUpdate("audd", false, 100)),
-                        null, null, new SettingsService.RecognitionUpdate("audd-test-key")));
+                        null, new SettingsService.RecognitionUpdate("audd-test-key")));
 
         assertTrue(providerProperties.settingFor("audd").isEnabled());
         assertTrue(view.recognition().providerEnabled());
